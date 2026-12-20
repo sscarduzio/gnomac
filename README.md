@@ -65,7 +65,8 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 - **The Mac is the security boundary.** The machine belongs to one Mac user, who already has passwordless sudo in
   it, so nothing inside asks for a Linux password: polkit allows every action for that user (GNOME Software
   installs RPMs, Settings changes system settings), the login keyring has no password (Chrome and other apps never
-  prompt), and there is no GNOME lock screen or user switching (lock the Mac instead).
+  prompt), and GNOME never locks, blanks the screen or sleeps, and has no user switching (lock the Mac instead). These are
+  locked system dconf defaults (`/etc/dconf/db/local.d/00-gnomac`), so Settings can't turn them back on.
 - NetworkManager off, so apps see the network as online.
 - rtkit without its self-imposed process limit: OrbStack machines share one kernel, so with two Fedora machines
   running, the second rtkit could not start and GNOME took two minutes to appear.

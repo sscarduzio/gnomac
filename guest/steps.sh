@@ -74,10 +74,13 @@ check_gnome() {
   [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
   [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
   gs get org.gnome.shell enabled-extensions | grep -q "'$EXT'" &&
+  sudo -n cmp -s $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac &&
+  sudo -n cmp -s $D/dconf/00-gnomac.locks /etc/dconf/db/local.d/locks/00-gnomac &&
+  grep -qx system-db:local /etc/dconf/profile/user &&
   [ "$(gs get org.gnome.desktop.screensaver lock-enabled)" = false ] &&
   [ "$(gs get org.gnome.desktop.session idle-delay)" = "uint32 0" ] &&
-  [ "$(gs get org.gnome.desktop.lockdown disable-lock-screen)" = true ] &&
-  [ "$(gs get org.gnome.desktop.lockdown disable-user-switching)" = true ]
+  [ "$(gs get org.gnome.settings-daemon.plugins.power idle-dim)" = false ] &&
+  [ "$(gs writable org.gnome.desktop.screensaver lock-enabled)" = false ]
 }
 apply_gnome() {
   mkdir -p ~/.local/share/gnome-shell/extensions
@@ -89,16 +92,16 @@ l = ast.literal_eval(cur) if cur.strip() else []
 print(repr(l + [sys.argv[2]] if sys.argv[2] not in l else l))
 PY
   # Cmd never reaches Linux (OrbStack swallows it); a lone tap of Option opens the overview instead.
-  # The Mac is the security boundary and locks itself: GNOME's lock screen would ask for a Linux password the
-  # user doesn't have, and there is only one user (no user switching).
   dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"\$(cat /tmp/og-ext)\" &&
-    gsettings set org.gnome.mutter overlay-key Alt_L &&
-    gsettings set org.gnome.desktop.screensaver lock-enabled false &&
-    gsettings set org.gnome.desktop.session idle-delay 0 &&
-    gsettings set org.gnome.desktop.lockdown disable-lock-screen true &&
-    gsettings set org.gnome.desktop.lockdown disable-user-switching true &&
-    gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing"
+    gsettings set org.gnome.mutter overlay-key Alt_L"
   rm -f /tmp/og-ext
+  # The Mac is the security boundary and locks and sleeps itself: GNOME's lock screen would ask for a Linux
+  # password the user doesn't have, and there is one user. System defaults with locks, so nothing turns them back on.
+  sudo -n install -D -m 644 $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac
+  sudo -n install -D -m 644 $D/dconf/00-gnomac.locks /etc/dconf/db/local.d/locks/00-gnomac
+  grep -qx system-db:local /etc/dconf/profile/user 2>/dev/null ||
+    printf 'user-db:user\nsystem-db:local\n' | sudo -n tee -a /etc/dconf/profile/user >/dev/null
+  sudo -n dconf update
 }
 
 PWC=~/.config/pipewire/pipewire.conf.d/10-orbsnd-quantum.conf

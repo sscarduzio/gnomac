@@ -20,7 +20,8 @@ r "sound: 1 s tone plays through PipeWire" "timeout 10 pw-cat --playback --raw -
 r "trust: polkit allows dnf transactions without a prompt" "pkcheck --action-id org.rpm.dnf.v0.rpm.execute_trusted_transaction --process \$\$" "pkcheck yes"
 r "trust: polkit allows other admin actions (timezone)" "pkcheck --action-id org.freedesktop.timedate1.set-timezone --process \$\$" "pkcheck yes"
 r "trust: login keyring exists, no password" "[ -f ~/.local/share/keyrings/login.keyring ] && [ \"\$(cat ~/.local/share/keyrings/default)\" = login ]" "login.keyring default"
-r "trust: no lock screen, no user switching" "[ \"\$(dbus-run-session gsettings get org.gnome.desktop.lockdown disable-lock-screen)\" = true ]" "lockdown set"
+LK=$(dbus-run-session sh -c 'for k in "screensaver lock-enabled" "screensaver idle-activation-enabled" "lockdown disable-lock-screen" "session idle-delay"; do set -- $k; echo "$(gsettings get org.gnome.desktop.$1 $2)/$(gsettings writable org.gnome.desktop.$1 $2)"; done; echo "$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim)/$(gsettings writable org.gnome.settings-daemon.plugins.power idle-dim)"' | tr '\n' ' ')
+r "trust: never locks, blanks or sleeps (locked system defaults)" "[ \"$LK\" = 'false/false false/false true/false uint32 0/false false/false ' ]" "$LK"
 NET=$(python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
 r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET (4 = full)"
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"

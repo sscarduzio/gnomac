@@ -39,6 +39,8 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/mac-mic.service",
     "gnomac.sudoers",
     "rtkit-orbstack.conf",
+    "dconf/00-gnomac",
+    "dconf/00-gnomac.locks",
 ];
 
 pub struct Step {
@@ -65,7 +67,7 @@ pub const STEPS: &[Step] = &[
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
-    Step { id: "gnome", title: "GNOME settings: Option key, extension, no lock screen", version: 2, deps: &["gnome-ext/"], extra: false },
+    Step { id: "gnome", title: "GNOME settings: Option key, extension, never locks or sleeps", version: 3, deps: &["gnome-ext/", "dconf/"], extra: false },
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Downloads, Documents and Home", &[]),
     step("session", "Installing the GNOME autostart unit", &["units/", "gnomac.sudoers"]),
