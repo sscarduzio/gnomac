@@ -107,8 +107,8 @@ pub fn profiles() -> Result<Vec<(String, String)>, String> {
     Ok(p)
 }
 
-pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data. Allow Gnomac when macOS asks to access data from other apps, \
-    or turn Gnomac on in System Settings → Privacy & Security → Full Disk Access, then try again.";
+pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data: turn Gnomac on in System Settings → Privacy & Security → \
+    Full Disk Access (Import… in the app opens it for you), then try again.";
 
 fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
     let o = Command::new("/usr/bin/sqlite3").arg(db).arg(sql).output().map_err(|e| e.to_string())?;

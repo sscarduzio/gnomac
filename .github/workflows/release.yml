@@ -16,6 +16,19 @@ jobs:
       - name: Tag matches Cargo.toml version
         run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
       - run: cargo test --release
+      - name: Import the Gnomac signing key
+        env:
+          P12: ${{ secrets.GNOMAC_SIGN_P12 }}
+          P12_PASSWORD: ${{ secrets.GNOMAC_SIGN_PASSWORD }}
+        run: |
+          test -n "$P12" || { echo "::error::GNOMAC_SIGN_P12 secret missing: users would lose permissions on update"; exit 1; }
+          K=$RUNNER_TEMP/gnomac.keychain-db; KP=$(uuidgen)
+          echo "$P12" | base64 --decode > $RUNNER_TEMP/g.p12
+          security create-keychain -p "$KP" "$K" && security set-keychain-settings -lut 3600 "$K" && security unlock-keychain -p "$KP" "$K"
+          security import $RUNNER_TEMP/g.p12 -k "$K" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$K" >/dev/null
+          security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
+          rm $RUNNER_TEMP/g.p12
       - run: scripts/bundle.sh
       # Signing and notarization run only when the secrets exist (see docs/releasing.md)
       - name: Import Developer ID certificate

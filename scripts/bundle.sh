@@ -32,5 +32,14 @@ plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>pub
 <key>NSCameraUsageDescription</key><string>Streams the Mac camera into GNOME.</string>
 <key>NSMicrophoneUsageDescription</key><string>Streams the Mac microphone into GNOME.</string>' > "$C/Info.plist"
 # Without the usage strings macOS kills the app (SIGABRT) on its first camera/mic access.
-codesign -s - -f --identifier "$ID.app" -r="designated => identifier \"$ID.app\"" "$APP"  # identifier-based: Accessibility, camera and mic grants survive rebuilds
+# Signed with the project's self-signed certificate when its key is in a keychain (login keychain here, a temporary
+# one in CI from the GNOMAC_SIGN_P12 secret): macOS ties camera/mic/Accessibility/data grants to that certificate,
+# so they survive updates and no other app can claim them. Without the key: ad-hoc, grants tied to this exact build.
+CERT=40a76beb10ef20e653551805455b9077487441f2  # SHA-1 of "Gnomac Self-Signed" (public; the key is the secret)
+if security find-identity -p codesigning | grep -qi "$CERT"; then
+  codesign -s "$CERT" -f --identifier "$ID.app" -r="designated => identifier \"$ID.app\" and certificate leaf = H\"$CERT\"" "$APP"
+else
+  echo "warning: Gnomac signing key not found, signing ad-hoc (permissions reset with every build)" >&2
+  codesign -s - -f --identifier "$ID.app" "$APP"
+fi
 codesign --verify --strict "$APP" && echo "built $APP ($(du -sh "$APP" | cut -f1))"

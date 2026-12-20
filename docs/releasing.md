@@ -9,6 +9,8 @@ Each step is skipped when its secrets are missing.
 
 | Secret | Used for |
 |---|---|
+| `GNOMAC_SIGN_P12` | **required**: base64 of the "Gnomac Self-Signed" code-signing key (.p12). macOS ties users' camera/mic/Accessibility/data permissions to this certificate, so they survive updates and no other app can claim them. Losing it means every user grants them again once. |
+| `GNOMAC_SIGN_PASSWORD` | its .p12 password |
 | `DEVELOPER_ID_CERT_P12` | base64 of a "Developer ID Application" certificate + key exported as .p12 (`base64 -i cert.p12 \| pbcopy`) |
 | `DEVELOPER_ID_CERT_PASSWORD` | the .p12 export password |
 | `APPLE_ID` | Apple ID email of the developer account (notarization) |

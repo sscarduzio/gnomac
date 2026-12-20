@@ -29,6 +29,8 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared { cfg: None, status: None, busy: None, progress: None, message: String::new() });
 static REFRESH: AtomicBool = AtomicBool::new(true);
+/// Set once Full Disk Access shows up after the guided flow: the tick reopens the Chrome import.
+static CHROME_READY: AtomicBool = AtomicBool::new(false);
 
 fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     f(&mut SHARED.lock().unwrap_or_else(|e| e.into_inner()))
@@ -221,6 +223,10 @@ define_class!(
         #[unsafe(method(tick:))]
         fn tick(&self, _t: &NSTimer) {
             keys::tap::tick(&cfg(), log);
+            if CHROME_READY.swap(false, Ordering::SeqCst) {
+                self.show();
+                self.handle(act::CHROME_IMPORT);
+            }
             self.redraw();
         }
     }
@@ -275,6 +281,36 @@ fn confirm(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> bool {
     a.addButtonWithTitle(&ns(ok));
     a.addButtonWithTitle(&ns("Cancel"));
     a.runModal() == NSAlertFirstButtonReturn
+}
+
+/// macOS keeps Chrome's data behind Full Disk Access, and that list only takes apps added by hand. So: show Gnomac
+/// in Finder (to drag in), open the pane, and watch for the permission; the tick reopens the import when it lands.
+fn guide_full_disk_access(mtm: MainThreadMarker) {
+    if !confirm(
+        mtm,
+        "Let Gnomac read Mac Chrome's data",
+        "macOS protects Chrome's data with Full Disk Access. Click Open Settings, then:\n\n\
+         1. Drag Gnomac from the Finder window into the Full Disk Access list (or click + and choose Gnomac).\n\
+         2. Make sure its switch is on.\n\
+         3. If macOS offers Quit & Reopen, click it, then click Import… again.\n\n\
+         Otherwise Gnomac notices the permission and continues the import by itself.",
+        "Open Settings",
+    ) {
+        return;
+    }
+    if let Some(app) = std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.to_path_buf())).filter(|p| p.extension().is_some_and(|x| x == "app")) {
+        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(app).status();
+    }
+    let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").status();
+    std::thread::spawn(|| {
+        for _ in 0..600 {
+            std::thread::sleep(Duration::from_secs(1));
+            if crate::chrome::profiles().is_ok() {
+                log("full disk access granted: reopening the Chrome import");
+                return CHROME_READY.store(true, Ordering::SeqCst);
+            }
+        } // ponytail: gives up after 10 minutes; Import… starts over
+    });
 }
 
 fn toggle(c: &mut Config, tag: isize) {
@@ -371,6 +407,7 @@ impl Controller {
                 a.setMessageText(&ns("Import from Mac Chrome"));
                 let profiles = match profiles {
                     Ok(p) if !p.is_empty() => p,
+                    Err(e) if e == crate::chrome::BLOCKED => return guide_full_disk_access(mtm),
                     r => {
                         a.setInformativeText(&ns(r.err().as_deref().unwrap_or("No Chrome profile found on this Mac.")));
                         a.runModal();
