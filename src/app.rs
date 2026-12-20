@@ -320,6 +320,11 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
         if let Some(id) = find_window(o, machine) {
             o.run(&["apps", "show", &id.to_string()])?;
             let cfg = Config { machine: machine.into(), ..Config::load() };
+            // Immersive: the viewer opens maximized; real full screen when Gnomac may do it
+            if cfg.immersive && crate::keys::tap::trusted() {
+                std::thread::sleep(Duration::from_millis(500));
+                let _ = crate::keys::tap::ax_fullscreen(&window_title(machine), Some(true));
+            }
             return resume_bridges(o, &cfg).map_err(|e| format!("GNOME is open, but a camera/mic bridge did not resume: {e}"));
         }
         if Instant::now() > deadline {
@@ -362,15 +367,19 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
 }
 
 /// Switch the open GNOME window in or out of macOS full screen, live (the viewer toggles on SIGUSR1).
+/// Real macOS full screen through Accessibility (OrbStack's own full screen leaves a see-through title strip).
+/// Without the Accessibility permission the caller explains how to do it by hand.
 pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
-    let Some(id) = find_window(o, machine) else { return Err("GNOME is not open".into()) };
-    // Only a viewer built with the toggle patch handles SIGUSR1; an older one would die from it.
-    let out = o.script(machine, "P=$(pgrep -xu $(id -u) mutter-devkit | head -1); [ -n \"$P\" ] && grep -qa g_unix_signal_add /proc/$P/exe && kill -USR1 $P && echo ok", &mut |_| {})?;
-    if !out.contains("ok") {
-        return Err("This GNOME viewer predates the full-screen toggle: run Set up / Repair, then reopen GNOME".into());
+    if find_window(o, machine).is_none() {
+        return Err("GNOME is not open".into());
     }
-    o.run(&["apps", "show", &id.to_string()]).map(drop)
+    if !crate::keys::tap::trusted() {
+        return Err(NEEDS_AX.into());
+    }
+    crate::keys::tap::ax_fullscreen(&window_title(machine), None)
 }
+
+pub const NEEDS_AX: &str = "needs-accessibility";
 
 pub fn close_window(o: &Orb, machine: &str) -> Result<(), String> {
     o.script(machine, "systemctl --user stop gnomac-session", &mut |_| {}).map(drop)

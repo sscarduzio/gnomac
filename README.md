@@ -76,9 +76,13 @@ stays on the same Fedora release).
 ### Full screen
 
 **Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the GNOME
-window in and out of macOS full screen, live, in its own Space. GNOME's screen follows the window: on a 14-inch
-MacBook Pro it is 3600×2260 at 2× in full screen and the window's size otherwise. Immersive Mode only decides
-whether GNOME *starts* in full screen.
+window in and out of macOS full screen, live, in its own Space; so does **Toggle Full Screen** in the GNOME window's
+☰ menu. Gnomac does this through Accessibility (OrbStack's own full screen leaves a see-through title strip). Without
+the Accessibility permission Gnomac explains the manual way instead: click the GNOME window, then Globe-F (Fn-F) or
+Window › Enter Full Screen. GNOME's screen follows the window: on a 14-inch MacBook Pro it is 3600×2260 at 2× in
+full screen and the window's size otherwise. Immersive Mode opens GNOME maximized, and in full screen when Gnomac
+has Accessibility. In full screen the ☰ is hidden; Gnomac's menu-bar item, the "Gnomac Settings" launcher and the
+Quick Settings button stay available.
 
 macOS still shows a few things over a full-screen app. These are your Mac's settings; Gnomac doesn't change them:
 

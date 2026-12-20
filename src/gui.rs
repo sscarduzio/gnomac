@@ -361,6 +361,19 @@ impl Controller {
                     }
                 })
             }),
+            act::FULLSCREEN if !keys::tap::trusted() => {
+                // Real macOS full screen needs Accessibility; without it, say how to do it by hand.
+                if confirm(
+                    MainThreadMarker::from(self),
+                    "Make GNOME full screen from the Mac",
+                    "Click the GNOME window, then press Globe-F (Fn-F) or choose Window › Enter Full Screen in the menu bar. \
+                     Do the same to leave full screen.\n\nOr allow Gnomac under Accessibility and it does this for you, also \
+                     when Immersive Mode opens GNOME.",
+                    "Allow Accessibility…",
+                ) {
+                    keys::tap::ask_permission();
+                }
+            }
             act::FULLSCREEN => with_orb!("Switching full screen", |o, m| app::toggle_fullscreen(&o, &m).map(|_| String::new())),
             act::CLOSE => with_orb!("Closing GNOME", |o, m| app::close_window(&o, &m).map(|_| "GNOME closed.".into())),
             act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| app::stop_machine(&o, &m).map(|_| "Machine stopped.".into())),
