@@ -1,0 +1,57 @@
+# Architecture
+
+```
+OrbGnome.app ─ Contents/MacOS/OrbGnome      Rust: GUI (no args) or CLI (args); every guest asset compiled in
+             └ Contents/Helpers/CamBridge.app   Swift: camera/mic capture → TCP (its own TCC permissions)
+     │ orbctl (from the OrbStack bundle)
+     ▼
+OrbStack machine "gnome" (Fedora 44)
+  /opt/orbgnome/          assets written by setup (scripts, layer source, viewer patches, units)
+  ~/.local/state/orbgnome/steps     "<step> <version>" of each finished step
+  user unit orbgnome-session ─ gnome-session.sh ─ private PipeWire + gnome-shell --devkit
+                                                └ patched mutter-devkit (Wayland client of OrbStack → Mac window)
+  user units mac-camera / mac-mic ← TCP 5600/5601 from CamBridge
+```
+
+## Source
+| File | Role |
+|---|---|
+| `src/orb.rs` | Finds OrbStack (app bundle, version ≥ 2.3.0, `orbctl` inside the bundle since Finder apps have no Homebrew PATH); parses `orbctl list/snapshot list/apps list --format json`; runs scripts in the machine (`orbctl run -m M bash -s`, script on stdin) |
+| `src/provision.rs` | The ordered step list, the asset table (`include_str!`), versioning and the skip/run rule |
+| `src/app.rs` | Operations shared by GUI and CLI: status, setup, open/close window, export, delete; settings file |
+| `src/bridge.rs` | Camera/mic: LaunchAgent plist for CamBridge + guest unit on/off |
+| `src/gui.rs` | AppKit window + menu-bar item via `objc2` |
+| `guest/` | Everything that runs in the machine; `steps.sh` holds every step's `check_`/`apply_` |
+| `helper/CamBridge.swift` | The Mac-side capture helper |
+
+## Provisioning model
+- A step is skipped only if the machine recorded its **current version** and its **check passes**. So:
+  a failed run resumes at the failed step; a new app version redoes only changed steps; drift (a mutter update
+  that outdates the patched viewer, a Mesa update that outdates the Flatpak driver copy) is repaired by "Repair".
+- A step's version is its number plus a hash (FNV-1a) of the assets it consumes, so editing `guest/mdk/*.patch`
+  rebuilds the viewer on every machine without anyone bumping a number.
+- Guest binaries are never shipped: the layer and the viewer are compiled in the machine from embedded sources
+  and Fedora's own source RPM, so they always match the installed mutter/Mesa and are reproducible.
+- `apply_` runs as the default user; root parts use `sudo -n` (OrbStack machines have passwordless sudo).
+- Scripts are wrapped in `{ … } </dev/null` so bash parses all of the script before running it, and no command can
+  read the rest of the script from stdin.
+
+## GUI
+`objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a ~0.7 MB app, no web view.
+`egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.
+The cost is some `unsafe` and verbose constructors, contained in `gui.rs`.
+Work runs on threads that write to one `Mutex`; a 0.5 s main-thread timer redraws from it, and a poller refreshes
+status every 3 s (never starting a stopped machine, since `orbctl run` would).
+
+## Finding the GNOME window
+OrbStack's `apps list` gives titles but not machines. The viewer patch sets the title from `MDK_WINDOW_TITLE`
+("GNOME — <machine>"), so several machines can each run a GNOME window.
+
+## Bridges
+CamBridge runs as a LaunchAgent (plist in `~/Library/Application Support/orbgnome/`, not `~/Library/LaunchAgents`),
+so macOS asks camera/mic permission for CamBridge itself and the bridge lives until turned off or logout.
+Its designated requirement is identifier-based, so the permission survives rebuilds.
+
+## Signing and notarization (planned)
+Developer ID sign the helper, then the app, with hardened runtime; the helper needs the camera and audio-input
+entitlements under hardened runtime. Notarize the zipped app with `notarytool`, staple, ship as a DMG or zip.

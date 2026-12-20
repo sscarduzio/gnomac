@@ -1,0 +1,14 @@
+--- a/mdk/mdk-stream.c
++++ b/mdk/mdk-stream.c
+@@ -296,7 +296,10 @@
+         pod_builder,
+         SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle (&rect),
+         SPA_FORMAT_VIDEO_framerate, SPA_POD_Fraction (&SPA_FRACTION (0, 1)),
+-        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction (&min_framerate,
++        /* Default to the max rate, not 0: mutter turns the default into the virtual monitor's refresh rate, and
++         * a 0 Hz monitor makes wp_presentation v2 report refresh = UINT32_MAX ns (4.29 s), which GTK >= 4.24
++         * uses to schedule frames, so app animations and clicks lag by seconds. */
++        SPA_FORMAT_VIDEO_maxFramerate, SPA_POD_CHOICE_RANGE_Fraction (&max_framerate,
+                                                                       &min_framerate,
+                                                                       &max_framerate),
+         0);

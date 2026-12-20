@@ -1,0 +1,10 @@
+--- a/mdk/mdk-main-window.c
++++ b/mdk/mdk-main-window.c
+@@ -92,4 +92,7 @@
+ mdk_main_window_init (MdkMainWindow *main_window)
+ {
+   gtk_widget_init_template (GTK_WIDGET (main_window));
++  /* Lets a host app tell several devkit windows apart (OrbStack lists windows by title only). */
++  if (g_getenv ("MDK_WINDOW_TITLE"))
++    gtk_window_set_title (GTK_WINDOW (main_window), g_getenv ("MDK_WINDOW_TITLE"));
+ }

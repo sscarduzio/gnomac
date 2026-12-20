@@ -1,0 +1,8 @@
+[Unit]
+Description=Mac microphone bridge: PCM on TCP 5601 -> PipeWire source "Mac Microphone"
+[Service]
+ExecStart=/usr/bin/python3 /opt/orbgnome/mic-sink.py 5601
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=default.target

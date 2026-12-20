@@ -1,0 +1,279 @@
+//! OrbStack: detection, and the `orbctl` commands the app drives. Parsing is kept in pure functions (tested below).
+use serde_json::Value;
+use std::io::{BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Output, Stdio};
+
+/// 2.3.0 added GPU (Venus) and GUI (Wayland) support for machines.
+pub const MIN_VERSION: (u32, u32, u32) = (2, 3, 0);
+pub const DOWNLOAD_URL: &str = "https://orbstack.dev/download";
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Detect {
+    NotInstalled,
+    TooOld(String),
+    /// App present but its CLI is missing (should not happen with an intact bundle)
+    NoCli,
+    Ready { orbctl: PathBuf, version: String },
+}
+
+pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
+    let mut it = s.trim().split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(|p| p.parse().ok());
+    Some((it.next()??, it.next().flatten().unwrap_or(0), it.next().flatten().unwrap_or(0)))
+}
+
+pub fn version_ok(s: &str) -> bool {
+    parse_version(s).is_some_and(|v| v >= MIN_VERSION)
+}
+
+fn home() -> PathBuf {
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
+}
+
+pub fn detect() -> Detect {
+    let apps = [PathBuf::from("/Applications/OrbStack.app"), home().join("Applications/OrbStack.app")];
+    let Some(app) = apps.iter().find(|p| p.is_dir()) else { return Detect::NotInstalled };
+    let version = Command::new("/usr/bin/plutil")
+        .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
+        .arg(app.join("Contents/Info.plist"))
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
+    if !version_ok(&version) {
+        return Detect::TooOld(version);
+    }
+    // A Finder-launched app has no Homebrew PATH: use the CLI inside the bundle first.
+    let clis = [app.join("Contents/MacOS/bin/orbctl"), PathBuf::from("/opt/homebrew/bin/orbctl"), PathBuf::from("/usr/local/bin/orbctl")];
+    match clis.into_iter().find(|p| p.exists()) {
+        Some(orbctl) => Detect::Ready { orbctl, version },
+        None => Detect::NoCli,
+    }
+}
+
+pub fn detect_orb() -> Option<Orb> {
+    match detect() {
+        Detect::Ready { orbctl, .. } => Some(Orb { bin: orbctl }),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Machine {
+    pub name: String,
+    pub state: String,
+    pub distro: String,
+    pub version: String,
+    pub disk_bytes: u64,
+    pub user: String,
+}
+
+pub fn parse_machines(json: &str) -> Result<Vec<Machine>, String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("orbctl list: {e}"))?;
+    let arr = v.as_array().ok_or("orbctl list: not an array")?;
+    Ok(arr.iter().map(machine_from).collect())
+}
+
+fn machine_from(m: &Value) -> Machine {
+    let s = |v: &Value| v.as_str().unwrap_or_default().to_string();
+    Machine {
+        name: s(&m["name"]),
+        state: s(&m["state"]),
+        distro: s(&m["image"]["distro"]),
+        version: s(&m["image"]["version"]),
+        disk_bytes: m["disk_size"].as_u64().unwrap_or(0),
+        user: s(&m["config"]["default_username"]),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Snapshot {
+    pub name: String,
+    pub created: String,
+}
+
+pub fn parse_snapshots(json: &str) -> Result<Vec<Snapshot>, String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("orbctl snapshot list: {e}"))?;
+    let arr = v.as_array().ok_or("orbctl snapshot list: not an array")?;
+    Ok(arr
+        .iter()
+        .map(|s| {
+            let r = if s["record"].is_object() { &s["record"] } else { s };
+            let created = r["created_at"].as_str().unwrap_or_default();
+            // "2026-12-20T09:35:43.96Z" -> "2026-12-20 09:35 UTC"
+            let created = match (created.get(..10), created.get(11..16)) {
+                (Some(d), Some(t)) => format!("{d} {t} UTC"),
+                _ => created.to_string(),
+            };
+            Snapshot { name: r["name"].as_str().unwrap_or_default().to_string(), created }
+        })
+        .collect())
+}
+
+/// Window ids from `orbctl apps list --format json` whose title matches exactly.
+pub fn parse_window_ids(json: &str, title: &str) -> Result<Vec<u64>, String> {
+    let v: Value = serde_json::from_str(json).map_err(|e| format!("orbctl apps list: {e}"))?;
+    let wins = v["windows"].as_array().map(Vec::as_slice).unwrap_or_default();
+    Ok(wins.iter().filter(|w| w["title"].as_str() == Some(title)).filter_map(|w| w["id"].as_u64()).collect())
+}
+
+pub fn human_bytes(b: u64) -> String {
+    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    let (mut v, mut i) = (b as f64, 0);
+    while v >= 1000.0 && i < U.len() - 1 {
+        v /= 1000.0;
+        i += 1;
+    }
+    if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
+}
+
+/// orbctl prints "<error>" then "Run 'orbctl --help' for usage.": keep the error.
+pub fn error_text(stderr: &str) -> String {
+    let lines: Vec<&str> = stderr.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("Run 'orbctl")).collect();
+    if lines.is_empty() { "failed".into() } else { lines.join(" ") }
+}
+
+/// Thin wrapper around one `orbctl` binary (orbctl and orb are the same program).
+#[derive(Clone)]
+pub struct Orb {
+    pub bin: PathBuf,
+}
+
+fn ok(out: Output, what: &str) -> Result<String, String> {
+    if out.status.success() {
+        Ok(String::from_utf8_lossy(&out.stdout).into_owned())
+    } else {
+        let err = String::from_utf8_lossy(&out.stderr);
+        Err(format!("{what}: {}", error_text(&err)))
+    }
+}
+
+impl Orb {
+    pub fn run(&self, args: &[&str]) -> Result<String, String> {
+        let out = Command::new(&self.bin).args(args).stdin(Stdio::null()).output().map_err(|e| format!("orbctl: {e}"))?;
+        ok(out, &format!("orbctl {}", args.first().unwrap_or(&"")))
+    }
+
+    pub fn machines(&self) -> Result<Vec<Machine>, String> {
+        parse_machines(&self.run(&["list", "--format", "json"])?)
+    }
+
+    pub fn machine(&self, name: &str) -> Result<Option<Machine>, String> {
+        Ok(self.machines()?.into_iter().find(|m| m.name == name))
+    }
+
+    pub fn create(&self, name: &str) -> Result<String, String> {
+        self.run(&["create", "fedora:44", name])
+    }
+
+    pub fn snapshots(&self, name: &str) -> Result<Vec<Snapshot>, String> {
+        parse_snapshots(&self.run(&["snapshot", "list", name, "--format", "json"])?)
+    }
+
+    pub fn window_ids(&self, title: &str) -> Result<Vec<u64>, String> {
+        parse_window_ids(&self.run(&["apps", "list", "--format", "json"])?, title)
+    }
+
+    /// Run a bash script inside the machine as its default user. Lines of stdout and stderr stream to `log`;
+    /// stdout is also returned (the guest's stderr is merged into it). The script is wrapped in `{ }` so bash parses all of it before running anything,
+    /// and its commands get /dev/null as stdin (otherwise a child reading stdin would eat the rest of the script).
+    pub fn script(&self, machine: &str, script: &str, log: &mut dyn FnMut(&str)) -> Result<String, String> {
+        let mut child = Command::new(&self.bin)
+            .args(["run", "-m", machine, "bash", "-s"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("orb: {e}"))?;
+        let wrapped = format!("{{\nexec 2>&1\n{script}\n}} </dev/null\n");
+        child.stdin.take().unwrap().write_all(wrapped.as_bytes()).map_err(|e| format!("orb stdin: {e}"))?;
+        // stderr on its own thread so neither pipe can fill up and block the other
+        let err = child.stderr.take().unwrap();
+        let errs = std::thread::spawn(move || std::io::read_to_string(err).unwrap_or_default());
+        let mut out = String::new();
+        for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
+            log(&line);
+            out.push_str(&line);
+            out.push('\n');
+        }
+        let errs = errs.join().unwrap_or_default();
+        errs.lines().for_each(|l| log(l));
+        let status = child.wait().map_err(|e| e.to_string())?;
+        if status.success() {
+            return Ok(out);
+        }
+        if !errs.trim().is_empty() {
+            return Err(error_text(&errs)); // orbctl itself failed
+        }
+        Err(out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("script failed").to_string())
+    }
+
+    /// Quiet variant: true when the script exits 0.
+    pub fn check(&self, machine: &str, script: &str) -> bool {
+        self.script(machine, script, &mut |_| {}).is_ok()
+    }
+}
+
+pub fn mac_dir_of(machine: &str) -> PathBuf {
+    home().join("OrbStack").join(machine)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn versions() {
+        assert_eq!(parse_version("2.3.0"), Some((2, 3, 0)));
+        assert_eq!(parse_version("2.10"), Some((2, 10, 0)));
+        assert_eq!(parse_version("Version: 2.3.1 (2030100)"), Some((2, 3, 1)));
+        assert_eq!(parse_version(""), None);
+        assert!(version_ok("2.3.0") && version_ok("2.10.0") && version_ok("3.0"));
+        assert!(!version_ok("2.2.4") && !version_ok("1.9.9") && !version_ok("garbage"));
+    }
+
+    #[test]
+    fn machines_from_real_output() {
+        // orbctl 2.3.0 `list --format json`, trimmed
+        let j = r#"[{"id":"01MA","name":"wlgpu","image":{"distro":"fedora","version":"44","arch":"arm64","variant":"default"},
+            "config":{"isolated":false,"default_username":"sscarduzio"},"state":"running","disk_size":6787661824,"ip4":"192.168.139.219"},
+            {"name":"other","image":{"distro":"ubuntu","version":"26.04"},"config":{},"state":"stopped"}]"#;
+        let m = parse_machines(j).unwrap();
+        assert_eq!(m.len(), 2);
+        assert_eq!(m[0], Machine { name: "wlgpu".into(), state: "running".into(), distro: "fedora".into(), version: "44".into(), disk_bytes: 6787661824, user: "sscarduzio".into() });
+        assert_eq!((m[1].state.as_str(), m[1].disk_bytes, m[1].user.as_str()), ("stopped", 0, ""));
+        assert_eq!(parse_machines("[]").unwrap(), vec![]);
+        assert!(parse_machines("nope").is_err());
+        assert!(parse_machines("{}").is_err());
+    }
+
+    #[test]
+    fn snapshots_from_real_output() {
+        let j = r#"[{"record":{"id":"01MA9","machine_name":"og-probe","name":"s1","created_at":"2026-12-20T09:35:43.967086358Z","source_running":true}}]"#;
+        assert_eq!(parse_snapshots(j).unwrap(), vec![Snapshot { name: "s1".into(), created: "2026-12-20 09:35 UTC".into() }]);
+        assert_eq!(parse_snapshots("[]").unwrap(), vec![]);
+        // tolerate a future flat shape
+        assert_eq!(parse_snapshots(r#"[{"name":"x","created_at":"?"}]"#).unwrap()[0].name, "x");
+    }
+
+    #[test]
+    fn windows_by_title() {
+        let j = r#"{"running":true,"windows":[
+            {"id":712983042552721,"app_id":"org.gnome.Mutter.Mdk","title":"Mutter Development Kit","focused":false},
+            {"id":5,"app_id":"org.gnome.Mutter.Mdk","title":"GNOME — gnome","focused":true}]}"#;
+        assert_eq!(parse_window_ids(j, "GNOME — gnome").unwrap(), vec![5]);
+        assert_eq!(parse_window_ids(j, "Mutter Development Kit").unwrap(), vec![712983042552721]);
+        assert_eq!(parse_window_ids(r#"{"running":false}"#, "x").unwrap(), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn errors() {
+        assert_eq!(error_text("create 'x': machine already exists: 'x'\nRun 'orbctl --help' for usage.\n"), "create 'x': machine already exists: 'x'");
+        assert_eq!(error_text(""), "failed");
+    }
+
+    #[test]
+    fn bytes() {
+        assert_eq!(human_bytes(512), "512 B");
+        assert_eq!(human_bytes(6787661824), "6.8 GB");
+    }
+}

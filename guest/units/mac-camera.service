@@ -1,0 +1,8 @@
+[Unit]
+Description=Mac camera bridge: MJPEG on TCP 5600 -> PipeWire camera "Mac Camera"
+[Service]
+ExecStart=/usr/bin/python3 /opt/orbgnome/cam-sink.py 5600
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=default.target

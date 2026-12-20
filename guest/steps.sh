@@ -1,0 +1,142 @@
+# Provisioning steps, run inside the machine as its default user (passwordless sudo) by the Mac app:
+#   <vars> + this file + `<check|apply>_<step>`   piped to `orb -m <machine> bash -s`.
+# check_* must be cheap and side-effect free (exit 0 = done); apply_* must be safe to rerun.
+# The app records "<step> <version>" in /var/lib/orbgnome/steps after apply+check pass.
+set -euo pipefail
+D=/opt/orbgnome
+DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis
+  xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
+  pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
+  gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot"
+BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
+  pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel"
+gs() { dbus-run-session gsettings "$@"; }
+same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
+# The user's systemd manager comes up a few seconds after a fresh machine boots
+userbus() { for i in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
+
+check_desktop() { rpm -q $DESKTOP_PKGS >/dev/null; }
+apply_desktop() { sudo -n dnf install -y -q $DESKTOP_PKGS; }
+
+check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
+apply_buildtools() { sudo -n dnf install -y -q $BUILD_PKGS; }
+
+# assets: written by the app itself (it knows the hash); nothing to do here
+check_layer() { [ -f ~/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ -f ~/.local/lib/orb-uint8-layer/liborb_uint8_layer.so ]; }
+apply_layer() { bash $D/layer/install.sh; }
+
+check_viewer() {
+  [ -x $D/mdk/mutter-devkit ] && [ "$(cat $D/mdk/mutter-devkit.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]
+}
+apply_viewer() { sudo -n bash $D/mdk/build.sh; }
+
+check_polkit() { sudo -n cmp -s $D/49-orbgnome-dnf.rules /etc/polkit-1/rules.d/49-orbgnome-dnf.rules; }
+apply_polkit() {
+  sudo -n install -m 644 $D/49-orbgnome-dnf.rules /etc/polkit-1/rules.d/
+  sudo -n systemctl try-restart polkit
+}
+
+# NetworkManager sees eth0 as externally managed and reports "local only", so GNOME Software queues installs as
+# Pending. Without it, GLib's netlink monitor reports full connectivity. Cost: Settings > Network is empty.
+nm_units() { systemctl list-unit-files -q NetworkManager.service NetworkManager-wait-online.service 2>/dev/null | awk '{print $1}'; }
+check_network() { for u in $(nm_units); do ! systemctl is-enabled -q "$u" && ! systemctl is-active -q "$u" || return 1; done; }
+apply_network() { U=$(nm_units); [ -z "$U" ] || sudo -n systemctl disable --now $U; }
+
+# Flathub's aarch64 GL runtime has no Venus driver: copy the machine's own into a GL.host extension.
+# A Mesa update (dnf upgrade) makes the check fail, so running setup again refreshes it.
+FP_BRANCHES="25.08 26.08"
+check_flatpak() {
+  flatpak remotes --user --columns=name | grep -qx flathub || return 1
+  for b in $FP_BRANCHES; do
+    cmp -s /usr/lib64/libvulkan_virtio.so ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/$b/lib/libvulkan_virtio.so || return 1
+  done
+}
+apply_flatpak() {
+  flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+  BRANCHES="$FP_BRANCHES" bash $D/flatpak-venus.sh
+}
+
+EXT=libgl-unleak@orbgnome
+check_gnome() {
+  [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
+  [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
+  gs get org.gnome.shell enabled-extensions | grep -q "'$EXT'" &&
+  [ "$(gs get org.gnome.desktop.screensaver lock-enabled)" = false ] &&
+  [ "$(gs get org.gnome.desktop.session idle-delay)" = "uint32 0" ]
+}
+apply_gnome() {
+  mkdir -p ~/.local/share/gnome-shell/extensions
+  ln -sfn $D/gnome-ext/$EXT ~/.local/share/gnome-shell/extensions/$EXT
+  python3 - "$(gs get org.gnome.shell enabled-extensions)" "$EXT" > /tmp/og-ext <<'PY'
+import ast, sys
+cur = sys.argv[1].replace('@as ', '')
+l = ast.literal_eval(cur) if cur.strip() else []
+print(repr(l + [sys.argv[2]] if sys.argv[2] not in l else l))
+PY
+  # Cmd never reaches Linux (OrbStack swallows it); a lone tap of Option opens the overview instead.
+  # The Mac locks itself: GNOME's own lock would ask for a Linux password the user doesn't have.
+  dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"\$(cat /tmp/og-ext)\" &&
+    gsettings set org.gnome.mutter overlay-key Alt_L &&
+    gsettings set org.gnome.desktop.screensaver lock-enabled false &&
+    gsettings set org.gnome.desktop.session idle-delay 0 &&
+    gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing"
+  rm -f /tmp/og-ext
+}
+
+PWC=~/.config/pipewire/pipewire.conf.d/10-orbsnd-quantum.conf
+WPC=~/.config/wireplumber/wireplumber.conf.d/50-orbgnome-volume.conf
+check_audio() { same $D/10-orbsnd-quantum.conf $PWC && same $D/50-orbgnome-volume.conf $WPC; }
+apply_audio() {
+  install -D -m 644 $D/10-orbsnd-quantum.conf $PWC
+  install -D -m 644 $D/50-orbgnome-volume.conf $WPC
+}
+
+BM=~/.config/gtk-3.0/bookmarks
+check_files() { grep -qxF "file://$OG_MAC_HOME Mac Home" $BM 2>/dev/null; }
+apply_files() { mkdir -p ~/.config/gtk-3.0; echo "file://$OG_MAC_HOME Mac Home" >> $BM; }
+
+UNITS=~/.config/systemd/user
+check_session() {
+  same $D/units/orbgnome-session.service $UNITS/orbgnome-session.service &&
+  same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
+  [ -s ~/.config/orbgnome/session.env ] && systemctl --user is-enabled -q orbgnome-session &&
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ]
+}
+apply_session() {
+  userbus; mkdir -p $UNITS ~/.config/orbgnome
+  install -m 644 $D/units/*.service $UNITS/
+  # The user manager lacks part of OrbStack's GUI env (Mesa/Vulkan/GSK settings): snapshot it from this orb shell.
+  env | grep -E '^(MESA_|VK_|GSK_|LIBVA_|GST_VAAPI|ANGLE_|QSG_|ELECTRON_|MOZ_|SDL_|CHROMIUM_|WEBKIT_|BROWSER=|NO_AT_BRIDGE=|WAYLAND_DISPLAY=)' \
+    | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/orbgnome/session.env
+  systemctl --user daemon-reload
+  systemctl --user enable orbgnome-session.service
+  sudo -n loginctl enable-linger "$(id -un)"
+}
+
+# Optional extras
+check_chrome() { rpm -q google-chrome-stable >/dev/null && grep -q WebRTCPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
+apply_chrome() {
+  printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
+    sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
+  sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
+  sudo -n dnf install -y -q google-chrome-stable
+  # Chrome's PipeWire camera (the Mac camera bridge) needs a flag; user override, packaged file untouched
+  mkdir -p ~/.local/share/applications
+  sed -E 's|^(Exec=/usr/bin/google-chrome-stable)|\1 --enable-features=WebRTCPipeWireCamera|' \
+    /usr/share/applications/google-chrome.desktop > ~/.local/share/applications/google-chrome.desktop
+}
+
+T3_VER=0.1.17
+T3_SHA256=1fdafc664f8dc47089733c3b4675d2fddd19a0b0745d7a29fda8e1c681eea17d
+T3=~/Applications/t3code/T3-Code-arm64.AppImage
+check_t3code() { [ -x $T3 ] && [ -f ~/.local/share/applications/t3code-appimage.desktop ]; }
+apply_t3code() {
+  mkdir -p ~/Applications/t3code ~/.local/share/applications
+  curl -fsSL -o $T3.part "https://github.com/pingdotgg/t3code/releases/download/v$T3_VER/T3-Code-arm64.AppImage"
+  echo "$T3_SHA256  $T3.part" | sha256sum -c --quiet
+  chmod +x $T3.part; mv $T3.part $T3   # the app updates itself from here on
+  printf '[Desktop Entry]\nType=Application\nName=T3 Code\nExec=env -u DISPLAY %s %%U\nIcon=com.t3tools.T3Code.desktop\nTerminal=false\nCategories=Development;\nStartupWMClass=T3Code\n' "$T3" \
+    > ~/.local/share/applications/t3code-appimage.desktop
+}
+
+"$@"

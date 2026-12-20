@@ -1,0 +1,104 @@
+mod app;
+mod bridge;
+mod gui;
+mod orb;
+mod provision;
+
+use app::Config;
+use std::io::Write;
+
+const USAGE: &str = "orbgnome: a GNOME desktop on your Mac, run by OrbStack.
+
+With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
+  status                    OrbStack, machine, setup and window state
+  setup [--extras a,b]      create the machine if needed and provision it (extras: chrome, t3code)
+  open | close              open / close the GNOME window
+  start | stop              start / stop the machine
+  snapshot [NAME] | snapshots | restore NAME
+  export                    full backup to ~/orbgnome backups/
+  delete                    delete the machine and all its files
+  camera on|off | mic on|off
+Machine name: saved setting (default 'gnome'); ORBGNOME_MACHINE overrides it.";
+
+fn main() {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // Finder/LaunchServices may pass -psn_...; anything else that is not a command is an error.
+    if args.iter().all(|a| a.starts_with("-psn")) {
+        return gui::run();
+    }
+    if let Err(e) = cli(&args) {
+        eprintln!("error: {e}");
+        std::process::exit(1);
+    }
+}
+
+fn log_line(line: &str) {
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(app::log_path()) {
+        let _ = writeln!(f, "{line}");
+    }
+}
+
+fn cli(args: &[String]) -> Result<(), String> {
+    let mut cfg = Config::load();
+    let a: Vec<&str> = args.iter().map(String::as_str).collect();
+    let st = || app::status(&cfg);
+    let orb = || app::require(orb::detect_orb());
+    match a.as_slice() {
+        ["status"] => {
+            let s = st();
+            println!("orbstack: {:?}", s.orb.as_ref().unwrap());
+            match &s.machine {
+                None => println!("machine: '{}' does not exist", cfg.machine),
+                Some(m) => println!("machine: {} {} ({} {}), {} on disk", m.name, m.state, m.distro, m.version, orb::human_bytes(m.disk_bytes)),
+            }
+            if let Some((d, t)) = s.setup {
+                println!("setup: {d}/{t} steps current");
+            }
+            println!("window: {}\ncamera bridge: {}\nmic bridge: {}", s.window, s.camera, s.mic);
+            s.snapshots.iter().for_each(|x| println!("snapshot: {} ({})", x.name, x.created));
+            if let Some(e) = s.error {
+                println!("error: {e}");
+            }
+        }
+        ["setup", rest @ ..] => {
+            if let ["--extras", e] = rest {
+                cfg.extras = Config::parse(&format!("extras={e}")).extras;
+                cfg.save()?;
+            }
+            let t0 = std::time::Instant::now();
+            log_line(&format!("== setup '{}' extras={:?}", cfg.machine, cfg.extras));
+            let r = app::setup(&orb()?, &cfg, &mut |ev| match ev {
+                provision::Event::Step { index, total, title, skipped } => {
+                    let msg = format!("[{:>4.0}s] {}/{} {}{}", t0.elapsed().as_secs_f64(), index + 1, total, title, if skipped { " (done)" } else { "" });
+                    println!("{msg}");
+                    log_line(&msg);
+                }
+                provision::Event::Line(l) => log_line(l),
+            });
+            log_line(&format!("== setup result: {r:?}"));
+            r?;
+            println!("[{:>4.0}s] setup complete", t0.elapsed().as_secs_f64());
+        }
+        ["open"] => app::open_window(&orb()?, &cfg.machine)?,
+        ["close"] => app::close_window(&orb()?, &cfg.machine)?,
+        ["start"] => drop(orb()?.run(&["start", &cfg.machine])?),
+        ["stop"] => drop(orb()?.run(&["stop", &cfg.machine])?),
+        ["snapshot", name @ ..] => {
+            let mut v = vec!["snapshot", "create", cfg.machine.as_str()];
+            v.extend(name.iter().copied());
+            print!("{}", orb()?.run(&v)?);
+        }
+        ["snapshots"] => orb()?.snapshots(&cfg.machine)?.iter().for_each(|s| println!("{}\t{}", s.name, s.created)),
+        ["restore", name] => print!("{}", orb()?.run(&["snapshot", "restore", "-f", &cfg.machine, name])?),
+        ["export"] => println!("{}", app::export(&orb()?, &cfg.machine)?.display()),
+        ["delete"] => app::delete(&orb()?, &cfg.machine)?,
+        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] => {
+            let k = if *kind == "camera" { bridge::Kind::Camera } else { bridge::Kind::Mic };
+            let o = orb()?;
+            if *onoff == "on" { bridge::start(&o, &cfg.machine, k)? } else { bridge::stop(&o, &cfg.machine, k)? }
+        }
+        ["help" | "--help" | "-h"] => println!("{USAGE}"),
+        _ => return Err(USAGE.into()),
+    }
+    Ok(())
+}

@@ -1,0 +1,33 @@
+#!/bin/bash
+# Full GNOME Shell session, shown on the Mac as one window by OrbStack's Linux Apps host. Started by the systemd
+# user unit orbgnome-session.service (installed by the app's provisioning, /opt/orbgnome = this folder).
+# SHELL_GPU=0 forces software GL for the Shell; MDK_FIX=0 uses the stock mutter-devkit viewer.
+unset DISPLAY ORB_FIX_UINT8_DISABLE
+export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
+# Read by the patched viewer (0002 patch): the Mac app finds this machine's window by title.
+export MDK_WINDOW_TITLE="GNOME — $(hostname -s)"
+# The stock viewer makes the virtual monitor 0 Hz, so GTK >= 4.24 apps get refresh = 4.29 s and lag by seconds.
+# Mutter hard-codes /usr/libexec/mutter-devkit, so run in a private mount namespace with the patched viewer
+# bind-mounted over it (the package is not modified). A mutter update falls back to stock until re-provisioned.
+SELF=$(readlink -f "$0"); FIX=$(dirname "$SELF")/mdk
+if [ -z "$MDK_FIX_NS" ] && [ "${MDK_FIX:-1}" = 1 ] && [ -x "$FIX/mutter-devkit" ]; then
+  if [ "$(cat "$FIX/mutter-devkit.version" 2>/dev/null)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]; then
+    exec sudo -n --preserve-env unshare -m --propagation slave sh -c \
+      'mount --bind "$0/mutter-devkit" /usr/libexec/mutter-devkit &&
+       exec setpriv --reuid="$1" --regid="$2" --init-groups env MDK_FIX_NS=1 HOME="$3" PATH="$4" "$5"' \
+      "$FIX" "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$SELF"
+  fi
+  echo "orbgnome: patched mutter-devkit is for another mutter version; using the stock viewer (run setup again)" >&2
+fi
+# OrbStack's GPU drops 8-bit index draws (orbstack/orbstack#2851): without the uint8 layer the Shell draws no text.
+if [ ! -f "$HOME/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json" ] && [ "${SHELL_GPU:-1}" = 1 ]; then
+  echo "orbgnome: orb-uint8-layer not installed, using software GL for the Shell" >&2
+  SHELL_GPU=0
+fi
+# Software GL is set on gnome-shell only; the libgl-unleak extension unsets it once the Shell's GL is up.
+SW=; [ "${SHELL_GPU:-1}" = 1 ] || SW=LIBGL_ALWAYS_SOFTWARE=1
+exec dbus-run-session -- bash -c '
+  pipewire & sleep 1; wireplumber & pipewire-pulse 2>/dev/null &
+  sleep 1
+  exec env $1 gnome-shell --devkit --wayland --no-x11 --wayland-display=gnome-wl
+' _ $SW
