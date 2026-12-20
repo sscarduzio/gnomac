@@ -47,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTE="Unsigned build: on first launch right-click Gnomac → Open (or System Settings → Privacy & Security → Open Anyway)."
+          NOTE="Unsigned build: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."
           [ "$HAS_CERT" = true ] && NOTE="Signed and notarized."
           gh release create "$GITHUB_REF_NAME" dist/Gnomac-*.dmg dist/Gnomac-*.dmg.sha256 \
             --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE"

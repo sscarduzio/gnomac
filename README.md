@@ -23,8 +23,8 @@ your Mac home, and sound works without setup.
 - **Homebrew:** `brew install --cask sscarduzio/tap/gnomac`
 
 Releases are not signed with an Apple Developer ID yet, so macOS blocks the first launch ("Apple could not verify…").
-Open it once with **right-click → Open** (or System Settings → Privacy & Security → **Open Anyway**); after that it
-opens normally. With Homebrew you can instead choose to skip the quarantine flag yourself:
+Open it once, then go to System Settings → Privacy & Security and click **Open Anyway** (on macOS 14 a
+right-click → Open also works); after that it opens normally. With Homebrew you can instead choose to skip the quarantine flag yourself:
 `brew install --cask --no-quarantine sscarduzio/tap/gnomac` (your call: it turns off that check for this app).
 
 ## Use
