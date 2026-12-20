@@ -70,3 +70,13 @@ Its designated requirement is identifier-based, so the permission survives rebui
 entitlements) and notarization run only when their secrets exist; until then releases are ad-hoc signed and users
 allow them once in System Settings → Privacy & Security → Open Anyway. The same workflow bumps the Homebrew cask in `<owner>/homebrew-tap` when
 `TAP_GITHUB_TOKEN` is set. Details: [docs/releasing.md](docs/releasing.md).
+
+## Cmd capture
+
+`src/keys.rs`: `Capture` is the decision table (what to swallow, which evdev keys to send), unit-tested without
+macOS; `keys::tap` is a session event tap (not the HID tap) on the main run loop, created only with the setting on
+and Accessibility granted. It checks the front window when Cmd goes down (frontmost app is OrbStack's
+`dev.kdrag0n.MacVirt.wayland-host` and its front window covers a screen) and every half second. Keys go as
+`"<evdev> <1|0>"` lines over TCP to `guest/key-sink.py`, which injects them with mutter's RemoteDesktop D-Bus API
+(`NotifyKeyboardKeycode`) on gnome-shell's bus and releases held keys when the connection drops. A lone Cmd tap
+becomes an Alt tap because GNOME's overlay key here is Alt_L (Option).

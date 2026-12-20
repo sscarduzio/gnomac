@@ -132,6 +132,7 @@ UNITS=~/.config/systemd/user
 check_session() {
   same $D/units/gnomac-session.service $UNITS/gnomac-session.service &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
+  same $D/units/mac-keys.service $UNITS/mac-keys.service && systemctl --user is-enabled -q mac-keys &&
   [ -s ~/.config/gnomac/session.env ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
@@ -144,6 +145,8 @@ apply_session() {
     | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env
   systemctl --user daemon-reload
   systemctl --user enable gnomac-session.service
+  # Cmd capture listener: idle until Gnomac connects with the token it writes (see key-sink.py)
+  systemctl --user enable mac-keys.service && systemctl --user restart mac-keys.service
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }

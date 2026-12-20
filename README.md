@@ -50,6 +50,23 @@ Settings apply live in the running GNOME (Immersive Mode at the next launch; res
 The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off`, and
 `gnomac help` for the rest.
 
+### Cmd as Super in full screen
+
+OrbStack doesn't pass Cmd to Linux, and macOS keeps Cmd-Tab, Cmd-Space and Mission Control for itself. With
+**Cmd as Super in Full Screen** on (Home page, on by default) and Gnomac allowed in System Settings → Privacy &
+Security → **Accessibility**, Gnomac takes Cmd chords while GNOME's window is frontmost *and* full screen, and sends
+them to GNOME as Super: Cmd-Tab switches GNOME windows, Cmd-Space types Super-Space, a lone Cmd tap opens the
+overview. Keys without Cmd keep going through OrbStack.
+
+- **Control-Option-Esc** hands Cmd back to macOS until GNOME leaves the front.
+- Capture stops the moment another app, an alert or the windowed GNOME is in front, and GNOME gets key-ups for
+  anything still held.
+- Gnomac needs the Accessibility permission for this (an event tap). It never records or logs which keys you press;
+  its log only says when capture starts and stops. Turning the switch off, or removing the permission, stops it.
+- Keys reach GNOME through a small helper in the machine (`mac-keys`, TCP 5602) that accepts only clients presenting
+  a token kept in the machine (`~/.config/gnomac/keys.token`, mode 600), since other machines on OrbStack's network
+  can reach that port.
+
 **Updates** go through **Update System** in the menu-bar item (or `gnomac update`): it takes a `pre-update-…` snapshot
 (the last two are kept), runs `dnf upgrade` and `flatpak update` in the machine, then rechecks setup, which rebuilds
 the viewer for a new mutter. GNOME Software installs apps but shows no updates: its "Restart & Update" needs a
@@ -71,6 +88,7 @@ macOS still shows a few things over a full-screen app. These are your Mac's sett
 - **Dock** appears when the pointer reaches its edge. Putting it on the left or right (Desktop & Dock → Position on
   screen) keeps it away from GNOME's dash at the bottom.
 - **Hot corners** (Desktop & Dock → Hot Corners…) fire in full screen too; GNOME has its own top-left hot corner.
+- **Cmd** belongs to macOS unless you turn on Cmd capture (below).
 - The **camera notch** strip stays black: OrbStack keeps full-screen windows below it
   ([orbstack/orbstack#2854](https://github.com/orbstack/orbstack/issues/2854)).
 

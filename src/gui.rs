@@ -3,6 +3,7 @@
 //! the main thread redraws from it, and a poller refreshes the status every 3 s.
 use crate::app::{self, Config, Status};
 use crate::bridge::Kind;
+use crate::keys;
 use crate::orb::{self, Detect, Resources};
 use crate::provision::{self, EXTRAS};
 use objc2::rc::Retained;
@@ -135,6 +136,7 @@ mod act {
     pub const REPAIR: isize = 22;
     pub const FULLSCREEN: isize = 24;
     pub const UPDATE: isize = 25;
+    pub const CMD_CAPTURE: isize = 26;
     pub const SHOW_WINDOW: isize = 23;
     pub const EXTRA: isize = 100; // + index into EXTRAS
 }
@@ -150,6 +152,7 @@ mod lbl {
     pub const HOST: isize = 8;
     pub const IP: isize = 9;
     pub const LINUX_FILES: isize = 10;
+    pub const CMD: isize = 11;
 }
 
 /// (title, SF Symbol, tile color)
@@ -214,6 +217,7 @@ define_class!(
 
         #[unsafe(method(tick:))]
         fn tick(&self, _t: &NSTimer) {
+            keys::tap::tick(&cfg(), log);
             self.redraw();
         }
     }
@@ -247,6 +251,7 @@ fn toggle(c: &mut Config, tag: isize) {
     match tag {
         act::IMMERSIVE => c.immersive ^= true,
         act::KEYBOARD => c.keyboard_match ^= true,
+        act::CMD_CAPTURE => c.cmd_capture ^= true,
         act::DARK => c.dark ^= true,
         act::LARGE_TEXT => c.large_text ^= true,
         act::AUTOSTART => c.autostart ^= true,
@@ -370,11 +375,14 @@ impl Controller {
                     Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for permission for CamBridge.".into() })
                 })
             }
-            act::IMMERSIVE | act::KEYBOARD | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
+            act::IMMERSIVE | act::KEYBOARD | act::CMD_CAPTURE | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
                 toggle(&mut c, tag);
                 let _ = c.save();
                 shared(|s| s.cfg = Some(c.clone()));
-                if tag != act::LAUNCH_ON_OPEN && st.running() {
+                if tag == act::CMD_CAPTURE && c.cmd_capture && !keys::tap::trusted() {
+                    keys::tap::ask_permission();
+                }
+                if tag != act::LAUNCH_ON_OPEN && tag != act::CMD_CAPTURE && st.running() {
                     with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
                 }
             }
@@ -506,6 +514,7 @@ impl Controller {
                 lbl::STATUS => status.as_str(),
                 lbl::DETAIL => detail.as_str(),
                 lbl::KEYBOARD => keyboard.as_str(),
+                lbl::CMD => &keys::tap::status(&c),
                 lbl::MACHINE => machine_line.as_str(),
                 lbl::SNAPSHOTS => snaps.as_str(),
                 lbl::SETUP => setup.as_str(),
@@ -537,6 +546,7 @@ impl Controller {
         let on = |k: isize| match k {
             act::IMMERSIVE => c.immersive,
             act::KEYBOARD => c.keyboard_match,
+            act::CMD_CAPTURE => c.cmd_capture,
             act::DARK => c.dark,
             act::LARGE_TEXT => c.large_text,
             act::AUTOSTART => c.autostart,
@@ -809,6 +819,7 @@ pub fn run() {
     let quick = [
         { let s = b.switch(act::IMMERSIVE); b.row("arrow.up.left.and.arrow.down.right", NSColor::blackColor(), "Immersive Mode", "GNOME opens in full screen. Takes effect the next time it opens.", None, Some(s)) },
         { let s = b.switch(act::KEYBOARD); b.row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", &format!("Linux uses {layout_name} layout"), Some(lbl::KEYBOARD), Some(s)) },
+        { let s = b.switch(act::CMD_CAPTURE); b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s)) },
         { let s = b.switch(act::DARK); b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s)) },
         { let bt = b.button("Configure…", act::RESOURCES); b.row("cpu", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&bt))) },
     ];

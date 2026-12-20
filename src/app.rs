@@ -16,6 +16,8 @@ pub struct Config {
     pub immersive: bool,
     /// Linux keyboard layout follows the Mac's (Mac variant of the xkb layout)
     pub keyboard_match: bool,
+    /// Cmd as Super in full screen (needs Accessibility, granted by the user)
+    pub cmd_capture: bool,
     pub dark: bool,
     pub large_text: bool,
     /// GNOME starts with the machine (systemd user unit enabled)
@@ -29,7 +31,7 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { machine: DEFAULT_MACHINE.into(), extras: vec![], immersive: false, keyboard_match: true, dark: false, large_text: false, autostart: true, launch_on_open: false, camera: false, mic: false }
+        Config { machine: DEFAULT_MACHINE.into(), extras: vec![], immersive: false, keyboard_match: true, cmd_capture: true, dark: false, large_text: false, autostart: true, launch_on_open: false, camera: false, mic: false }
     }
 }
 
@@ -44,6 +46,7 @@ impl Config {
                 "extras" => c.extras = v.split(',').map(str::trim).filter(|e| provision::EXTRAS.iter().any(|(id, _)| id == e)).map(String::from).collect(),
                 "immersive" => c.immersive = b,
                 "keyboard_match" => c.keyboard_match = b,
+                "cmd_capture" => c.cmd_capture = b,
                 "dark" => c.dark = b,
                 "large_text" => c.large_text = b,
                 "autostart" => c.autostart = b,
@@ -58,11 +61,12 @@ impl Config {
     pub fn to_text(&self) -> String {
         let b = |x: bool| if x { "1" } else { "0" };
         format!(
-            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\ncamera={}\nmic={}\n",
+            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ncmd_capture={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\ncamera={}\nmic={}\n",
             self.machine,
             self.extras.join(","),
             b(self.immersive),
             b(self.keyboard_match),
+            b(self.cmd_capture),
             b(self.dark),
             b(self.large_text),
             b(self.autostart),

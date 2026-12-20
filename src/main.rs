@@ -1,6 +1,7 @@
 mod app;
 mod bridge;
 mod gui;
+mod keys;
 mod orb;
 mod provision;
 
@@ -20,7 +21,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
   set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when GNOME opens
-  set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off
+  set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open on|off
 Machine name: saved setting (default 'gnome'); GNOMAC_MACHINE overrides it.";
 
 fn main() {
@@ -113,6 +114,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             match *key {
                 "immersive" => c.immersive = v,
                 "keyboard" => c.keyboard_match = v,
+                "cmd-capture" => c.cmd_capture = v,
                 "dark" => c.dark = v,
                 "large-text" => c.large_text = v,
                 "autostart" => c.autostart = v,
