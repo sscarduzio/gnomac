@@ -12,22 +12,57 @@ pub const DEFAULT_MACHINE: &str = "gnome";
 pub struct Config {
     pub machine: String,
     pub extras: Vec<String>,
+    /// GNOME opens full screen (macOS full screen of OrbStack's window)
+    pub immersive: bool,
+    /// Linux keyboard layout follows the Mac's (Mac variant of the xkb layout)
+    pub keyboard_match: bool,
+    pub dark: bool,
+    pub large_text: bool,
+    /// GNOME starts with the machine (systemd user unit enabled)
+    pub autostart: bool,
+    /// Launch GNOME when the app opens
+    pub launch_on_open: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config { machine: DEFAULT_MACHINE.into(), extras: vec![], immersive: false, keyboard_match: true, dark: false, large_text: false, autostart: true, launch_on_open: false }
+    }
 }
 
 impl Config {
     pub fn parse(text: &str) -> Config {
-        let mut c = Config { machine: DEFAULT_MACHINE.into(), extras: vec![] };
+        let mut c = Config::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
-            match k.trim() {
-                "machine" if valid_machine_name(v.trim()) => c.machine = v.trim().into(),
+            let (k, v) = (k.trim(), v.trim());
+            let b = v == "1" || v == "true";
+            match k {
+                "machine" if valid_machine_name(v) => c.machine = v.into(),
                 "extras" => c.extras = v.split(',').map(str::trim).filter(|e| provision::EXTRAS.iter().any(|(id, _)| id == e)).map(String::from).collect(),
+                "immersive" => c.immersive = b,
+                "keyboard_match" => c.keyboard_match = b,
+                "dark" => c.dark = b,
+                "large_text" => c.large_text = b,
+                "autostart" => c.autostart = b,
+                "launch_on_open" => c.launch_on_open = b,
                 _ => {}
             }
         }
         c
     }
     pub fn to_text(&self) -> String {
-        format!("machine={}\nextras={}\n", self.machine, self.extras.join(","))
+        let b = |x: bool| if x { "1" } else { "0" };
+        format!(
+            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\n",
+            self.machine,
+            self.extras.join(","),
+            b(self.immersive),
+            b(self.keyboard_match),
+            b(self.dark),
+            b(self.large_text),
+            b(self.autostart),
+            b(self.launch_on_open)
+        )
     }
     fn path() -> PathBuf {
         bridge::support_dir().join("settings")
@@ -44,6 +79,83 @@ impl Config {
         std::fs::create_dir_all(bridge::support_dir()).map_err(|e| e.to_string())?;
         std::fs::write(Self::path(), self.to_text()).map_err(|e| e.to_string())
     }
+}
+
+/// macOS keyboard layout name -> (xkb layout+variant, readable name). Mac variants keep the symbols where the
+/// Mac keyboard prints them. None: unknown layout, Linux keeps its own setting.
+pub fn xkb_for_mac_layout(name: &str) -> Option<(&'static str, &'static str)> {
+    Some(match name {
+        "Finnish" => ("fi+mac", "Finnish"),
+        "Swedish" | "Swedish - Pro" => ("se+mac", "Swedish"),
+        "Norwegian" => ("no+mac", "Norwegian"),
+        "Danish" => ("dk+mac", "Danish"),
+        "German" => ("de+mac", "German"),
+        "Austrian" => ("at+mac", "German (Austria)"),
+        "Swiss German" => ("ch+de_mac", "Swiss German"),
+        "Swiss French" => ("ch+fr_mac", "Swiss French"),
+        "French" | "French - Numerical" => ("fr+mac", "French"),
+        "Italian" | "Italian - Pro" => ("it+mac", "Italian"),
+        "Spanish" | "Spanish - ISO" => ("es", "Spanish"),
+        "Portuguese" => ("pt+mac", "Portuguese"),
+        "Dutch" => ("nl+mac", "Dutch"),
+        "Icelandic" => ("is+mac", "Icelandic"),
+        "British" | "British - PC" => ("gb+mac", "British"),
+        "U.S." | "ABC" | "US" => ("us+mac", "U.S."),
+        _ => return None,
+    })
+}
+
+/// The Mac's current keyboard layout name, e.g. "Finnish" (from com.apple.keylayout.Finnish).
+pub fn mac_layout() -> Option<String> {
+    let out = Command::new("/usr/bin/defaults").args(["read", "com.apple.HIToolbox", "AppleCurrentKeyboardLayoutInputSourceID"]).output().ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    id.strip_prefix("com.apple.keylayout.").map(|n| n.replace('-', " - ").replace("  ", " "))
+}
+
+/// Push the preferences into the machine (live if GNOME runs; immersive applies at the next launch).
+pub fn apply_prefs(o: &Orb, cfg: &Config) -> Result<(), String> {
+    let b = |x: bool| if x { "1" } else { "0" };
+    let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
+    let script = format!(
+        "P_FULLSCREEN={} P_DARK={} P_XKB={} P_LARGE_TEXT={} P_AUTOSTART={}\n{}",
+        b(cfg.immersive),
+        b(cfg.dark),
+        provision::shq(xkb),
+        b(cfg.large_text),
+        b(cfg.autostart),
+        provision::asset("prefs.sh")
+    );
+    o.script(&cfg.machine, &script, &mut |_| {}).map(drop)
+}
+
+/// "Open Gnomac at login": a LaunchAgent that opens the app bundle.
+fn login_plist() -> PathBuf {
+    PathBuf::from(mac_home()).join("Library/LaunchAgents/dev.gnomac.login.plist")
+}
+
+pub fn login_item() -> bool {
+    login_plist().exists()
+}
+
+pub fn set_login_item(on: bool) -> Result<(), String> {
+    if !on {
+        return std::fs::remove_file(login_plist()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) });
+    }
+    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("run Gnomac from its .app bundle to open it at login")?;
+    let p = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<key>Label</key><string>dev.gnomac.login</string>
+<key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-a</string><string>{}</string></array>
+<key>RunAtLoad</key><true/>
+</dict></plist>
+"#,
+        bundle.display().to_string().replace('&', "&amp;").replace('<', "&lt;")
+    );
+    std::fs::create_dir_all(login_plist().parent().unwrap()).map_err(|e| e.to_string())?;
+    std::fs::write(login_plist(), p).map_err(|e| e.to_string())
 }
 
 /// Machine names become hostnames (<name>.orb.local) and appear in shell commands.
@@ -73,6 +185,11 @@ pub struct Status {
     pub snapshots: Vec<Snapshot>,
     pub camera: bool,
     pub mic: bool,
+    pub resources: Option<orb::Resources>,
+    pub gnome_version: Option<String>,
+    /// The Mac's keyboard layout name, e.g. "Finnish"
+    pub mac_layout: Option<String>,
+    pub login_item: bool,
     pub error: Option<String>,
 }
 
@@ -93,7 +210,14 @@ impl Status {
 
 /// Gather everything shown in the window. Never starts a stopped machine (`orb -m` would).
 pub fn status(cfg: &Config) -> Status {
-    let mut s = Status { orb: Some(orb::detect()), camera: bridge::running(Kind::Camera), mic: bridge::running(Kind::Mic), ..Default::default() };
+    let mut s = Status {
+        orb: Some(orb::detect()),
+        camera: bridge::running(Kind::Camera),
+        mic: bridge::running(Kind::Mic),
+        mac_layout: mac_layout(),
+        login_item: login_item(),
+        ..Default::default()
+    };
     let Some(o) = s.orb() else { return s };
     match o.machine(&cfg.machine) {
         Ok(m) => s.machine = m,
@@ -106,8 +230,12 @@ pub fn status(cfg: &Config) -> Status {
         return s;
     }
     s.snapshots = o.snapshots(&cfg.machine).unwrap_or_default();
+    s.resources = o.resources(&cfg.machine).ok();
     if s.running() {
-        s.setup = provision::recorded_done(&o, &cfg.machine, &cfg.extras).ok();
+        if let Ok((done, total, gnome)) = provision::recorded_done(&o, &cfg.machine, &cfg.extras) {
+            s.setup = Some((done, total));
+            s.gnome_version = gnome;
+        }
         s.window = find_window(&o, &cfg.machine).is_some();
     }
     s
@@ -140,7 +268,8 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
         }
         Some(_) => {}
     }
-    provision::run(o, &cfg.machine, &mac_home(), &cfg.extras, on)
+    provision::run(o, &cfg.machine, &mac_home(), &cfg.extras, on)?;
+    apply_prefs(o, cfg)
 }
 
 pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
@@ -197,11 +326,22 @@ mod tests {
 
     #[test]
     fn config_roundtrip() {
-        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\n");
-        assert_eq!(c, Config { machine: "desk-2".into(), extras: vec!["chrome".into(), "t3code".into()] });
+        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\n");
+        assert_eq!(c, Config { machine: "desk-2".into(), extras: vec!["chrome".into(), "t3code".into()], immersive: true, keyboard_match: false, ..Config::default() });
         assert_eq!(Config::parse(&c.to_text()), c);
         assert_eq!(Config::parse("").machine, DEFAULT_MACHINE);
         assert_eq!(Config::parse("machine=rm -rf /").machine, DEFAULT_MACHINE);
+    }
+
+    #[test]
+    fn keyboard_map() {
+        assert_eq!(xkb_for_mac_layout("Finnish"), Some(("fi+mac", "Finnish")));
+        assert_eq!(xkb_for_mac_layout("U.S.").unwrap().0, "us+mac");
+        assert_eq!(xkb_for_mac_layout("Klingon"), None);
+        // every mapped layout must exist in xkb (Fedora 44 evdev.lst has these Mac variants)
+        for n in ["Swiss German", "Swiss French", "Spanish", "British"] {
+            assert!(xkb_for_mac_layout(n).is_some());
+        }
     }
 
     #[test]

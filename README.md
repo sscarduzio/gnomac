@@ -13,21 +13,27 @@ your Mac home, and sound works without setup.
 - About 6 GB of disk for the machine
 
 ## Use
-Open `Gnomac.app`. Click **Set up GNOME** (about 6–10 minutes the first time, mostly package downloads), then
-**Open GNOME**. A menu-bar item opens and closes GNOME and toggles the bridges.
+Open `Gnomac.app` and click **Set Up GNOME** (about 3–10 minutes the first time, mostly package downloads), then
+**Launch GNOME**. A menu-bar item launches and closes GNOME and toggles the bridges.
+
+![Gnomac](docs/e2e/shots/app-page0.png)
 
 In GNOME: tap **Option** for the overview (OrbStack never passes Cmd alone to Linux); ⌘+key arrives as Ctrl+key.
 Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux files are at `~/OrbStack/<machine>` on the Mac.
 
-| Button | What it does |
+| Page | Settings |
 |---|---|
-| Set up / Repair | Creates the machine if needed, then runs every setup step that is missing, outdated or broken. Safe to rerun. |
-| Open / Close GNOME | Starts or stops the GNOME session (a systemd user unit in the machine) and brings its window forward |
-| Start / Stop / Delete | The OrbStack machine itself. Delete asks first. |
-| Take Snapshot / Restore | OrbStack's copy-on-write snapshots (instant). Restore asks first. |
-| Export Backup | Full copy of the machine to `~/gnomac backups/<machine>-<time>.tar.zst` (`orbctl import` restores it) |
-| Mac camera / microphone | Bridges into Linux, on until you turn them off. macOS asks once for permission for "CamBridge". |
-| Extras | Google Chrome (Google's arm64 repo) and T3 Code (official AppImage, checksum-pinned), installed by the next Set up |
+| Home | Launch / Show GNOME; **Immersive Mode** (GNOME opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
+| Apps | Google Chrome (Google's arm64 repo) and T3 Code (official AppImage, checksum-pinned); everything else from Software inside GNOME, with no password |
+| Permissions | Mac camera and microphone bridges (macOS asks once for "CamBridge"), sound, the no-Linux-passwords trust model |
+| Sharing | Mac home inside Linux; Linux files in Finder |
+| Network | `<machine>.orb.local` hostname and address |
+| Machine | Start/Stop, Close GNOME, Resources, snapshots (take/restore), full backup export, Repair (reruns setup), Delete |
+| Startup | Open Gnomac at login (a LaunchAgent written only when you turn it on), launch GNOME when Gnomac opens, GNOME starts with the machine |
+
+Settings apply live in the running GNOME (Immersive Mode at the next launch; resources at the next machine start).
+The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off`, and
+`gnomac help` for the rest.
 
 The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Support/gnomac/settings`, or
 `GNOMAC_MACHINE=<name>`, to use another one.

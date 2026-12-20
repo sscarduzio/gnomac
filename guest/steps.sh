@@ -5,7 +5,7 @@
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac
-DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis
+DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds
   xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring"
@@ -119,7 +119,7 @@ UNITS=~/.config/systemd/user
 check_session() {
   same $D/units/gnomac-session.service $UNITS/gnomac-session.service &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
-  [ -s ~/.config/gnomac/session.env ] && systemctl --user is-enabled -q gnomac-session &&
+  [ -s ~/.config/gnomac/session.env ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }

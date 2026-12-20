@@ -19,6 +19,7 @@ macro_rules! assets {
 /// Every file copied to GUEST_DIR. Text only: guest binaries are built inside the machine from these sources.
 pub const ASSETS: &[(&str, &str)] = assets![
     "steps.sh",
+    "prefs.sh",
     "gnome-session.sh",
     "flatpak-venus.sh",
     "cam-sink.py",
@@ -30,7 +31,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "layer/install.sh",
     "mdk/build.sh",
     "mdk/0001-mdk-default-maxFramerate-to-max.patch",
-    "mdk/0002-mdk-window-title-from-env.patch",
+    "mdk/0002-mdk-window-title-and-fullscreen-from-env.patch",
     "gnome-ext/libgl-unleak@gnomac/extension.js",
     "gnome-ext/libgl-unleak@gnomac/metadata.json",
     "units/gnomac-session.service",
@@ -124,6 +125,11 @@ pub fn decide(recorded: Option<&str>, want: &str, check_ok: bool) -> Action {
     if recorded == Some(want) && check_ok { Action::Skip } else { Action::Run }
 }
 
+/// The asset's text (for scripts the app pipes into the machine directly).
+pub fn asset(path: &str) -> &'static str {
+    ASSETS.iter().find(|(p, _)| *p == path).map(|(_, b)| *b).unwrap_or_default()
+}
+
 /// Single-quote for the shell.
 pub fn shq(s: &str) -> String {
     format!("'{}'", s.replace('\'', r"'\''"))
@@ -137,7 +143,8 @@ pub fn step_script(call: &str, mac_home: &str) -> String {
 
 /// One script that writes every asset into GUEST_DIR (in place: files built there, like the viewer, stay).
 pub fn assets_script() -> String {
-    let mut s = String::from("set -euo pipefail\nD=/opt/gnomac\nsudo -n mkdir -p $D\n");
+    // build.sh applies every *.patch it finds: drop old ones so a renamed patch is not applied twice
+    let mut s = String::from("set -euo pipefail\nD=/opt/gnomac\nsudo -n mkdir -p $D\nsudo -n rm -f $D/mdk/*.patch\n");
     for (path, body) in ASSETS {
         let mode = if path.ends_with(".sh") || path.ends_with(".py") { 755 } else { 644 };
         let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or(".");
@@ -192,12 +199,15 @@ pub fn run(orb: &Orb, machine: &str, mac_home: &str, extras: &[String], on: &mut
     Ok(())
 }
 
-/// Steps whose recorded version is current (no checks run: cheap enough for the status display).
-pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usize, usize), String> {
-    let state = parse_state(&orb.script(machine, &format!("cat {STATE_FILE} 2>/dev/null || true"), &mut |_| {})?);
+/// Steps whose recorded version is current (no checks run: cheap enough for the status display), plus the
+/// installed GNOME Shell version (one round trip for both).
+pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usize, usize, Option<String>), String> {
+    let out = orb.script(machine, &format!("cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' gnome-shell 2>/dev/null || true"), &mut |_| {})?;
+    let gnome = out.lines().find_map(|l| l.strip_prefix("GNOME=")).map(String::from);
+    let state = parse_state(&out);
     let steps = selected(extras);
     let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s))).count();
-    Ok((done, steps.len()))
+    Ok((done, steps.len(), gnome))
 }
 
 #[cfg(test)]

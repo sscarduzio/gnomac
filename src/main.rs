@@ -18,6 +18,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
   camera on|off | mic on|off
+  set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off
 Machine name: saved setting (default 'gnome'); GNOMAC_MACHINE overrides it.";
 
 fn main() {
@@ -96,6 +97,25 @@ fn cli(args: &[String]) -> Result<(), String> {
             let k = if *kind == "camera" { bridge::Kind::Camera } else { bridge::Kind::Mic };
             let o = orb()?;
             if *onoff == "on" { bridge::start(&o, &cfg.machine, k)? } else { bridge::stop(&o, &cfg.machine, k)? }
+        }
+        ["set", key, onoff @ ("on" | "off")] => {
+            let mut c = cfg.clone();
+            let v = *onoff == "on";
+            match *key {
+                "immersive" => c.immersive = v,
+                "keyboard" => c.keyboard_match = v,
+                "dark" => c.dark = v,
+                "large-text" => c.large_text = v,
+                "autostart" => c.autostart = v,
+                "launch-on-open" => c.launch_on_open = v,
+                _ => return Err(USAGE.into()),
+            }
+            c.save()?;
+            // prefs.sh only runs on a running machine (orbctl run would start a stopped one); setup applies them too
+            let o = orb()?;
+            if o.machine(&c.machine)?.is_some_and(|m| m.state == "running") {
+                app::apply_prefs(&o, &c)?;
+            }
         }
         ["help" | "--help" | "-h"] => println!("{USAGE}"),
         _ => return Err(USAGE.into()),

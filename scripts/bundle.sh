@@ -7,8 +7,9 @@ cd "$(dirname "$0")/.."
 NAME=Gnomac; ID=dev.gnomac; VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=dist/$NAME.app; C=$APP/Contents; H=$C/Helpers/CamBridge.app/Contents
 cargo build --release
-rm -rf "$APP"; mkdir -p "$C/MacOS" "$H/MacOS"
+rm -rf "$APP"; mkdir -p "$C/MacOS" "$C/Resources" "$H/MacOS"
 cp target/release/gnomac "$C/MacOS/$NAME"
+cp assets/AppIcon.icns "$C/Resources/"  # regenerate with: swift scripts/make-icon.swift
 swiftc -O -o "$H/MacOS/CamBridge" helper/CamBridge.swift
 plist() { # id name exe extra-keys
   cat <<P
@@ -30,7 +31,8 @@ P
 plist "$ID.cambridge" CamBridge CamBridge '<key>LSUIElement</key><true/>
 <key>NSCameraUsageDescription</key><string>Streams this camera into the Linux machine (GNOME camera).</string>
 <key>NSMicrophoneUsageDescription</key><string>Streams this microphone into the Linux machine (GNOME microphone).</string>' > "$H/Info.plist"
-plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>' > "$C/Info.plist"
+plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+<key>CFBundleIconFile</key><string>AppIcon</string>' > "$C/Info.plist"
 # Identifier-based designated requirement: macOS camera/mic permission survives rebuilds of the helper.
 codesign -s - -f --identifier "$ID.cambridge" -r="designated => identifier \"$ID.cambridge\"" "$C/Helpers/CamBridge.app"
 codesign -s - -f --identifier "$ID.app" "$APP"

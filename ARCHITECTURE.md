@@ -50,7 +50,11 @@ would leave GNOME running; a sudoers drop-in sets `!pam_session` for `unshare`.
 ## GUI
 `objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a ~0.7 MB app, no web view.
 `egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.
-The cost is some `unsafe` and verbose constructors, contained in `gui.rs`.
+The cost is some `unsafe` and verbose constructors, contained in `gui.rs`. The look (sidebar of colored symbol tiles,
+a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.
+Preferences live in the Mac-side settings file and are pushed into the machine by `guest/prefs.sh` (gsettings on
+the live GNOME session bus, `~/.config/gnomac/prefs.env` for the viewer, `systemctl --user enable/disable`).
+Immersive Mode is the viewer patch `MDK_FULLSCREEN=1` → `gtk_window_fullscreen`, which OrbStack maps to macOS full screen.
 Work runs on threads that write to one `Mutex`; a 0.5 s main-thread timer redraws from it, and a poller refreshes
 status every 3 s (never starting a stopped machine, since `orbctl run` would).
 

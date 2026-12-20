@@ -65,6 +65,7 @@ pub struct Machine {
     pub version: String,
     pub disk_bytes: u64,
     pub user: String,
+    pub ip4: String,
 }
 
 pub fn parse_machines(json: &str) -> Result<Vec<Machine>, String> {
@@ -82,6 +83,7 @@ fn machine_from(m: &Value) -> Machine {
         version: s(&m["image"]["version"]),
         disk_bytes: m["disk_size"].as_u64().unwrap_or(0),
         user: s(&m["config"]["default_username"]),
+        ip4: s(&m["ip4"]),
     }
 }
 
@@ -124,6 +126,29 @@ pub fn human_bytes(b: u64) -> String {
         i += 1;
     }
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
+}
+
+/// Per-machine limits from `orbctl config show` (0 = no limit / automatic).
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Resources {
+    pub cpu: u64,
+    pub memory_mib: u64,
+    pub disk_bytes: u64,
+}
+
+pub fn parse_resources(config_show: &str, machine: &str) -> Resources {
+    let mut r = Resources::default();
+    let prefix = format!("machine.{machine}.");
+    for (k, v) in config_show.lines().filter_map(|l| l.split_once(": ")) {
+        let n = v.trim().parse().unwrap_or(0);
+        match k.strip_prefix(&prefix) {
+            Some("cpu") => r.cpu = n,
+            Some("memory_mib") => r.memory_mib = n,
+            Some("disk_bytes") => r.disk_bytes = n,
+            _ => {}
+        }
+    }
+    r
 }
 
 /// orbctl prints "<error>" then "Run 'orbctl --help' for usage.": keep the error.
@@ -169,6 +194,18 @@ impl Orb {
         parse_snapshots(&self.run(&["snapshot", "list", name, "--format", "json"])?)
     }
 
+    pub fn resources(&self, machine: &str) -> Result<Resources, String> {
+        Ok(parse_resources(&self.run(&["config", "show"])?, machine))
+    }
+
+    /// Takes effect at the machine's next start.
+    pub fn set_resources(&self, machine: &str, r: Resources) -> Result<(), String> {
+        for (k, v) in [("cpu", r.cpu), ("memory_mib", r.memory_mib), ("disk_bytes", r.disk_bytes)] {
+            self.run(&["config", "set", &format!("machine.{machine}.{k}"), &v.to_string()])?;
+        }
+        Ok(())
+    }
+
     pub fn window_ids(&self, title: &str) -> Result<Vec<u64>, String> {
         parse_window_ids(&self.run(&["apps", "list", "--format", "json"])?, title)
     }
@@ -196,7 +233,7 @@ impl Orb {
             out.push('\n');
         }
         let errs = errs.join().unwrap_or_default();
-        errs.lines().for_each(|l| log(l));
+        errs.lines().for_each(log);
         let status = child.wait().map_err(|e| e.to_string())?;
         if status.success() {
             return Ok(out);
@@ -239,7 +276,7 @@ mod tests {
             {"name":"other","image":{"distro":"ubuntu","version":"26.04"},"config":{},"state":"stopped"}]"#;
         let m = parse_machines(j).unwrap();
         assert_eq!(m.len(), 2);
-        assert_eq!(m[0], Machine { name: "wlgpu".into(), state: "running".into(), distro: "fedora".into(), version: "44".into(), disk_bytes: 6787661824, user: "sscarduzio".into() });
+        assert_eq!(m[0], Machine { name: "wlgpu".into(), state: "running".into(), distro: "fedora".into(), version: "44".into(), disk_bytes: 6787661824, user: "sscarduzio".into(), ip4: "192.168.139.219".into() });
         assert_eq!((m[1].state.as_str(), m[1].disk_bytes, m[1].user.as_str()), ("stopped", 0, ""));
         assert_eq!(parse_machines("[]").unwrap(), vec![]);
         assert!(parse_machines("nope").is_err());
@@ -263,6 +300,14 @@ mod tests {
         assert_eq!(parse_window_ids(j, "GNOME — gnome").unwrap(), vec![5]);
         assert_eq!(parse_window_ids(j, "Mutter Development Kit").unwrap(), vec![712983042552721]);
         assert_eq!(parse_window_ids(r#"{"running":false}"#, "x").unwrap(), Vec::<u64>::new());
+    }
+
+    #[test]
+    fn resources() {
+        let t = "cpu: 9\nmachine.og.cpu: 4\nmachine.og.memory_mib: 8192\nmachine.og.disk_bytes: 0\nmachine.og-2.cpu: 2\nmachine.og.mounts: \n";
+        assert_eq!(parse_resources(t, "og"), Resources { cpu: 4, memory_mib: 8192, disk_bytes: 0 });
+        assert_eq!(parse_resources(t, "og-2").cpu, 2);
+        assert_eq!(parse_resources("", "x"), Resources::default());
     }
 
     #[test]

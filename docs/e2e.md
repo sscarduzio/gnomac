@@ -30,7 +30,16 @@ an RPM installed as the user over D-Bus through dnf5daemon, which is GNOME Softw
 Option overlay key, Mac Home bookmark, autostart.
 
 Screenshot, GNOME with text drawn on the GPU: ![GNOME](e2e/shots/og-e2e-gnome.png)
-The app: ![app](e2e/shots/app-ready.png) and during setup ![setup](e2e/shots/app-during-setup.png)
+The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![permissions](e2e/shots/app-page2.png)
+![machine](e2e/shots/app-page5.png) ![startup](e2e/shots/app-page6.png), and the older single-window UI during setup ![setup](e2e/shots/app-during-setup.png)
+
+## Preferences (after the UI redesign)
+| Check | Result |
+|---|---|
+| `gnomac set dark on`, `set large-text on` | applied live in 0.5 s / 0.2 s: `color-scheme 'prefer-dark'`, `text-scaling-factor 1.25`; keyboard `[('xkb','fi+mac')]` from the Mac's Finnish layout |
+| Viewer rebuild for the fullscreen patch (`setup` rerun) | 13 s, only the changed steps ran |
+| `set immersive on`, close, open | GNOME window 1800×1130 at (0,39): macOS full screen ![immersive](e2e/shots/og-e2e-immersive-dark.png) |
+| `gnome-backgrounds` added | Adwaita wallpaper after the next launch (it was a plain blue) |
 
 ## Bridges
 - Mic, guest side: a synthetic 440 Hz PCM stream from the Mac to `og-e2e.orb.local:5601` became the default
@@ -47,6 +56,7 @@ The app: ![app](e2e/shots/app-ready.png) and during setup ![setup](e2e/shots/app
 | rtkit shares its uid across OrbStack machines (one kernel), so its self-imposed NPROC limit is exhausted by another machine's rtkit | every RealtimeKit call hung 25 s; GNOME window took 111 s | rtkit `--no-limit-resources`; 12 s now |
 | OrbStack 2.3.0 sets `PIPEWIRE_RUNTIME_DIR`/`PULSE_SERVER` to its own audio proxy in `orb` shells | `wpctl` hung in tests (GNOME's apps are unaffected: their env has no such variables) | tests use the session's PipeWire |
 | `orbctl` and `orb` are the same binary but parse args by name | `orbctl -m M bash` is an error | `orbctl run -m M` |
+| A renamed viewer patch stayed in `/opt/gnomac/mdk` | both versions applied, viewer build failed | the assets step clears old `*.patch` files |
 | Viewer build failed once with no output | — | ERR traps name the failing command; `dnf download` retried |
 
 `wlgpu`'s own launcher has the same sudo-session and rtkit issues (not changed: it is the user's machine).

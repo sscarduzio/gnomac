@@ -1,29 +1,32 @@
-//! The app: one AppKit window plus a menu-bar item (objc2 bindings, no UI framework).
-//! Work runs on background threads that write into `SHARED`; a 0.5 s timer on the main thread redraws from it.
+//! The app window (sidebar + pages of cards, in the style of macOS settings apps) and the menu-bar item.
+//! objc2 + AppKit, no UI toolkit. Work runs on background threads that write into `SHARED`; a 0.5 s timer on
+//! the main thread redraws from it, and a poller refreshes the status every 3 s.
 use crate::app::{self, Config, Status};
 use crate::bridge::Kind;
-use crate::orb::{self, Detect};
+use crate::orb::{self, Detect, Resources};
 use crate::provision::{self, EXTRAS};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, Message, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
+use std::cell::RefCell;
 use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
+// ---------- shared state between worker threads and the UI ----------
+
 struct Shared {
     cfg: Option<Config>,
     status: Option<Status>,
-    /// What the running operation is doing; None when idle
     busy: Option<String>,
-    progress: f64,
+    progress: Option<f64>,
     message: String,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { cfg: None, status: None, busy: None, progress: 0.0, message: String::new() });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { cfg: None, status: None, busy: None, progress: None, message: String::new() });
 static REFRESH: AtomicBool = AtomicBool::new(true);
 
 fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -42,21 +45,25 @@ fn log(line: &str) {
 
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
 fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
-    if shared(|s| s.busy.replace(what.to_string())).is_some() {
-        shared(|s| s.busy = Some(s.busy.take().unwrap_or_default())); // keep the running one
+    let started = shared(|s| {
+        if s.busy.is_some() {
+            return false;
+        }
+        s.busy = Some(what.to_string());
+        s.message = format!("{what}…");
+        true
+    });
+    if !started {
         return;
     }
-    shared(|s| s.message = format!("{what}…"));
     log(&format!("== {what}"));
     std::thread::spawn(move || {
         let r = f();
         log(&format!("== result: {r:?}"));
         shared(|s| {
             s.busy = None;
-            s.message = match r {
-                Ok(m) => m,
-                Err(e) => format!("⚠️ {e}"),
-            };
+            s.progress = None;
+            s.message = r.unwrap_or_else(|e| format!("⚠️ {e}"));
         });
         REFRESH.store(true, Ordering::SeqCst);
     });
@@ -67,8 +74,7 @@ fn poller() {
         let mut ticks = 0;
         loop {
             if REFRESH.swap(false, Ordering::SeqCst) || ticks >= 12 {
-                let c = cfg();
-                let st = app::status(&c);
+                let st = app::status(&cfg());
                 shared(|s| s.status = Some(st));
                 ticks = 0;
             }
@@ -78,45 +84,108 @@ fn poller() {
     });
 }
 
-#[derive(Clone, Copy)]
-#[repr(isize)]
-enum Act {
-    Setup = 1,
-    Open,
-    Close,
-    Start,
-    Stop,
-    Delete,
-    Finder,
-    Log,
-    GetOrb,
-    Snapshot,
-    Restore,
-    Export,
-    Camera,
-    Mic,
-    ExtraBase = 100, // + index into EXTRAS
-    ShowWindow = 200,
+/// Setup with progress shown in the hero card.
+fn setup_then(open: bool) -> Result<String, String> {
+    let o = app::require(orb::detect_orb())?;
+    let c = cfg();
+    app::setup(&o, &c, &mut |ev| match ev {
+        provision::Event::Step { index, total, title, skipped } => {
+            let p = (index as f64 + if skipped { 1.0 } else { 0.0 }) / total as f64;
+            shared(|s| {
+                s.progress = Some(p);
+                s.message = format!("Setting up, step {} of {total}: {title}{}", index + 1, if skipped { "" } else { "…" });
+            });
+            log(&format!("step {}/{total} {title} skipped={skipped}", index + 1));
+        }
+        provision::Event::Line(l) => log(l),
+    })?;
+    if !open {
+        return Ok("Setup complete.".into());
+    }
+    shared(|s| {
+        s.progress = None;
+        s.message = "Opening GNOME…".into();
+    });
+    app::open_window(&o, &c.machine)?;
+    Ok(String::new())
 }
 
-struct Ivars {
-    window: Retained<NSWindow>,
-    orb: Retained<NSTextField>,
-    machine: Retained<NSTextField>,
-    setup: Retained<NSTextField>,
-    message: Retained<NSTextField>,
-    bar: Retained<NSProgressIndicator>,
-    snapshots: Retained<NSPopUpButton>,
-    buttons: Vec<(Act, Retained<NSButton>)>,
-    checks: Vec<(isize, Retained<NSButton>)>,
-    menu_items: Vec<(Act, Retained<NSMenuItem>)>,
+// ---------- actions and labels ----------
+
+mod act {
+    pub const LAUNCH: isize = 1;
+    pub const CLOSE: isize = 2;
+    pub const START_STOP: isize = 3;
+    pub const DELETE: isize = 5;
+    pub const FINDER: isize = 6;
+    pub const LOG: isize = 7;
+    pub const SNAPSHOT: isize = 9;
+    pub const RESTORE: isize = 10;
+    pub const EXPORT: isize = 11;
+    pub const CAMERA: isize = 12;
+    pub const MIC: isize = 13;
+    pub const IMMERSIVE: isize = 14;
+    pub const KEYBOARD: isize = 15;
+    pub const DARK: isize = 16;
+    pub const LARGE_TEXT: isize = 17;
+    pub const AUTOSTART: isize = 18;
+    pub const LOGIN: isize = 19;
+    pub const LAUNCH_ON_OPEN: isize = 20;
+    pub const RESOURCES: isize = 21;
+    pub const REPAIR: isize = 22;
+    pub const SHOW_WINDOW: isize = 23;
+    pub const EXTRA: isize = 100; // + index into EXTRAS
+}
+
+mod lbl {
+    pub const STATUS: isize = 1;
+    pub const DETAIL: isize = 2;
+    pub const KEYBOARD: isize = 3;
+    pub const RESOURCES: isize = 4;
+    pub const MACHINE: isize = 5;
+    pub const SNAPSHOTS: isize = 6;
+    pub const SETUP: isize = 7;
+    pub const HOST: isize = 8;
+    pub const IP: isize = 9;
+    pub const LINUX_FILES: isize = 10;
+}
+
+const PAGES: &[(&str, &str, fn() -> Retained<NSColor>)] = &[
+    ("Home", "house.fill", NSColor::systemBlueColor),
+    ("Apps", "square.grid.2x2.fill", NSColor::systemOrangeColor),
+    ("Permissions", "hand.raised.fill", NSColor::systemBlueColor),
+    ("Sharing", "folder.fill", NSColor::systemTealColor),
+    ("Network", "network", NSColor::systemBlueColor),
+    ("Machine", "cpu.fill", NSColor::systemPurpleColor),
+    ("Startup", "power", NSColor::systemGrayColor),
+];
+
+const W: f64 = 960.0;
+const H: f64 = 680.0;
+const SIDEBAR: f64 = 240.0;
+const CARD: f64 = 640.0;
+
+#[derive(Default)]
+struct Ui {
+    window: Option<Retained<NSWindow>>,
+    pages: Vec<Retained<NSStackView>>,
+    page_title: Option<Retained<NSTextField>>,
+    sidebar: Vec<(Retained<NSStackView>, Retained<NSTextField>)>,
+    current: usize,
+    labels: Vec<(isize, Retained<NSTextField>)>,
+    switches: Vec<(isize, Retained<NSSwitch>)>,
+    buttons: Vec<(isize, Retained<NSButton>)>,
+    menu: Vec<(isize, Retained<NSMenuItem>)>,
+    launch: Option<Retained<NSButton>>,
+    bar: Option<Retained<NSProgressIndicator>>,
+    snapshots: Option<Retained<NSPopUpButton>>,
 }
 
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
     #[name = "GnomacController"]
-    #[ivars = Ivars]
+    #[ivars = RefCell<Ui>]
     struct Controller;
 
     impl Controller {
@@ -128,6 +197,15 @@ define_class!(
         #[unsafe(method(menuAct:))]
         fn menu_act(&self, sender: &NSMenuItem) {
             self.handle(sender.tag());
+        }
+
+        #[unsafe(method(page:))]
+        fn page(&self, g: &NSGestureRecognizer) {
+            let Some(v) = g.view() else { return };
+            let i = self.ivars().borrow().sidebar.iter().position(|(b, _)| Retained::as_ptr(b).cast::<NSView>() == Retained::as_ptr(&v));
+            if let Some(i) = i {
+                self.show_page(i);
+            }
         }
 
         #[unsafe(method(tick:))]
@@ -161,389 +239,748 @@ fn confirm(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> bool {
     a.runModal() == NSAlertFirstButtonReturn
 }
 
+fn toggle(c: &mut Config, tag: isize) {
+    match tag {
+        act::IMMERSIVE => c.immersive ^= true,
+        act::KEYBOARD => c.keyboard_match ^= true,
+        act::DARK => c.dark ^= true,
+        act::LARGE_TEXT => c.large_text ^= true,
+        act::AUTOSTART => c.autostart ^= true,
+        act::LAUNCH_ON_OPEN => c.launch_on_open ^= true,
+        _ => {}
+    }
+}
+
+const CPU: &[u64] = &[0, 2, 4, 6, 8];
+const MEM_GB: &[u64] = &[0, 4, 8, 12, 16];
+const DISK_GB: &[u64] = &[0, 64, 128, 256];
+
+fn resources_text(r: Option<Resources>) -> String {
+    let Some(r) = r else { return "Unknown".into() };
+    let cpu = if r.cpu == 0 { "Automatic CPU".into() } else { format!("{} processor cores", r.cpu) };
+    let mem = if r.memory_mib == 0 { "automatic memory".into() } else { format!("{} GiB memory", r.memory_mib / 1024) };
+    let disk = if r.disk_bytes == 0 { "no disk limit".into() } else { format!("{} GiB disk", r.disk_bytes >> 30) };
+    format!("{cpu} · {mem} · {disk}")
+}
+
 impl Controller {
     fn mtm(&self) -> MainThreadMarker {
         MainThreadMarker::from(self)
     }
 
     fn show(&self) {
-        let w = &self.ivars().window;
-        w.makeKeyAndOrderFront(None);
+        if let Some(w) = &self.ivars().borrow().window {
+            w.makeKeyAndOrderFront(None);
+        }
         NSApplication::sharedApplication(self.mtm()).activate();
+    }
+
+    fn show_page(&self, i: usize) {
+        let mut ui = self.ivars().borrow_mut();
+        ui.current = i;
+        for (n, p) in ui.pages.iter().enumerate() {
+            p.setHidden(n != i);
+        }
+        if let Some(t) = &ui.page_title {
+            t.setStringValue(&ns(PAGES[i].0));
+        }
+        for (n, (b, l)) in ui.sidebar.iter().enumerate() {
+            let on = n == i;
+            let (fill, text) = if on { (NSColor::controlAccentColor(), NSColor::whiteColor()) } else { (NSColor::clearColor(), NSColor::labelColor()) };
+            style(b, &fill, 8.0, false);
+            l.setTextColor(Some(&text));
+        }
     }
 
     fn handle(&self, tag: isize) {
         let mtm = self.mtm();
-        let c = cfg();
+        let mut c = cfg();
         let st = shared(|s| s.status.clone()).unwrap_or_default();
         let m = c.machine.clone();
         let orb = st.orb();
         macro_rules! with_orb {
-            ($what:expr, |$o:ident| $body:expr) => {{
-                let Some($o) = orb.clone() else { return };
-                let m = m.clone();
-                let _ = &m;
-                work($what, move || $body);
+            ($what:expr, |$o:ident, $m:ident| $body:expr) => {{
+                if let Some($o) = orb.clone() {
+                    let $m = m.clone();
+                    work($what, move || $body);
+                }
             }};
         }
         match tag {
-            t if t == Act::Setup as isize => with_orb!("Setting up GNOME", |o| {
-                let c = cfg();
-                let mut n = 0.0;
-                app::setup(&o, &c, &mut |ev| match ev {
-                    provision::Event::Step { index, total, title, skipped } => {
-                        n = (index as f64 + if skipped { 1.0 } else { 0.0 }) / total as f64;
-                        let p = n;
-                        shared(|s| {
-                            s.progress = p;
-                            s.message = format!("Step {} of {total}: {title}{}", index + 1, if skipped { " (done)" } else { "…" });
-                        });
-                        log(&format!("step {}/{total} {title} skipped={skipped}", index + 1));
-                    }
-                    provision::Event::Line(l) => log(l),
-                })?;
-                shared(|s| s.progress = 1.0);
-                Ok("GNOME is set up. Click Open GNOME.".into())
-            }),
-            t if t == Act::Open as isize => with_orb!("Opening GNOME", |o| app::open_window(&o, &m).map(|_| "GNOME is open.".into())),
-            t if t == Act::Close as isize => with_orb!("Closing GNOME", |o| app::close_window(&o, &m).map(|_| "GNOME closed.".into())),
-            t if t == Act::Start as isize => with_orb!("Starting the machine", |o| o.run(&["start", &m]).map(|_| "Machine started.".into())),
-            t if t == Act::Stop as isize => with_orb!("Stopping the machine", |o| o.run(&["stop", &m]).map(|_| "Machine stopped.".into())),
-            t if t == Act::Delete as isize => {
-                let text = format!("Every file inside '{m}' is lost: installed apps, settings, and the Linux home. Snapshots of it are deleted too. Files in your Mac home are not touched.");
+            act::LAUNCH => match &st.orb {
+                Some(Detect::Ready { .. }) if st.set_up() => with_orb!("Opening GNOME", |o, m| app::open_window(&o, &m).map(|_| String::new())),
+                Some(Detect::Ready { .. }) => work("Setting up GNOME", || setup_then(true)),
+                _ => {
+                    let _ = std::process::Command::new("/usr/bin/open").arg(orb::DOWNLOAD_URL).spawn();
+                }
+            },
+            act::REPAIR => work("Checking the setup", || setup_then(false)),
+            act::CLOSE => with_orb!("Closing GNOME", |o, m| app::close_window(&o, &m).map(|_| "GNOME closed.".into())),
+            act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| o.run(&["stop", &m]).map(|_| "Machine stopped.".into())),
+            act::START_STOP => with_orb!("Starting the machine", |o, m| o.run(&["start", &m]).map(|_| "Machine started.".into())),
+            act::DELETE => {
+                let text = format!("Everything inside '{m}' is lost: installed apps, settings and the Linux home, and its snapshots. Your Mac files are not touched.");
                 if confirm(mtm, &format!("Delete the machine '{m}'?"), &text, "Delete") {
-                    with_orb!("Deleting the machine", |o| app::delete(&o, &m).map(|_| "Machine deleted.".into()));
+                    with_orb!("Deleting the machine", |o, m| app::delete(&o, &m).map(|_| "Machine deleted.".into()));
                 }
             }
-            t if t == Act::Finder as isize => app::open_path(&orb::mac_dir_of(&m)),
-            t if t == Act::Log as isize => {
+            act::FINDER => app::open_path(&orb::mac_dir_of(&m)),
+            act::LOG => {
                 let _ = std::process::Command::new("/usr/bin/open").args(["-a", "Console"]).arg(app::log_path()).spawn();
             }
-            t if t == Act::GetOrb as isize => {
-                let _ = std::process::Command::new("/usr/bin/open").arg(orb::DOWNLOAD_URL).spawn();
-            }
-            t if t == Act::Snapshot as isize => with_orb!("Taking a snapshot", |o| o.run(&["snapshot", "create", &m]).map(|_| "Snapshot taken.".into())),
-            t if t == Act::Restore as isize => {
-                let Some(name) = self.ivars().snapshots.titleOfSelectedItem().map(|s| s.to_string()) else { return };
+            act::SNAPSHOT => with_orb!("Taking a snapshot", |o, m| o.run(&["snapshot", "create", &m]).map(|_| "Snapshot taken.".into())),
+            act::RESTORE => {
+                let name = self.ivars().borrow().snapshots.as_ref().and_then(|p| p.titleOfSelectedItem()).map(|s| s.to_string()).unwrap_or_default();
                 let name = name.split("  (").next().unwrap_or_default().to_string();
-                let text = format!("The machine stops, and everything in it is replaced by snapshot '{name}'. Changes since then are lost (take a snapshot first to keep them).");
+                if name.is_empty() || st.snapshots.is_empty() {
+                    return;
+                }
+                let text = format!("The machine stops, and everything in it is replaced by '{name}'. Changes since then are lost (take a snapshot first to keep them).");
                 if confirm(mtm, &format!("Restore '{m}' from '{name}'?"), &text, "Restore") {
-                    with_orb!("Restoring the snapshot", |o| o.run(&["snapshot", "restore", "-f", &m, &name]).map(|_| "Restored. Start the machine or open GNOME.".into()));
+                    with_orb!("Restoring the snapshot", |o, m| o.run(&["snapshot", "restore", "-f", &m, &name]).map(|_| "Restored. Launch GNOME to start it.".into()));
                 }
             }
-            t if t == Act::Export as isize => with_orb!("Exporting a full backup (the machine pauses meanwhile)", |o| {
+            act::EXPORT => with_orb!("Exporting a full backup (the machine pauses meanwhile)", |o, m| {
                 let f = app::export(&o, &m)?;
                 app::open_path(&app::backup_dir());
                 Ok(format!("Backup written: {}", f.display()))
             }),
-            t if t == Act::Camera as isize || t == Act::Mic as isize => {
-                let k = if t == Act::Camera as isize { Kind::Camera } else { Kind::Mic };
+            act::CAMERA | act::MIC => {
+                let k = if tag == act::CAMERA { Kind::Camera } else { Kind::Mic };
                 let on = if k == Kind::Camera { st.camera } else { st.mic };
-                with_orb!(if on { "Stopping the bridge" } else { "Starting the bridge" }, |o| {
+                with_orb!(if on { "Turning the bridge off" } else { "Turning the bridge on" }, |o, m| {
                     if on { crate::bridge::stop(&o, &m, k) } else { crate::bridge::start(&o, &m, k) }
-                        .map(|_| if on { "Bridge off.".into() } else { "Bridge on. macOS may ask once for permission for CamBridge.".into() })
+                        .map(|_| if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for permission for CamBridge.".into() })
                 })
             }
-            t if (Act::ExtraBase as isize..Act::ShowWindow as isize).contains(&t) => {
-                let Some((id, _)) = EXTRAS.get((t - Act::ExtraBase as isize) as usize) else { return };
-                let mut c = c;
-                if c.extras.iter().any(|e| e == id) { c.extras.retain(|e| e != id) } else { c.extras.push(id.to_string()) }
+            act::IMMERSIVE | act::KEYBOARD | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
+                toggle(&mut c, tag);
                 let _ = c.save();
-                shared(|s| {
-                    s.cfg = Some(c);
-                    s.message = "Saved. Click Set up to install it (removing an extra does not uninstall it).".into();
-                });
+                shared(|s| s.cfg = Some(c.clone()));
+                if tag != act::LAUNCH_ON_OPEN && st.running() {
+                    with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
+                }
+            }
+            act::LOGIN => {
+                if let Err(e) = app::set_login_item(!st.login_item) {
+                    shared(|s| s.message = format!("⚠️ {e}"));
+                }
                 REFRESH.store(true, Ordering::SeqCst);
             }
-            t if t == Act::ShowWindow as isize => self.show(),
+            act::RESOURCES => self.configure_resources(st.resources.unwrap_or_default(), st.running()),
+            act::SHOW_WINDOW => self.show(),
+            t if (act::EXTRA..act::EXTRA + EXTRAS.len() as isize).contains(&t) => {
+                let id = EXTRAS[(t - act::EXTRA) as usize].0;
+                let adding = !c.extras.iter().any(|e| e == id);
+                if adding { c.extras.push(id.to_string()) } else { c.extras.retain(|e| e != id) }
+                let _ = c.save();
+                shared(|s| s.cfg = Some(c));
+                if adding && st.machine.is_some() {
+                    work("Installing", || setup_then(false));
+                }
+                REFRESH.store(true, Ordering::SeqCst);
+            }
             _ => {}
         }
         self.redraw();
     }
 
+    fn configure_resources(&self, cur: Resources, running: bool) {
+        let mtm = self.mtm();
+        let popup = |items: Vec<String>, sel: usize| {
+            let p = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
+            items.iter().for_each(|i| p.addItemWithTitle(&ns(i)));
+            p.selectItemAtIndex(sel as isize);
+            p
+        };
+        let idx = |v: &[u64], x: u64| v.iter().position(|y| *y == x).unwrap_or(0);
+        let cpu = popup(CPU.iter().map(|c| if *c == 0 { "Automatic".into() } else { format!("{c} cores") }).collect(), idx(CPU, cur.cpu));
+        let mem = popup(MEM_GB.iter().map(|g| if *g == 0 { "Automatic".into() } else { format!("{g} GiB") }).collect(), idx(MEM_GB, cur.memory_mib / 1024));
+        let disk = popup(DISK_GB.iter().map(|g| if *g == 0 { "No limit".into() } else { format!("{g} GiB") }).collect(), idx(DISK_GB, cur.disk_bytes >> 30));
+        let col = |l: &str, p: &NSPopUpButton| vstack(mtm, &[&label(mtm, l, 11.0, false, Some(NSColor::secondaryLabelColor())), p], 4.0);
+        let acc = hstack(mtm, &[&col("Processor", &cpu), &col("Memory", &mem), &col("Disk limit", &disk)], 12.0);
+        acc.setFrameSize(NSSize::new(380.0, 50.0));
+        let a = NSAlert::new(mtm);
+        a.setMessageText(&ns("Machine resources"));
+        a.setInformativeText(&ns("Limits for this Linux machine inside OrbStack. Automatic shares what OrbStack has. Changes apply when the machine restarts."));
+        a.setAccessoryView(Some(&acc));
+        a.addButtonWithTitle(&ns(if running { "Save and Restart" } else { "Save" }));
+        a.addButtonWithTitle(&ns("Cancel"));
+        if a.runModal() != NSAlertFirstButtonReturn {
+            return;
+        }
+        let r = Resources {
+            cpu: CPU[cpu.indexOfSelectedItem().max(0) as usize],
+            memory_mib: MEM_GB[mem.indexOfSelectedItem().max(0) as usize] * 1024,
+            disk_bytes: DISK_GB[disk.indexOfSelectedItem().max(0) as usize] << 30,
+        };
+        let Some(o) = orb::detect_orb() else { return };
+        let m = cfg().machine;
+        work("Saving resources", move || {
+            o.set_resources(&m, r)?;
+            if running {
+                o.run(&["restart", &m])?;
+            }
+            Ok("Resources saved.".into())
+        });
+    }
+
     fn redraw(&self) {
-        let iv = self.ivars();
-        let (st, busy, progress, message, c) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), s.cfg.clone().unwrap_or_else(Config::load)));
+        let ui = self.ivars().borrow();
+        let (st, busy, progress, message, c) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), s.cfg.clone().unwrap_or_default()));
         let st = st.unwrap_or_default();
         let ready = st.orb().is_some();
-        iv.orb.setStringValue(&ns(&match &st.orb {
-            None => "Checking for OrbStack…".into(),
-            Some(Detect::Ready { version, .. }) => format!("OrbStack {version} ✓"),
-            Some(Detect::NotInstalled) => "OrbStack is not installed. This app runs GNOME in OrbStack: install it, open it once, and come back (this window updates by itself).".into(),
-            Some(Detect::TooOld(v)) => format!("OrbStack {v} is too old: version 2.3.0 or newer is needed (GPU and Linux GUI apps). Update it from its menu, then come back."),
-            Some(Detect::NoCli) => "OrbStack is installed, but its command-line tool is missing. Reinstall OrbStack.".into(),
-        }));
         let exists = st.machine.is_some();
-        iv.machine.setStringValue(&ns(&match &st.machine {
-            _ if !ready => String::new(),
-            None => format!("Machine '{}': not created yet. Set up creates it (Fedora 44).", c.machine),
-            Some(m) => format!("Machine '{}': {} · {} {} · {} on disk · files at ~/OrbStack/{}", m.name, m.state, m.distro, m.version, orb::human_bytes(m.disk_bytes), m.name),
-        }));
-        iv.setup.setStringValue(&ns(&match st.setup {
-            _ if !exists => String::new(),
-            None => "Setup: start the machine to check".into(),
-            Some((d, t)) if d == t => format!("Setup: complete ({t} steps)"),
-            Some((d, t)) => format!("Setup: {d} of {t} steps done. Click Set up to finish or update."),
-        }));
-        let msg = if message.is_empty() { st.error.clone().unwrap_or_default() } else { message };
-        iv.message.setStringValue(&ns(&msg));
-        iv.bar.setHidden(busy.is_none() || !busy.as_deref().unwrap_or_default().starts_with("Setting up"));
-        iv.bar.setDoubleValue(progress * 100.0);
-
-        let idle = busy.is_none();
         let running = st.running();
         let set_up = st.set_up();
-        for (a, b) in &iv.buttons {
-            let on = match a {
-                Act::GetOrb => !ready,
-                Act::Log => true,
-                Act::Setup => ready && idle,
-                Act::Open => ready && idle && exists && (set_up || !running),
-                Act::Close => ready && idle && st.window,
-                Act::Start => ready && idle && exists && !running,
-                Act::Stop | Act::Snapshot | Act::Export => ready && idle && exists && (running || !matches!(a, Act::Stop)),
-                Act::Finder => ready && exists,
-                Act::Delete => ready && idle && exists,
-                Act::Restore => ready && idle && !st.snapshots.is_empty(),
-                _ => ready && idle,
+        let idle = busy.is_none();
+
+        // hero
+        let status = if !message.is_empty() && (busy.is_some() || message.starts_with('⚠')) {
+            message.clone()
+        } else {
+            match &st.orb {
+                None => "Checking for OrbStack…".into(),
+                Some(Detect::NotInstalled) => "Needs OrbStack, the free Linux runtime for Macs. Install it, open it once, and come back.".into(),
+                Some(Detect::TooOld(v)) => format!("OrbStack {v} is too old: 2.3.0 or newer adds the GPU and Linux windows. Update it from its menu."),
+                Some(Detect::NoCli) => "OrbStack's command-line tool is missing: reinstall OrbStack.".into(),
+                Some(Detect::Ready { .. }) if st.window => "GNOME is open".into(),
+                Some(Detect::Ready { .. }) if !exists => "Not set up yet: one click installs GNOME (about 5–10 minutes)".into(),
+                Some(Detect::Ready { .. }) if running && !set_up => "Setup incomplete or outdated: click to finish it".into(),
+                Some(Detect::Ready { .. }) => "Ready to launch".into(),
+            }
+        };
+        let detail = match (&st.orb, &st.machine) {
+            (Some(Detect::Ready { version, .. }), Some(mm)) => format!(
+                "{}Fedora {} · machine '{}' · OrbStack {version}",
+                st.gnome_version.as_ref().map(|v| format!("GNOME {v} · ")).unwrap_or_default(),
+                mm.version,
+                mm.name
+            ),
+            (Some(Detect::Ready { version, .. }), None) => format!("GNOME on Fedora 44 · OrbStack {version}"),
+            _ => "GNOME on Fedora 44, run by OrbStack".into(),
+        };
+        let machine_line = match &st.machine {
+            None => format!("'{}' does not exist yet", c.machine),
+            Some(mm) => format!("{} · Fedora {} · {} on disk", if running { "Running" } else { mm.state.as_str() }, mm.version, orb::human_bytes(mm.disk_bytes)),
+        };
+        let keyboard = match (&st.mac_layout, c.keyboard_match) {
+            (_, false) => "Off: Linux keeps its own layout".to_string(),
+            (Some(n), true) => match app::xkb_for_mac_layout(n) {
+                Some((_, name)) => format!("Linux types like this Mac: {name} (Mac variant)"),
+                None => format!("The Mac's layout ({n}) has no Linux match yet; Linux keeps its own"),
+            },
+            (None, true) => "Follows the Mac's keyboard layout".into(),
+        };
+        let snaps = match st.snapshots.len() {
+            0 => "Instant copy-on-write snapshots. None yet.".to_string(),
+            n => format!("{n} snapshot{}; latest {}", if n == 1 { "" } else { "s" }, st.snapshots.last().map(|s| s.created.as_str()).unwrap_or("")),
+        };
+        let setup = match st.setup {
+            Some((d, t)) if d == t => format!("All {t} setup steps current"),
+            Some((d, t)) => format!("{d} of {t} setup steps current"),
+            None if exists => "Start the machine to check".into(),
+            None => "Not set up".into(),
+        };
+        let host = format!("{}.orb.local: Linux services are reachable from the Mac by this name", c.machine);
+        let ip = st.machine.as_ref().map(|m| if m.ip4.is_empty() { "No address (machine stopped)".into() } else { format!("IPv4 {}", m.ip4) }).unwrap_or_default();
+        for (k, l) in &ui.labels {
+            let t = match *k {
+                lbl::STATUS => status.as_str(),
+                lbl::DETAIL => detail.as_str(),
+                lbl::KEYBOARD => keyboard.as_str(),
+                lbl::MACHINE => machine_line.as_str(),
+                lbl::SNAPSHOTS => snaps.as_str(),
+                lbl::SETUP => setup.as_str(),
+                lbl::HOST => host.as_str(),
+                lbl::IP => ip.as_str(),
+                lbl::RESOURCES => &resources_text(st.resources),
+                lbl::LINUX_FILES => &format!("~/OrbStack/{} on the Mac", c.machine),
+                _ => continue,
             };
-            b.setEnabled(on);
-            if matches!(a, Act::GetOrb) {
-                b.setHidden(ready);
+            if l.stringValue().to_string() != t {
+                l.setStringValue(&ns(t));
             }
         }
-        iv.buttons.iter().find(|(a, _)| matches!(a, Act::Setup)).map(|(_, b)| b.setTitle(&ns(if exists { "Set up / Repair" } else { "Set up GNOME" })));
-        for (tag, b) in &iv.checks {
-            let on = match *tag {
-                t if t == Act::Camera as isize => st.camera,
-                t if t == Act::Mic as isize => st.mic,
-                t => EXTRAS.get((t - Act::ExtraBase as isize) as usize).is_some_and(|(id, _)| c.extras.iter().any(|e| e == id)),
+        if let Some(b) = &ui.launch {
+            let (title, icon) = match &st.orb {
+                Some(Detect::Ready { .. }) if st.window => ("Show GNOME", "macwindow"),
+                Some(Detect::Ready { .. }) if set_up || (exists && !running) => ("Launch GNOME", "play.fill"),
+                Some(Detect::Ready { .. }) => ("Set Up GNOME", "arrow.down.circle.fill"),
+                _ => ("Get OrbStack", "arrow.up.right.square.fill"),
             };
-            b.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
-            let bridge = *tag == Act::Camera as isize || *tag == Act::Mic as isize;
-            b.setEnabled(ready && idle && (!bridge || (running && set_up)));
+            b.setTitle(&ns(title));
+            b.setImage(symbol(icon, 14.0).as_deref());
+            b.setEnabled(idle);
         }
-        for (a, item) in &iv.menu_items {
-            let (enabled, on) = match a {
-                Act::Open => (ready && idle && exists, false),
-                Act::Close => (ready && idle && st.window, false),
-                Act::Camera => (ready && idle && running && set_up, st.camera),
-                Act::Mic => (ready && idle && running && set_up, st.mic),
+        if let Some(bar) = &ui.bar {
+            bar.setHidden(progress.is_none());
+            bar.setDoubleValue(progress.unwrap_or(0.0) * 100.0);
+        }
+        let on = |k: isize| match k {
+            act::IMMERSIVE => c.immersive,
+            act::KEYBOARD => c.keyboard_match,
+            act::DARK => c.dark,
+            act::LARGE_TEXT => c.large_text,
+            act::AUTOSTART => c.autostart,
+            act::LAUNCH_ON_OPEN => c.launch_on_open,
+            act::LOGIN => st.login_item,
+            act::CAMERA => st.camera,
+            act::MIC => st.mic,
+            k => EXTRAS.get((k - act::EXTRA) as usize).is_some_and(|(id, _)| c.extras.iter().any(|e| e == id)),
+        };
+        for (k, sw) in &ui.switches {
+            sw.setState(if on(*k) { NSControlStateValueOn } else { NSControlStateValueOff });
+            let bridge = *k == act::CAMERA || *k == act::MIC;
+            sw.setEnabled(idle && (*k == act::LOGIN || *k == act::LAUNCH_ON_OPEN || ready) && (!bridge || (running && set_up)));
+        }
+        for (k, b) in &ui.buttons {
+            let en = match *k {
+                act::LOG | act::FINDER => *k == act::LOG || exists,
+                act::START_STOP => {
+                    b.setTitle(&ns(if running { "Stop" } else { "Start" }));
+                    ready && idle && exists
+                }
+                act::RESTORE => ready && idle && !st.snapshots.is_empty(),
+                act::CLOSE => ready && idle && st.window,
+                act::REPAIR => ready && idle,
+                _ => ready && idle && exists,
+            };
+            b.setEnabled(en);
+        }
+        for (k, it) in &ui.menu {
+            let (en, state) = match *k {
+                act::LAUNCH => (ready && idle, false),
+                act::CLOSE => (ready && idle && st.window, false),
+                act::CAMERA => (idle && running && set_up, st.camera),
+                act::MIC => (idle && running && set_up, st.mic),
                 _ => (true, false),
             };
-            item.setEnabled(enabled);
-            item.setState(if on { NSControlStateValueOn } else { NSControlStateValueOff });
+            it.setEnabled(en);
+            it.setState(if state { NSControlStateValueOn } else { NSControlStateValueOff });
         }
-        // Snapshot list: rebuild only when it changed (keeps the user's selection)
-        let mut names: Vec<String> = st.snapshots.iter().rev().map(|s| format!("{}  ({})", s.name, s.created)).collect();
-        if names.is_empty() {
-            names.push("No snapshots".into());
+        if let Some(p) = &ui.snapshots {
+            let mut names: Vec<String> = st.snapshots.iter().rev().map(|s| format!("{}  ({})", s.name, s.created)).collect();
+            if names.is_empty() {
+                names.push("No snapshots".into());
+            }
+            let cur: Vec<String> = (0..p.numberOfItems()).map(|i| p.itemTitleAtIndex(i).to_string()).collect();
+            if cur != names {
+                p.removeAllItems();
+                names.iter().for_each(|n| p.addItemWithTitle(&ns(n)));
+            }
+            p.setEnabled(!st.snapshots.is_empty());
         }
-        let cur: Vec<String> = (0..iv.snapshots.numberOfItems()).map(|i| iv.snapshots.itemTitleAtIndex(i).to_string()).collect();
-        if cur != names {
-            iv.snapshots.removeAllItems();
-            names.iter().for_each(|n| iv.snapshots.addItemWithTitle(&ns(n)));
-        }
-        iv.snapshots.setEnabled(!st.snapshots.is_empty());
     }
 }
 
-impl PartialEq<isize> for Act {
-    fn eq(&self, o: &isize) -> bool {
-        *self as isize == *o
-    }
-}
-impl PartialEq for Act {
-    fn eq(&self, o: &Act) -> bool {
-        *self as isize == *o as isize
-    }
+// ---------- view helpers ----------
+
+fn symbol(name: &str, size: f64) -> Option<Retained<NSImage>> {
+    let img = NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns(name), None)?;
+    let conf = NSImageSymbolConfiguration::configurationWithPointSize_weight(size, unsafe { NSFontWeightSemibold });
+    img.imageWithSymbolConfiguration(&conf)
 }
 
-fn label(mtm: MainThreadMarker, text: &str, bold: bool) -> Retained<NSTextField> {
+fn label(mtm: MainThreadMarker, text: &str, size: f64, bold: bool, color: Option<Retained<NSColor>>) -> Retained<NSTextField> {
     let l = NSTextField::wrappingLabelWithString(&ns(text), mtm);
-    if bold {
-        l.setFont(Some(&NSFont::boldSystemFontOfSize(17.0)));
+    let font = if bold { NSFont::boldSystemFontOfSize(size) } else { NSFont::systemFontOfSize(size) };
+    l.setFont(Some(&font));
+    if let Some(c) = color {
+        l.setTextColor(Some(&c));
     }
-    l.setPreferredMaxLayoutWidth(560.0);
+    l.setSelectable(false);
     l
 }
 
-fn row(mtm: MainThreadMarker, views: &[&NSView]) -> Retained<NSStackView> {
-    let r = NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm);
-    r.setOrientation(NSUserInterfaceLayoutOrientation::Horizontal);
-    r.setSpacing(8.0);
-    r
+fn stack(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, o: NSUserInterfaceLayoutOrientation) -> Retained<NSStackView> {
+    let s = NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm);
+    s.setOrientation(o);
+    s.setSpacing(spacing);
+    s
 }
 
-fn section(mtm: MainThreadMarker, title: &str) -> Retained<NSTextField> {
-    let l = NSTextField::labelWithString(&ns(title), mtm);
-    l.setFont(Some(&NSFont::boldSystemFontOfSize(13.0)));
-    l
+fn vstack(mtm: MainThreadMarker, views: &[&NSView], spacing: f64) -> Retained<NSStackView> {
+    let s = stack(mtm, views, spacing, NSUserInterfaceLayoutOrientation::Vertical);
+    s.setAlignment(NSLayoutAttribute::Leading);
+    s
+}
+
+fn hstack(mtm: MainThreadMarker, views: &[&NSView], spacing: f64) -> Retained<NSStackView> {
+    stack(mtm, views, spacing, NSUserInterfaceLayoutOrientation::Horizontal)
+}
+
+fn size(v: &NSView, w: Option<f64>, h: Option<f64>) {
+    if let Some(w) = w {
+        v.widthAnchor().constraintEqualToConstant(w).setActive(true);
+    }
+    if let Some(h) = h {
+        v.heightAnchor().constraintEqualToConstant(h).setActive(true);
+    }
+}
+
+/// Give `v` a rounded, filled (optionally bordered) backing layer. The view keeps its own auto-layout size.
+fn style(v: &NSView, fill: &NSColor, radius: f64, border: bool) {
+    v.setWantsLayer(true);
+    let Some(layer) = v.layer() else { return };
+    let cg = |c: &NSColor| -> *mut std::ffi::c_void { unsafe { msg_send![c, CGColor] } };
+    let layer: &AnyObject = layer.as_ref();
+    unsafe {
+        let _: () = msg_send![layer, setCornerRadius: radius];
+        let _: () = msg_send![layer, setBackgroundColor: cg(fill)];
+        let _: () = msg_send![layer, setBorderWidth: if border { 1.0f64 } else { 0.0 }];
+        let _: () = msg_send![layer, setBorderColor: cg(&NSColor::separatorColor())];
+    }
+}
+
+/// Colored rounded square with a white SF Symbol, like System Settings.
+fn tile(mtm: MainThreadMarker, sym: &str, color: &NSColor, side: f64) -> Retained<NSImageView> {
+    let iv = NSImageView::new(mtm);
+    if let Some(img) = symbol(sym, side * 0.5) {
+        iv.setImage(Some(&img));
+    }
+    iv.setContentTintColor(Some(&NSColor::whiteColor()));
+    size(&iv, Some(side), Some(side));
+    style(&iv, color, side * 0.24, false);
+    iv
+}
+
+fn card(mtm: MainThreadMarker, rows: &[Retained<NSView>]) -> Retained<NSStackView> {
+    let mut views: Vec<Retained<NSView>> = vec![];
+    for (i, r) in rows.iter().enumerate() {
+        if i > 0 {
+            let sep = NSBox::new(mtm);
+            sep.setBoxType(NSBoxType::Separator);
+            size(&sep, Some(CARD - 72.0), None);
+            let pad = hstack(mtm, &[&sep], 0.0);
+            pad.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 60.0, bottom: 0.0, right: 12.0 });
+            views.push(pad.into_super());
+        }
+        views.push(r.clone());
+    }
+    let refs: Vec<&NSView> = views.iter().map(|v| v.as_ref()).collect();
+    let s = vstack(mtm, &refs, 0.0);
+    style(&s, &NSColor::colorWithWhite_alpha(0.5, 0.07), 12.0, true);
+    size(&s, Some(CARD), None);
+    s
+}
+
+struct Builder<'a> {
+    mtm: MainThreadMarker,
+    target: &'a AnyObject,
+    ui: Ui,
+}
+
+impl Builder<'_> {
+    fn lbl(&mut self, key: isize, l: &Retained<NSTextField>) {
+        self.ui.labels.push((key, l.clone()));
+    }
+
+    fn switch(&mut self, tag: isize) -> Retained<NSView> {
+        let s = NSSwitch::new(self.mtm);
+        unsafe {
+            s.setTarget(Some(self.target));
+            s.setAction(Some(sel!(act:)));
+        }
+        s.setTag(tag);
+        self.ui.switches.push((tag, s.clone()));
+        s.into_super().into_super()
+    }
+
+    fn button(&mut self, title: &str, tag: isize) -> Retained<NSButton> {
+        let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(self.target), Some(sel!(act:)), self.mtm) };
+        b.setTag(tag);
+        self.ui.buttons.push((tag, b.clone()));
+        b
+    }
+
+    /// Icon tile, title, subtitle (optionally live-updated under `key`), and a control on the right.
+    fn row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, sub: &str, key: Option<isize>, control: Option<Retained<NSView>>) -> Retained<NSView> {
+        let mtm = self.mtm;
+        let t = label(mtm, title, 14.0, false, None);
+        let s = label(mtm, sub, 12.0, false, Some(NSColor::secondaryLabelColor()));
+        s.setPreferredMaxLayoutWidth(CARD - 250.0);
+        if let Some(k) = key {
+            self.lbl(k, &s);
+        }
+        let texts = vstack(mtm, &[&t, &s], 2.0);
+        texts.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+        let ic = tile(mtm, sym, &color, 32.0);
+        let mut v: Vec<&NSView> = vec![&ic, &texts];
+        if let Some(c) = &control {
+            v.push(c);
+        }
+        let r = hstack(mtm, &v, 14.0);
+        r.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 16.0, bottom: 12.0, right: 16.0 });
+        size(&r, Some(CARD), None);
+        r.into_super()
+    }
+}
+
+fn section(mtm: MainThreadMarker, title: &str) -> Retained<NSView> {
+    let l = label(mtm, title, 15.0, true, None);
+    let s = hstack(mtm, &[&l], 0.0);
+    s.setEdgeInsets(NSEdgeInsets { top: 14.0, left: 4.0, bottom: 0.0, right: 0.0 });
+    s.into_super()
+}
+
+fn view<T: AsRef<NSView>>(v: &T) -> Retained<NSView> {
+    v.as_ref().retain()
 }
 
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
     shared(|s| s.cfg = Some(Config::load()));
+    let c = cfg();
     let ns_app = NSApplication::sharedApplication(mtm);
     ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
 
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(680.0, 420.0)),
-            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable,
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)),
+            NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable | NSWindowStyleMask::FullSizeContentView,
             NSBackingStoreType::Buffered,
             false,
         )
     };
     unsafe { window.setReleasedWhenClosed(false) };
     window.setTitle(&ns("Gnomac"));
+    window.setTitlebarAppearsTransparent(true);
+    window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
 
-    let mk_label = |t: &str| label(mtm, t, false);
-    let orb_l = mk_label("Checking for OrbStack…");
-    let machine_l = mk_label("");
-    let setup_l = mk_label("");
-    let message_l = mk_label("");
-    message_l.setTextColor(Some(&NSColor::secondaryLabelColor()));
-    let bar = NSProgressIndicator::new(mtm);
-    bar.setIndeterminate(false);
-    bar.setMinValue(0.0);
-    bar.setMaxValue(100.0);
-    bar.setHidden(true);
-    let snapshots = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
-
-    // The controller is the buttons' target, so it must exist first: buttons are made by a closure over it.
-    let ctrl = mtm.alloc::<Controller>().set_ivars(Ivars {
-        window: window.clone(),
-        orb: orb_l.clone(),
-        machine: machine_l.clone(),
-        setup: setup_l.clone(),
-        message: message_l.clone(),
-        bar: bar.clone(),
-        snapshots: snapshots.clone(),
-        buttons: vec![],
-        checks: vec![],
-        menu_items: vec![],
-    });
+    let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };
     let target: &AnyObject = ctrl.as_ref();
+    let mut b = Builder { mtm, target, ui: Ui::default() };
 
-    let mut buttons = vec![];
-    let mut button = |title: &str, a: Act| {
-        let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(title), Some(target), Some(sel!(act:)), mtm) };
-        b.setTag(a as isize);
-        buttons.push((a, b.clone()));
-        b
-    };
-    let get_orb = button("Get OrbStack…", Act::GetOrb);
-    let r_main = row(mtm, &[&button("Set up GNOME", Act::Setup), &button("Open GNOME", Act::Open), &button("Close GNOME", Act::Close), &button("Show Log", Act::Log)]);
-    let r_machine = row(mtm, &[&button("Start", Act::Start), &button("Stop", Act::Stop), &button("Delete…", Act::Delete)]);
-    let r_files = row(mtm, &[&button("Show Linux Files in Finder", Act::Finder)]);
-    let r_snap = row(mtm, &[&snapshots, &button("Restore…", Act::Restore), &button("Take Snapshot", Act::Snapshot), &button("Export Backup", Act::Export)]);
+    // ----- Home -----
+    let icon = NSImageView::new(mtm);
+    if let Some(img) = ns_app.applicationIconImage() {
+        icon.setImage(Some(&img));
+    }
+    size(&icon, Some(150.0), Some(150.0));
+    let title = label(mtm, "Gnomac", 34.0, true, None);
+    let status = label(mtm, "Checking for OrbStack…", 15.0, false, Some(NSColor::secondaryLabelColor()));
+    status.setPreferredMaxLayoutWidth(400.0);
+    b.lbl(lbl::STATUS, &status);
+    let detail = label(mtm, "", 12.5, false, Some(NSColor::tertiaryLabelColor()));
+    b.lbl(lbl::DETAIL, &detail);
+    let launch = unsafe { NSButton::buttonWithTitle_target_action(&ns("Launch GNOME"), Some(target), Some(sel!(act:)), mtm) };
+    launch.setTag(act::LAUNCH);
+    launch.setKeyEquivalent(&ns("\r")); // default button: drawn in the accent color
+    launch.setControlSize(NSControlSize::Large);
+    launch.setImagePosition(NSCellImagePosition::ImageLeft);
+    launch.setFont(Some(&NSFont::systemFontOfSize(15.0)));
+    b.ui.launch = Some(launch.clone());
+    let bar = NSProgressIndicator::new(mtm);
+    bar.setIndeterminate(false);
+    bar.setHidden(true);
+    size(&bar, Some(220.0), None);
+    b.ui.bar = Some(bar.clone());
+    let launch_row = hstack(mtm, &[&launch, &bar], 14.0);
+    let texts = vstack(mtm, &[&title, &status, &detail, &launch_row], 6.0);
+    texts.setCustomSpacing_afterView(14.0, &detail);
+    let hero_in = hstack(mtm, &[&icon, &texts], 26.0);
+    hero_in.setEdgeInsets(NSEdgeInsets { top: 24.0, left: 24.0, bottom: 24.0, right: 24.0 });
+    size(&hero_in, Some(CARD), None);
+    style(&hero_in, &NSColor::colorWithWhite_alpha(0.5, 0.07), 14.0, true);
+    let hero = hero_in;
 
-    let mut checks = vec![];
-    let mut check = |title: &str, tag: isize| {
-        let b = unsafe { NSButton::checkboxWithTitle_target_action(&ns(title), Some(target), Some(sel!(act:)), mtm) };
-        b.setTag(tag);
-        checks.push((tag, b.clone()));
-        b
-    };
-    let r_bridges = row(mtm, &[&check("Mac camera", Act::Camera as isize), &check("Mac microphone", Act::Mic as isize)]);
-    let extra_boxes: Vec<_> = EXTRAS.iter().enumerate().map(|(i, (_, name))| check(name, Act::ExtraBase as isize + i as isize)).collect();
-    let extra_views: Vec<&NSView> = extra_boxes.iter().map(|b| b.as_ref()).collect();
-    let r_extras = row(mtm, &extra_views);
-
-    let files_note = mk_label(&format!("Your Mac home is {} inside Linux too (\"Mac Home\" in Files). Sound works out of the box. In GNOME, tap Option for the overview; ⌘+key arrives as Ctrl+key.", app::mac_home()));
-    files_note.setTextColor(Some(&NSColor::secondaryLabelColor()));
-
-    let views: Vec<Retained<NSView>> = vec![
-        label(mtm, "A full GNOME desktop, run by OrbStack", true).into_super().into_super(),
-        orb_l.clone().into_super().into_super(),
-        get_orb.clone().into_super().into_super(),
-        machine_l.clone().into_super().into_super(),
-        setup_l.clone().into_super().into_super(),
-        bar.clone().into_super(),
-        message_l.clone().into_super().into_super(),
-        r_main.into_super(),
-        section(mtm, "Machine").into_super().into_super(),
-        r_machine.into_super(),
-        r_files.into_super(),
-        section(mtm, "Snapshots and backups").into_super().into_super(),
-        r_snap.into_super(),
-        section(mtm, "Bridges (only while on)").into_super().into_super(),
-        r_bridges.into_super(),
-        section(mtm, "Extras (installed by Set up)").into_super().into_super(),
-        r_extras.into_super(),
-        files_note.into_super().into_super(),
+    let layout_name = app::mac_layout().unwrap_or_else(|| "the Mac's".into());
+    let quick = [
+        { let s = b.switch(act::IMMERSIVE); b.row("arrow.up.left.and.arrow.down.right", NSColor::blackColor(), "Immersive Mode", "GNOME opens in full screen. Takes effect the next time it opens.", None, Some(s)) },
+        { let s = b.switch(act::KEYBOARD); b.row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", &format!("Linux uses {layout_name} layout"), Some(lbl::KEYBOARD), Some(s)) },
+        { let s = b.switch(act::DARK); b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s)) },
+        { let bt = b.button("Configure…", act::RESOURCES); b.row("cpu", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&bt))) },
     ];
-    let refs: Vec<&NSView> = views.iter().map(|v| v.as_ref()).collect();
-    let stack = NSStackView::stackViewWithViews(&NSArray::from_slice(&refs), mtm);
-    stack.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    stack.setAlignment(NSLayoutAttribute::Leading);
-    stack.setSpacing(10.0);
-    stack.setEdgeInsets(NSEdgeInsets { top: 20.0, left: 20.0, bottom: 20.0, right: 20.0 });
-    bar.setFrameSize(NSSize::new(560.0, 12.0));
-    window.setContentView(Some(&stack));
+    let home = vec![view(&hero), section(mtm, "Quick Settings"), view(&card(mtm, &quick))];
 
-    // Menu-bar item
-    let mut menu_items = vec![];
+    // ----- Apps -----
+    let mut app_rows = vec![];
+    for (i, (id, name)) in EXTRAS.iter().enumerate() {
+        let (sym, color, sub) = match *id {
+            "chrome" => ("globe", NSColor::systemOrangeColor(), "Google's official arm64 build, kept up to date by dnf. GPU-accelerated; sees the Mac camera through the bridge."),
+            _ => ("chevron.left.forwardslash.chevron.right", NSColor::systemGreenColor(), "The official arm64 AppImage, checksum-verified. Updates itself."),
+        };
+        let s = b.switch(act::EXTRA + i as isize);
+        app_rows.push(b.row(sym, color, name, sub, None, Some(s)));
+    }
+    app_rows.push(b.row("bag.fill", NSColor::systemBlueColor(), "Everything else", "Install from Software inside GNOME (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.", None, None));
+    let apps = vec![view(&card(mtm, &app_rows))];
+
+    // ----- Permissions -----
+    let perm = [
+        { let s = b.switch(act::CAMERA); b.row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", "Appears in Linux as \"Mac Camera\" while on. macOS asks once for CamBridge.", None, Some(s)) },
+        { let s = b.switch(act::MIC); b.row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", "Appears in Linux as \"Mac Microphone\" while on. OrbStack's own microphone records silence.", None, Some(s)) },
+        b.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None, None),
+        b.row("lock.open.fill", NSColor::systemGrayColor(), "No Linux Passwords", "Your Mac account is the security boundary: installing software or changing settings in Linux never asks for a password.", None, None),
+    ];
+    let permissions = vec![view(&card(mtm, &perm))];
+
+    // ----- Sharing -----
+    let files_bt = b.button("Show in Finder", act::FINDER);
+    let share = [
+        b.row("house.fill", NSColor::systemTealColor(), "Mac Home in Linux", &format!("{} has the same path inside Linux, and is \"Mac Home\" in Files.", app::mac_home()), None, None),
+        b.row("externaldrive.fill", NSColor::systemBlueColor(), "Linux Files on the Mac", "", Some(lbl::LINUX_FILES), Some(view(&files_bt))),
+    ];
+    let sharing = vec![view(&card(mtm, &share))];
+
+    // ----- Network -----
+    let net = [
+        b.row("globe", NSColor::systemBlueColor(), "Hostname", "", Some(lbl::HOST), None),
+        b.row("point.3.connected.trianglepath.dotted", NSColor::systemIndigoColor(), "Address", "", Some(lbl::IP), None),
+        b.row("wifi", NSColor::systemGreenColor(), "Online for Apps", "Linux uses the Mac's connection; apps always see it as online (NetworkManager is off).", None, None),
+    ];
+    let network = vec![view(&card(mtm, &net))];
+
+    // ----- Machine -----
+    let snapshots = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
+    size(&snapshots, Some(210.0), None);
+    b.ui.snapshots = Some(snapshots.clone());
+    let restore = b.button("Restore…", act::RESTORE);
+    let take = b.button("Take", act::SNAPSHOT);
+    let snap_controls = hstack(mtm, &[&snapshots, &restore, &take], 6.0);
+    let start_stop = b.button("Start", act::START_STOP);
+    let res_bt = b.button("Configure…", act::RESOURCES);
+    let export = b.button("Export…", act::EXPORT);
+    let repair = b.button("Repair", act::REPAIR);
+    let close = b.button("Close GNOME", act::CLOSE);
+    let delete = b.button("Delete…", act::DELETE);
+    let mach = [
+        b.row("cpu.fill", NSColor::systemPurpleColor(), "State", "", Some(lbl::MACHINE), Some(view(&hstack(mtm, &[&close, &start_stop], 6.0)))),
+        b.row("slider.horizontal.3", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&res_bt))),
+        b.row("clock.arrow.circlepath", NSColor::systemOrangeColor(), "Snapshots", "", Some(lbl::SNAPSHOTS), Some(view(&snap_controls))),
+        b.row("archivebox.fill", NSColor::systemBrownColor(), "Backup", "A full copy of the machine to ~/gnomac backups (OrbStack can import it).", None, Some(view(&export))),
+        b.row("wrench.and.screwdriver.fill", NSColor::systemGrayColor(), "Setup", "", Some(lbl::SETUP), Some(view(&repair))),
+        b.row("trash.fill", NSColor::systemRedColor(), "Delete Machine", "Removes Linux and everything in it. Your Mac files stay.", None, Some(view(&delete))),
+    ];
+    let machine = vec![view(&card(mtm, &mach))];
+
+    // ----- Startup -----
+    let start = [
+        { let s = b.switch(act::LOGIN); b.row("person.crop.circle.fill", NSColor::systemBlueColor(), "Open Gnomac at Login", "Gnomac starts with your Mac (menu bar item and window).", None, Some(s)) },
+        { let s = b.switch(act::LAUNCH_ON_OPEN); b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch GNOME When Gnomac Opens", "Skip the Launch click.", None, Some(s)) },
+        { let s = b.switch(act::AUTOSTART); b.row("power", NSColor::systemGrayColor(), "GNOME Starts with the Machine", "GNOME comes back by itself after OrbStack or the Mac restarts.", None, Some(s)) },
+    ];
+    let startup = vec![view(&card(mtm, &start))];
+
+    // ----- assemble: sidebar | content -----
+    let content = NSView::new(mtm);
+    content.setFrame(NSRect::new(NSPoint::new(SIDEBAR, 0.0), NSSize::new(W - SIDEBAR, H)));
+    let page_title = label(mtm, "Home", 20.0, true, None);
+    b.ui.page_title = Some(page_title.clone());
+    for page in [home, apps, permissions, sharing, network, machine, startup] {
+        let p = NSStackView::new(mtm);
+        p.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        p.setAlignment(NSLayoutAttribute::Leading);
+        p.setSpacing(14.0);
+        p.setEdgeInsets(NSEdgeInsets { top: 90.0, left: 40.0, bottom: 20.0, right: 40.0 });
+        p.setFrame(content.bounds());
+        for v in &page {
+            p.addView_inGravity(v, NSStackViewGravity::Top);
+        }
+        content.addSubview(&p);
+        b.ui.pages.push(p);
+    }
+    let title_holder = hstack(mtm, &[&page_title], 0.0);
+    title_holder.setFrame(NSRect::new(NSPoint::new(44.0, H - 70.0), NSSize::new(400.0, 40.0)));
+    content.addSubview(&title_holder);
+
+    let sidebar = NSVisualEffectView::new(mtm);
+    sidebar.setMaterial(NSVisualEffectMaterial::Sidebar);
+    sidebar.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+    sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR, H)));
+    let side = NSStackView::new(mtm);
+    side.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+    side.setAlignment(NSLayoutAttribute::Leading);
+    side.setSpacing(6.0);
+    side.setEdgeInsets(NSEdgeInsets { top: 60.0, left: 16.0, bottom: 20.0, right: 16.0 });
+    side.setFrame(sidebar.bounds());
+    for (i, (name, sym, color)) in PAGES.iter().enumerate() {
+        let t = tile(mtm, sym, &color(), 26.0);
+        let l = label(mtm, name, 14.0, false, None);
+        let row = hstack(mtm, &[&t, &l], 10.0);
+        row.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 8.0, bottom: 5.0, right: 8.0 });
+        size(&row, Some(SIDEBAR - 32.0), None);
+        let item = row;
+        let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(target), Some(sel!(page:))) };
+        item.addGestureRecognizer(&g);
+        side.addView_inGravity(&item, NSStackViewGravity::Top);
+        if i == 0 {
+            side.setCustomSpacing_afterView(16.0, &item); // Home stands apart, as in Settings apps
+        }
+        b.ui.sidebar.push((item, l));
+    }
+    let version = label(mtm, &format!("Version {}", env!("CARGO_PKG_VERSION")), 12.0, false, Some(NSColor::secondaryLabelColor()));
+    let log_bt = b.button("Show Log…", act::LOG);
+    log_bt.setBordered(false);
+    log_bt.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+    let footer = vstack(mtm, &[&version, &log_bt], 2.0);
+    footer.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 12.0, bottom: 0.0, right: 0.0 });
+    side.addView_inGravity(&footer, NSStackViewGravity::Bottom);
+    sidebar.addSubview(&side);
+
+    let root = NSView::new(mtm);
+    root.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)));
+    root.addSubview(&sidebar);
+    root.addSubview(&content);
+    window.setContentView(Some(&root));
+    b.ui.window = Some(window.clone());
+
+    // ----- menu-bar item -----
     let menu = NSMenu::new(mtm);
-    let mut item = |title: &str, a: Act, key: &str| {
+    menu.setAutoenablesItems(false);
+    let mut item = |title: &str, tag: isize, key: &str| {
         let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(sel!(menuAct:)), &ns(key)) };
         unsafe { it.setTarget(Some(target)) };
-        it.setTag(a as isize);
-        menu_items.push((a, it.clone()));
-        it
+        it.setTag(tag);
+        b.ui.menu.push((tag, it.clone()));
+        menu.addItem(&it);
     };
-    for (t, a) in [("Open GNOME", Act::Open), ("Close GNOME", Act::Close)] {
-        menu.addItem(&item(t, a, ""));
-    }
+    item("Launch GNOME", act::LAUNCH, "");
+    item("Close GNOME", act::CLOSE, "");
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    for (t, a) in [("Mac Camera in Linux", Act::Camera), ("Mac Microphone in Linux", Act::Mic)] {
-        menu.addItem(&item(t, a, ""));
-    }
+    item("Mac Camera in Linux", act::CAMERA, "");
+    item("Mac Microphone in Linux", act::MIC, "");
     menu.addItem(&NSMenuItem::separatorItem(mtm));
-    menu.addItem(&item("Show Window", Act::ShowWindow, ""));
-    let quit = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns("Quit"), Some(sel!(terminate:)), &ns("q")) };
-    menu.addItem(&quit);
-    menu.setAutoenablesItems(false);
+    item("Show Gnomac", act::SHOW_WINDOW, "");
+    menu.addItem(&*unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns("Quit Gnomac"), Some(sel!(terminate:)), &ns("q")) });
     let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(b) = status_item.button(mtm) {
-        match NSImage::imageWithSystemSymbolName_accessibilityDescription(&ns("desktopcomputer"), Some(&ns("GNOME on Mac"))) {
+    if let Some(sb) = status_item.button(mtm) {
+        match symbol("macwindow.on.rectangle", 14.0) {
             Some(img) => {
                 img.setTemplate(true);
-                b.setImage(Some(&img));
+                sb.setImage(Some(&img));
             }
-            None => b.setTitle(&ns("GNOME")),
+            None => sb.setTitle(&ns("Gnomac")),
         }
     }
     status_item.setMenu(Some(&menu));
 
-    // App menu: Quit (⌘Q) and Close Window (⌘W)
+    // ----- app menu: Close Window (⌘W), Quit (⌘Q) -----
     let main_menu = NSMenu::new(mtm);
     let app_item = NSMenuItem::new(mtm);
     let app_menu = NSMenu::new(mtm);
-    for (t, s, k) in [("Close Window", sel!(performClose:), "w"), ("Quit", sel!(terminate:), "q")] {
+    for (t, s, k) in [("Close Window", sel!(performClose:), "w"), ("Quit Gnomac", sel!(terminate:), "q")] {
         app_menu.addItem(&*unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(t), Some(s), &ns(k)) });
     }
     app_item.setSubmenu(Some(&app_menu));
     main_menu.addItem(&app_item);
     ns_app.setMainMenu(Some(&main_menu));
 
-    // Hand the widget lists to the controller (ivars are immutable after init, so rebuild via a raw write)
-    unsafe {
-        let iv = ctrl.ivars() as *const Ivars as *mut Ivars;
-        (*iv).buttons = buttons;
-        (*iv).checks = checks;
-        (*iv).menu_items = menu_items;
-    }
-
+    *ctrl.ivars().borrow_mut() = b.ui;
+    // GNOMAC_PAGE=n opens on page n (docs screenshots)
+    ctrl.show_page(std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len()).unwrap_or(0));
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     poller();
     window.center();
     ctrl.redraw();
     ctrl.show();
+    if c.launch_on_open && orb::detect_orb().is_some() {
+        work("Launching GNOME", || setup_then(true));
+    }
     let _keep = (status_item, ctrl);
     ns_app.run();
 }
