@@ -7,6 +7,9 @@ export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
 # GLib >= 2.90 (Fedora 45) asks systemd-resolved, which OrbStack machines don't run, and reports "local only", so
 # GNOME Software queues installs. The netlink monitor (GLib's default before) sees OrbStack's route.
 export GIO_USE_NETWORK_MONITOR=netlink
+# The Shell's Power Off / Restart dialog needs a logind session; started as a user service, GNOME has none of its
+# own, so borrow the user's systemd manager session (linger).
+[ -n "$XDG_SESSION_ID" ] || export XDG_SESSION_ID=$(loginctl list-sessions --no-legend | awk -v u="$(id -u)" '$2==u{print $1; exit}')
 # Read by the patched viewer (0002 patch): the Mac app finds this machine's window by title.
 export MDK_WINDOW_TITLE="GNOME — $(hostname -s)"
 # The stock viewer makes the virtual monitor 0 Hz, so GTK >= 4.24 apps get refresh = 4.29 s and lag by seconds.
@@ -27,10 +30,12 @@ if [ ! -f "$HOME/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json" ] &&
   echo "gnomac: orb-uint8-layer not installed, using software GL for the Shell" >&2
   SHELL_GPU=0
 fi
-# Software GL is set on gnome-shell only; the libgl-unleak extension unsets it once the Shell's GL is up.
+# Software GL is set on gnome-shell only; the gnomac@gnomac extension unsets it once the Shell's GL is up.
 SW=; [ "${SHELL_GPU:-1}" = 1 ] || SW=LIBGL_ALWAYS_SOFTWARE=1
 exec dbus-run-session -- bash -c '
   pipewire & sleep 1; wireplumber & pipewire-pulse 2>/dev/null &
+  # Power Off / Restart / Log Out (no gnome-session in --devkit mode)
+  /usr/bin/python3 "$2"/session-manager.py &
   sleep 1
   exec env $1 gnome-shell --devkit --wayland --no-x11 --wayland-display=gnome-wl
-' _ $SW
+' _ "$SW" "$(dirname "$SELF")"

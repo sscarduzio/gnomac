@@ -80,3 +80,29 @@ and Accessibility granted. It checks the front window when Cmd goes down (frontm
 `"<evdev> <1|0>"` lines over TCP to `guest/key-sink.py`, which injects them with mutter's RemoteDesktop D-Bus API
 (`NotifyKeyboardKeycode`) on gnome-shell's bus and releases held keys when the connection drops. A lone Cmd tap
 becomes an Alt tap because GNOME's overlay key here is Alt_L (Option).
+
+## New machines
+
+`image::new_machine` uses `orbctl create fedora:<FEDORA>` when `orbctl create --list` offers that release
+(`catalog_has`, unit-tested), and otherwise the official-image fallback below (`GNOMAC_SOURCE=official` forces it,
+for testing). Both end with the same self-check. The fallback in `src/image.rs` holds everything that depends on
+OrbStack's machine format: `docker pull
+registry.fedoraproject.org/fedora:<FEDORA>` (the Docker CLI bundled with OrbStack), a build container that adds
+systemd, systemd-networkd with OrbStack's `eth0.network`, the Mac user (same uid, groups wheel/video/render/input,
+`orbstack`), `/etc/sudoers.d/orbstack` and OrbStack's profile/ssh links, then `docker export` re-rooted under
+`rootfs/` with macOS `tar -s` (hardlink targets too, symlink targets not) after `_orbstack/v1/config.json`, which
+`orbctl import` wants first. The export format is undocumented; it was read from `orbctl export` of a catalog machine.
+macOS has no zstd, so the archive is compressed by `zstd` inside the Fedora image. After import, `/etc/resolv.conf`
+is linked to `/run/orbstack/resolv.conf` (docker exports it as an empty file) and a self-check waits for network, DNS
+and sudo. `FEDORA` is the release for new machines; `TESTED` gates setup on existing ones.
+
+## Power menu and settings link
+
+`gnome-shell --devkit` runs without gnome-session, so nothing owned `org.gnome.SessionManager` and the power menu did
+nothing. `guest/session-manager.py` (started by `gnome-session.sh` on the Shell's private bus) implements what the
+Shell calls: `CanShutdown`/`CanReboot` (available), `CanSuspend` (unavailable), and `Shutdown`/`Reboot`/`Logout`,
+which open the Shell's own `EndSessionDialog`; its `Confirmed*` signal runs `sudo systemctl poweroff` (an OrbStack
+machine stops on poweroff), `reboot`, or stops `gnomac-session`. The dialog needs a logind session, so the launcher
+sets `XDG_SESSION_ID` to the user's linger session. No inhibitors: apps get SIGTERM from systemd's clean stop.
+The `gnomac@gnomac` extension adds the Quick Settings button; it and `gnomac-settings.desktop` run OrbStack's
+`mac open gnomac://settings`, handled by `application:openURLs:` in `src/gui.rs` (scheme in Info.plist).

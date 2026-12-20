@@ -16,9 +16,10 @@ static void check(const char *name) {
 }
 int main(void) {
   EGLDisplay d = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, 0); eglInitialize(d, 0, 0);
-  EGLint ca[] = {EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_NONE}, n; EGLConfig c; eglChooseConfig(d, ca, &c, 1, &n);
   EGLint xa[] = {EGL_CONTEXT_MAJOR_VERSION, 3, EGL_NONE}; eglBindAPI(EGL_OPENGL_ES_API);
-  eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, eglCreateContext(d, c, EGL_NO_CONTEXT, xa));
+  eglMakeCurrent(d, EGL_NO_SURFACE, EGL_NO_SURFACE, eglCreateContext(d, EGL_NO_CONFIG_KHR, EGL_NO_CONTEXT, xa));
+  /* FBO only, so no config (Mesa 26.3 on Fedora 45 offers no ES3 surfaceless config) */
+  if (!glGetString(GL_RENDERER)) { puts("FAIL no GL context"); return 2; }
   printf("GL_RENDERER: %s\n", glGetString(GL_RENDERER));
   GLuint fbo, rb; glGenRenderbuffers(1, &rb); glBindRenderbuffer(GL_RENDERBUFFER, rb); glRenderbufferStorage(GL_RENDERBUFFER, GL_RGBA8, W, W);
   glGenFramebuffers(1, &fbo); glBindFramebuffer(GL_FRAMEBUFFER, fbo); glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_RENDERBUFFER, rb);

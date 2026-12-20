@@ -4,6 +4,8 @@
 # orb shells point PipeWire/Pulse clients at OrbStack's own audio proxy; GNOME and its apps use the session's
 # PipeWire in /run/user/<uid>, which is what these checks are about.
 unset PIPEWIRE_RUNTIME_DIR PULSE_SERVER
+# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps `orb run`'s output open (hang)
+export GIO_USE_VFS=local
 r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; fi; }
 SH=$(pgrep -xu "$(id -u)" gnome-shell | head -1)
 echo "gnome-shell pid: ${SH:-none}"
@@ -17,6 +19,13 @@ I8=$( (set -a; . ~/.config/gnomac/session.env; /tmp/og-idx8 | grep -c FAIL) )
 I8OFF=$( (set -a; . ~/.config/gnomac/session.env; ORB_FIX_UINT8_DISABLE=1 /tmp/og-idx8 | grep -c FAIL) )
 r "gpu: 8-bit index draws work with the uint8 layer" "[ '$I8' = 0 ]" "$I8 failing draws"
 r "gpu: OrbStack's uint8 bug still there (layer still needed)" "[ '$I8OFF' -gt 0 ]" "$I8OFF failing draws without the layer; 0 would mean OrbStack fixed it"
+# Power Off / Restart / Log Out answer through guest/session-manager.py on the Shell's bus (the clicks themselves stop
+# the machine, so they are tested by hand: docs/e2e.md)
+SB=$(tr '\0' '\n' < /proc/$SH/environ 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
+CS=$(DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.CanShutdown 2>&1)
+r "power: Power Off / Restart answered (session-manager stand-in)" "[ '$CS' = '(uint32 3,)' ]" "CanShutdown -> $CS"
+r "power: Log Out shown" "[ \"\$(gsettings get org.gnome.shell always-show-log-out)\" = true ]" "always-show-log-out"
+r "settings: Gnomac Settings launcher and Quick Settings button" "[ -f ~/.local/share/applications/gnomac-settings.desktop ] && DBUS_SESSION_BUS_ADDRESS=$SB gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Extensions.GetExtensionInfo gnomac@gnomac | grep -q \"'state': <1.0>\"" "launcher + gnomac@gnomac enabled"
 VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)
 r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
 r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"

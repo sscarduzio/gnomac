@@ -1,1 +1,0 @@
-{"uuid": "libgl-unleak@gnomac", "name": "Unset LIBGL_ALWAYS_SOFTWARE for apps", "description": "In software-GL mode the launcher sets LIBGL_ALWAYS_SOFTWARE on the Shell only; this drops it after the Shell's GL is up so launched apps keep the GPU.", "shell-version": ["50"]}

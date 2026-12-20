@@ -31,7 +31,8 @@ plist "$ID.cambridge" CamBridge CamBridge '<key>LSUIElement</key><true/>
 <key>NSCameraUsageDescription</key><string>Streams this camera into the Linux machine (GNOME camera).</string>
 <key>NSMicrophoneUsageDescription</key><string>Streams this microphone into the Linux machine (GNOME microphone).</string>' > "$H/Info.plist"
 plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
-<key>CFBundleIconFile</key><string>AppIcon</string>' > "$C/Info.plist"
+<key>CFBundleIconFile</key><string>AppIcon</string>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Gnomac</string><key>CFBundleURLSchemes</key><array><string>gnomac</string></array></dict></array>' > "$C/Info.plist"
 # Identifier-based designated requirement: macOS camera/mic permission survives rebuilds of the helper.
 codesign -s - -f --identifier "$ID.cambridge" -r="designated => identifier \"$ID.cambridge\"" "$C/Helpers/CamBridge.app"
 codesign -s - -f --identifier "$ID.app" "$APP"

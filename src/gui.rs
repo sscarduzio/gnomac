@@ -225,6 +225,33 @@ define_class!(
     unsafe impl NSObjectProtocol for Controller {}
 
     unsafe impl NSApplicationDelegate for Controller {
+        /// gnomac://settings[/page], gnomac://fullscreen, gnomac://update (opened from GNOME with `mac open`).
+        /// Any app or web page can open these, so nothing runs without the user seeing it: update asks first.
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            for u in urls.iter() {
+                let u = u.absoluteString().map(|s| s.to_string()).unwrap_or_default();
+                let path = u.strip_prefix("gnomac://").unwrap_or("").trim_end_matches('/');
+                let (what, page) = path.split_once('/').unwrap_or((path, ""));
+                log(&format!("url: {what}"));
+                match what {
+                    "settings" => {
+                        self.show();
+                        let i = PAGES.iter().position(|p| p.0.eq_ignore_ascii_case(page)).unwrap_or(0);
+                        self.show_page(i);
+                    }
+                    "fullscreen" => self.handle(act::FULLSCREEN),
+                    "update" => {
+                        self.show();
+                        if confirm(MainThreadMarker::from(self), "Update the Linux system?", "Gnomac takes a snapshot, then updates Fedora and Flatpak apps.", "Update") {
+                            self.handle(act::UPDATE);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
         #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
         fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
             self.show();
@@ -482,8 +509,8 @@ impl Controller {
                 mm.version,
                 mm.name
             ),
-            (Some(Detect::Ready { version, .. }), None) => format!("GNOME on Fedora 44 · OrbStack {version}"),
-            _ => "GNOME on Fedora 44, run by OrbStack".into(),
+            (Some(Detect::Ready { version, .. }), None) => format!("GNOME on Fedora · OrbStack {version}"),
+            _ => "GNOME on Fedora, run by OrbStack".into(),
         };
         let machine_line = match &st.machine {
             None => format!("'{}' does not exist yet", c.machine),

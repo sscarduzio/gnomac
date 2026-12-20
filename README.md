@@ -6,7 +6,7 @@
 [![Release](https://img.shields.io/github/v/release/sscarduzio/gnomac)](https://github.com/sscarduzio/gnomac/releases/latest)
 
 A Mac app that gives you a full GNOME desktop in one window, with [OrbStack](https://orbstack.dev) as the only backend.
-Download the app; if OrbStack is missing it tells you to install it, then it creates a Fedora 44 machine, sets it up,
+Download the app; if OrbStack is missing it tells you to install it, then it creates a Fedora 45 machine from Fedora's official image, sets it up,
 and opens GNOME. It also manages the machine, its files, snapshots and backups, and optional camera/mic bridges.
 
 Like "try a Linux desktop" apps that boot a QEMU VM, but GNOME runs on the Mac's GPU, starts in seconds, shares
@@ -94,6 +94,28 @@ macOS still shows a few things over a full-screen app. These are your Mac's sett
 
 The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Support/gnomac/settings`, or
 `GNOMAC_MACHINE=<name>`, to use another one.
+
+### Power Off, Restart, Log Out, and Gnomac's settings from GNOME
+
+GNOME's power menu works: **Power Off** stops the machine (Gnomac shows it stopped), **Restart** reboots it and
+GNOME comes back by itself, **Log Out** closes GNOME and leaves the machine running. GNOME's own confirm dialog asks
+first; Suspend isn't offered. **Gnomac Settings** (in Activities, and a button in Quick Settings) brings Gnomac's
+window to the front on the Mac. Links work too, from GNOME or the Mac: `gnomac://settings`,
+`gnomac://settings/machine` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first).
+
+### Where the machine comes from
+
+Gnomac targets one Fedora release for new machines (45 today). It creates the machine from OrbStack's catalog
+(`orb create fedora:45`) when the catalog has that release. When the catalog lags behind a new Fedora, it builds the
+machine from Fedora's official image instead (`registry.fedoraproject.org/fedora:45`, pulled with the Docker engine
+that comes with OrbStack): it adds what a machine needs to boot (systemd, networking on eth0, your user with
+passwordless sudo, OrbStack's DNS and shell hooks), packs it in OrbStack's machine format and imports it. Either way,
+it checks the new machine has network, DNS and sudo before setup goes on; if that fails, Gnomac says so and leaves
+the machine for you to inspect.
+
+Machines you already have (for example a Fedora 44 one) are used as they are: Gnomac never upgrades or replaces them.
+Setup refuses a Fedora release it hasn't been tested on (today 44 and 45), so a future Fedora 46 machine isn't set
+up blind.
 
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:

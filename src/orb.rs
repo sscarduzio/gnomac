@@ -115,7 +115,15 @@ pub fn parse_snapshots(json: &str) -> Result<Vec<Snapshot>, String> {
 pub fn parse_window_ids(json: &str, title: &str) -> Result<Vec<u64>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("orbctl apps list: {e}"))?;
     let wins = v["windows"].as_array().map(Vec::as_slice).unwrap_or_default();
-    Ok(wins.iter().filter(|w| w["title"].as_str() == Some(title)).filter_map(|w| w["id"].as_u64()).collect())
+    let ids = |f: &dyn Fn(&str) -> bool| -> Vec<u64> { wins.iter().filter(|w| w["title"].as_str().is_some_and(f)).filter_map(|w| w["id"].as_u64()).collect() };
+    let exact = ids(&|t| t == title);
+    if !exact.is_empty() {
+        return Ok(exact);
+    }
+    // After `orb rename` the title keeps the old name until GNOME restarts: a lone Gnomac window is still ours.
+    let prefix = title.split_once(" — ").map_or(title, |(p, _)| p).to_string() + " — ";
+    let any = ids(&|t| t.starts_with(&prefix));
+    Ok(if any.len() == 1 { any } else { vec![] })
 }
 
 pub fn human_bytes(b: u64) -> String {
@@ -186,9 +194,6 @@ impl Orb {
         Ok(self.machines()?.into_iter().find(|m| m.name == name))
     }
 
-    pub fn create(&self, name: &str) -> Result<String, String> {
-        self.run(&["create", "fedora:44", name])
-    }
 
     pub fn snapshots(&self, name: &str) -> Result<Vec<Snapshot>, String> {
         parse_snapshots(&self.run(&["snapshot", "list", name, "--format", "json"])?)
@@ -298,6 +303,9 @@ mod tests {
             {"id":712983042552721,"app_id":"org.gnome.Mutter.Mdk","title":"Mutter Development Kit","focused":false},
             {"id":5,"app_id":"org.gnome.Mutter.Mdk","title":"GNOME — gnome","focused":true}]}"#;
         assert_eq!(parse_window_ids(j, "GNOME — gnome").unwrap(), vec![5]);
+        assert_eq!(parse_window_ids(j, "GNOME — renamed").unwrap(), vec![5], "lone window after a rename");
+        let two = r#"{"windows":[{"id":1,"title":"GNOME — a"},{"id":2,"title":"GNOME — b"}]}"#;
+        assert!(parse_window_ids(two, "GNOME — c").unwrap().is_empty(), "ambiguous: another machine's");
         assert_eq!(parse_window_ids(j, "Mutter Development Kit").unwrap(), vec![712983042552721]);
         assert_eq!(parse_window_ids(r#"{"running":false}"#, "x").unwrap(), Vec::<u64>::new());
     }

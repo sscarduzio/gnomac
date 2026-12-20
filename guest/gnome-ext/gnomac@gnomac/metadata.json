@@ -1,0 +1,1 @@
+{"uuid": "gnomac@gnomac", "name": "Gnomac", "description": "Gnomac's Quick Settings button (opens Gnomac's settings on the Mac) and, in software-GL mode, drops LIBGL_ALWAYS_SOFTWARE after the Shell's GL is up so launched apps keep the GPU.", "shell-version": ["50", "51"]}

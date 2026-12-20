@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Gnomac Settings
+Comment=Open Gnomac's settings on the Mac
+Keywords=gnomac;mac;settings;orbstack;
+Icon=preferences-system
+Exec=/opt/orbstack-guest/bin/mac open gnomac://settings
+Categories=Settings;

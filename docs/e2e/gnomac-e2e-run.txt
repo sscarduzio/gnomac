@@ -1,19 +1,21 @@
-== 2026-12-20 12:33:56 Gnomac e2e on 'gnomac-e2e' (Version: 2.3.0 (2030000))
+== 2026-12-20 16:32:13 Gnomac e2e on 'gnomac-e2e' (Version: 2.3.0 (2030000))
+== 0. delete old 'gnomac-e2e'
+  -> exit 0 in 6 s
 == 1. setup from zero
-[   4s] 1/12 Installing GNOME desktop packages
-[ 119s] 2/12 Installing build tools
-[ 143s] 3/12 Copying setup files into the machine
-[ 144s] 4/12 Building the GPU text fix (Vulkan layer)
-[ 144s] 5/12 Building the patched GNOME window viewer
-[ 167s] 6/12 Trusting the Mac user: no Linux password prompts
-[ 167s] 7/12 Turning off NetworkManager (apps see the network as online)
-[ 167s] 8/12 Setting up Flathub with GPU drivers
-[ 168s] 9/12 GNOME settings: Option key, extension, no lock screen
-[ 168s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
-[ 168s] 11/12 Files: Mac Downloads, Documents and Home
-[ 168s] 12/12 Installing the GNOME autostart unit
-[ 169s] setup complete
-  -> exit 0 in 168 s
+[   6s] 1/12 Installing GNOME desktop packages
+[ 181s] 2/12 Installing build tools
+[ 203s] 3/12 Copying setup files into the machine
+[ 203s] 4/12 Building the GPU text fix (Vulkan layer)
+[ 204s] 5/12 Building the patched GNOME window viewer
+[ 318s] 6/12 Trusting the Mac user: no Linux password prompts
+[ 318s] 7/12 Turning off NetworkManager (apps see the network as online)
+[ 318s] 8/12 Setting up Flathub with GPU drivers
+[ 319s] 9/12 GNOME settings: Option key, extension, never locks or sleeps
+[ 319s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
+[ 320s] 11/12 Files: Mac Downloads, Documents and Home
+[ 320s] 12/12 Installing the GNOME autostart unit
+[ 320s] setup complete
+  -> exit 0 in 320 s
 == 2. setup again (must be all '(done)')
 [   0s] 1/12 Installing GNOME desktop packages (done)
 [   0s] 2/12 Installing build tools (done)
@@ -23,10 +25,10 @@
 [   0s] 6/12 Trusting the Mac user: no Linux password prompts (done)
 [   0s] 7/12 Turning off NetworkManager (apps see the network as online) (done)
 [   0s] 8/12 Setting up Flathub with GPU drivers (done)
-[   0s] 9/12 GNOME settings: Option key, extension, no lock screen (done)
+[   0s] 9/12 GNOME settings: Option key, extension, never locks or sleeps (done)
 [   0s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix (done)
 [   0s] 11/12 Files: Mac Downloads, Documents and Home (done)
-[   0s] 12/12 Installing the GNOME autostart unit (done)
+[   1s] 12/12 Installing the GNOME autostart unit (done)
 [   1s] setup complete
   -> exit 0 in 1 s
 == 3. open GNOME
@@ -37,10 +39,15 @@
   -> exit 0 in 4 s
   screenshot docs/e2e/shots/gnomac-e2e-gnome.png
 == 4. checks inside the machine
-gnome-shell pid: 4655
+gnome-shell pid: 4851
 PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
 PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
-PASS patched viewer bind-mounted: viewer built for mutter-devkit-50.6-2.fc44.aarch64
+PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
+FAIL gpu: 8-bit index draws work with the uint8 layer: 6 failing draws
+PASS gpu: OrbStack's uint8 bug still there (layer still needed): 6 failing draws without the layer; 0 would mean OrbStack fixed it
+PASS power: Power Off / Restart answered (session-manager stand-in): CanShutdown -> (uint32 3,)
+PASS power: Log Out shown: always-show-log-out
+PASS settings: Gnomac Settings launcher and Quick Settings button: launcher + gnomac@gnomac enabled
 PASS sound: OrbStack card is the default sink: alsa_output.platform-orbsnd.stereo-fallback
 PASS sound: volume 100%: Volume: 1.00
 PASS sound: min quantum 2048: value:'2048'
@@ -48,7 +55,8 @@ PASS sound: 1 s tone plays through PipeWire: pw-cat exit 0
 PASS trust: polkit allows dnf transactions without a prompt: pkcheck yes
 PASS trust: polkit allows other admin actions (timezone): pkcheck yes
 PASS trust: login keyring exists, no password: login.keyring default
-PASS trust: no lock screen, no user switching: lockdown set
+PASS trust: never locks, blanks or sleeps (locked system defaults): false/false false/false true/false uint32 0/false false/false 
+PASS updates: GNOME Software has no offline updates or upgrade banner: false/false false/false 
 PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
 PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
@@ -61,7 +69,7 @@ PASS software: non-root RPM install over D-Bus (GNOME Software's path): package 
   window back after 12 s
 == 6. status
 orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
-machine: gnomac-e2e running (fedora 44), 2.8 GB on disk
+machine: gnomac-e2e running (fedora 45), 2.9 GB on disk
 setup: 12/12 steps current
 window: true
 camera bridge: false

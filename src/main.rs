@@ -1,6 +1,7 @@
 mod app;
 mod bridge;
 mod gui;
+mod image;
 mod keys;
 mod orb;
 mod provision;

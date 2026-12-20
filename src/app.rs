@@ -1,7 +1,7 @@
 //! What the GUI and the CLI both do: settings, status, and the machine/window operations.
 use crate::bridge::{self, Kind};
 use crate::orb::{self, Detect, Machine, Orb, Snapshot};
-use crate::provision;
+use crate::{image, provision};
 use std::path::PathBuf;
 use std::process::Command;
 use std::time::{Duration, Instant};
@@ -270,10 +270,12 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
     }
     match o.machine(&cfg.machine)? {
         None => {
-            on(provision::Event::Line(&format!("creating Fedora 44 machine '{}'", cfg.machine)));
-            o.create(&cfg.machine)?;
+            image::new_machine(o, &cfg.machine, &mut |l| on(provision::Event::Line(l)))?;
         }
         Some(m) if m.distro != "fedora" => return Err(format!("machine '{}' exists but is {} {}, not Fedora", m.name, m.distro, m.version)),
+        Some(m) if !image::TESTED.contains(&m.version.as_str()) => {
+            return Err(format!("machine '{}' runs Fedora {}, which Gnomac hasn't been tested on yet (tested: {})", m.name, m.version, image::TESTED.join(", ")));
+        }
         Some(m) if m.state != "running" => {
             o.run(&["start", &cfg.machine])?;
         }

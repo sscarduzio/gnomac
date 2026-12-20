@@ -21,3 +21,7 @@ sleep-inactive-battery-type='nothing'
 allow-updates=false
 download-updates=false
 download-updates-notify=false
+
+# One user, but Log Out closes GNOME (the machine keeps running); reopen it from Gnomac
+[org/gnome/shell]
+always-show-log-out=true

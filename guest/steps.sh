@@ -6,6 +6,8 @@
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac
+# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps `orb run`'s output open (hang)
+export GIO_USE_VFS=local
 DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
   xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
@@ -69,9 +71,11 @@ apply_flatpak() {
   BRANCHES="$FP_BRANCHES" bash $D/flatpak-venus.sh
 }
 
-EXT=libgl-unleak@gnomac
+EXT=gnomac@gnomac
+APPS=~/.local/share/applications
 check_gnome() {
   [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
+  cmp -s $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
   gs get org.gnome.shell enabled-extensions | grep -q "'$EXT'" &&
   sudo -n cmp -s $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac &&
@@ -84,11 +88,13 @@ check_gnome() {
 }
 apply_gnome() {
   mkdir -p ~/.local/share/gnome-shell/extensions
+  rm -f ~/.local/share/gnome-shell/extensions/libgl-unleak@gnomac  # merged into gnomac@gnomac
   ln -sfn $D/gnome-ext/$EXT ~/.local/share/gnome-shell/extensions/$EXT
+  install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
   python3 - "$(gs get org.gnome.shell enabled-extensions)" "$EXT" > /tmp/og-ext <<'PY'
 import ast, sys
 cur = sys.argv[1].replace('@as ', '')
-l = ast.literal_eval(cur) if cur.strip() else []
+l = [e for e in (ast.literal_eval(cur) if cur.strip() else []) if e != 'libgl-unleak@gnomac']
 print(repr(l + [sys.argv[2]] if sys.argv[2] not in l else l))
 PY
   # Cmd never reaches Linux (OrbStack swallows it); a lone tap of Option opens the overview instead.
