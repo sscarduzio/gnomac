@@ -5,8 +5,10 @@ set -euo pipefail
 trap 'echo "mdk/build.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 HERE=$(cd "$(dirname "$0")" && pwd); V=$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)
 W=$(mktemp -d /var/tmp/gnomac-mdk.XXXX); trap 'rm -rf "$W"' EXIT; cd "$W"
-for i in 1 2 3; do dnf download -q --source "mutter-$V" && break; [ $i = 3 ] && exit 1; sleep 5; done
-rpm2cpio mutter-*.src.rpm | cpio -idm --quiet; tar xJf mutter-*.tar.xz
+# Retry download + unpack together: a truncated SRPM from a flaky mirror fails in cpio, not in dnf.
+for i in 1 2 3; do rm -f ./*; dnf download -q --source "mutter-$V" && rpm2cpio mutter-*.src.rpm | cpio -idm --quiet && break
+  [ $i = 3 ] && exit 1; sleep 5; done
+tar xJf mutter-*.tar.xz
 cd "$W"/mutter-*/
 for p in "$HERE"/*.patch; do patch -s -p1 < "$p"; done
 cd mdk; I=../data/dbus-interfaces
