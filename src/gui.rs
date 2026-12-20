@@ -14,7 +14,7 @@ use objc2_foundation::*;
 use std::cell::RefCell;
 use std::io::Write;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
 
 // ---------- shared state between worker threads and the UI ----------
@@ -29,8 +29,8 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared { cfg: None, status: None, busy: None, progress: None, message: String::new() });
 static REFRESH: AtomicBool = AtomicBool::new(true);
-/// Set once Full Disk Access shows up after the guided flow: the tick reopens the Chrome import.
-static CHROME_READY: AtomicBool = AtomicBool::new(false);
+/// Set once Full Disk Access shows up after the guided flow: the tick reopens that import.
+static ACCESS_READY: AtomicIsize = AtomicIsize::new(0); // the import (act tag) to reopen
 
 fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
     f(&mut SHARED.lock().unwrap_or_else(|e| e.into_inner()))
@@ -142,6 +142,9 @@ mod act {
     pub const UPDATE: isize = 25;
     pub const CMD_CAPTURE: isize = 26;
     pub const CHROME_IMPORT: isize = 27;
+    pub const T3_IMPORT: isize = 28;
+    pub const SSH_IMPORT: isize = 29;
+    pub const GH_IMPORT: isize = 30;
     pub const SHOW_WINDOW: isize = 23;
     pub const EXTRA: isize = 100; // + index into EXTRAS
 }
@@ -223,9 +226,10 @@ define_class!(
         #[unsafe(method(tick:))]
         fn tick(&self, _t: &NSTimer) {
             keys::tap::tick(&cfg(), log);
-            if CHROME_READY.swap(false, Ordering::SeqCst) {
+            let tag = ACCESS_READY.swap(0, Ordering::SeqCst);
+            if tag != 0 {
                 self.show();
-                self.handle(act::CHROME_IMPORT);
+                self.handle(tag);
             }
             self.redraw();
         }
@@ -285,10 +289,10 @@ fn confirm(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> bool {
 
 /// macOS keeps Chrome's data behind Full Disk Access, and that list only takes apps added by hand. So: show Gnomac
 /// in Finder (to drag in), open the pane, and watch for the permission; the tick reopens the import when it lands.
-fn guide_full_disk_access(mtm: MainThreadMarker) {
+fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
     if !confirm(
         mtm,
-        "Let Gnomac read Mac Chrome's data",
+        "Let Gnomac read Mac Chrome's data",  // T3's web settings live in Chrome too
         "macOS protects Chrome's data with Full Disk Access. Click Open Settings, then:\n\n\
          1. Drag Gnomac from the Finder window into the Full Disk Access list (or click + and choose Gnomac).\n\
          2. Make sure its switch is on.\n\
@@ -302,12 +306,12 @@ fn guide_full_disk_access(mtm: MainThreadMarker) {
         let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(app).status();
     }
     let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").status();
-    std::thread::spawn(|| {
+    std::thread::spawn(move || {
         for _ in 0..600 {
             std::thread::sleep(Duration::from_secs(1));
             if crate::chrome::profiles().is_ok() {
-                log("full disk access granted: reopening the Chrome import");
-                return CHROME_READY.store(true, Ordering::SeqCst);
+                log("full disk access granted: reopening the import");
+                return ACCESS_READY.store(then, Ordering::SeqCst);
             }
         } // ponytail: gives up after 10 minutes; Import… starts over
     });
@@ -407,7 +411,7 @@ impl Controller {
                 a.setMessageText(&ns("Import from Mac Chrome"));
                 let profiles = match profiles {
                     Ok(p) if !p.is_empty() => p,
-                    Err(e) if e == crate::chrome::BLOCKED => return guide_full_disk_access(mtm),
+                    Err(e) if e == crate::chrome::BLOCKED => return guide_full_disk_access(mtm, act::CHROME_IMPORT),
                     r => {
                         a.setInformativeText(&ns(r.err().as_deref().unwrap_or("No Chrome profile found on this Mac.")));
                         a.runModal();
@@ -431,6 +435,27 @@ impl Controller {
                 }
                 let p = profiles[pick.indexOfSelectedItem().max(0) as usize].0.clone();
                 with_orb!("Importing from Mac Chrome", |o, m| crate::chrome::import(&o, &m, &p).map(|s| format!("Imported {s}. Open Chrome in GNOME.")))
+            }
+            act::SSH_IMPORT => with_orb!("Linking SSH keys", |o, m| crate::dotfiles::ssh(&o, &m).map(|s| format!("Imported {s}."))),
+            act::GH_IMPORT => {
+                if confirm(MainThreadMarker::from(self), "Import GitHub CLI", "Installs gh in Linux, copies your gh settings, and signs it in to github.com \
+                    with your Mac's gh login. macOS asks whether Gnomac may read that login from your Keychain: allow it. In Linux the \
+                    login is kept by gh (in the keyring, or its config file).", "Import") {
+                    with_orb!("Importing GitHub CLI", |o, m| crate::dotfiles::gh(&o, &m).map(|s| format!("Imported {s}.")))
+                }
+            }
+            act::T3_IMPORT => {
+                let mtm = MainThreadMarker::from(self);
+                if let Err(e) = crate::chrome::profiles() {
+                    if e == crate::chrome::BLOCKED {
+                        return guide_full_disk_access(mtm, act::T3_IMPORT);
+                    }
+                }
+                if confirm(mtm, "Import from Mac T3", "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
+                    sidebar, fonts and more, into T3 Code in GNOME. Quit T3 Code in GNOME first. The old settings stay as \
+                    client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.", "Import") {
+                    with_orb!("Importing T3 settings", |o, m| crate::t3::import(&o, &m).map(|s| format!("Imported {s}. Open T3 Code in GNOME.")))
+                }
             }
             act::FULLSCREEN if !keys::tap::trusted() => {
                 // Real macOS full screen needs Accessibility; without it, say how to do it by hand.
@@ -948,8 +973,15 @@ pub fn run() {
         if *id == "chrome" {
             let bt = b.button("Import…", act::CHROME_IMPORT);
             app_rows.push(b.row("key.fill", NSColor::systemYellowColor(), "Import from Mac Chrome", "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.", None, Some(view(&bt))));
+        } else if *id == "t3code" {
+            let bt = b.button("Import…", act::T3_IMPORT);
+            app_rows.push(b.row("slider.horizontal.3", NSColor::systemPurpleColor(), "Import from Mac T3", "Your T3 web app preferences: labs, threads, composer, sidebar, fonts.", None, Some(view(&bt))));
         }
     }
+    let bt = b.button("Import", act::SSH_IMPORT);
+    app_rows.push(b.row("key.horizontal.fill", NSColor::systemGrayColor(), "SSH keys and config", "Links your Mac's ~/.ssh into Linux: same keys and hosts, always current. Optional.", None, Some(view(&bt))));
+    let bt = b.button("Import…", act::GH_IMPORT);
+    app_rows.push(b.row("terminal.fill", NSColor::systemIndigoColor(), "GitHub CLI", "Installs gh in Linux with your Mac settings and github.com sign-in. Optional.", None, Some(view(&bt))));
     app_rows.push(b.row("bag.fill", NSColor::systemBlueColor(), "Everything else", "Install from Software inside GNOME (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.", None, None));
     let apps = vec![view(&card(mtm, &app_rows))];
 

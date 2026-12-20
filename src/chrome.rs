@@ -4,9 +4,8 @@
 //! Linux one, in memory, and sent to the machine over orbctl's stdin; nothing decrypted touches the disk on the Mac.
 use crate::orb::Orb;
 use std::ffi::c_void;
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::Command;
 
 const GUEST: &str = include_str!("../guest/chrome-import.py");
 /// Copied as-is. Preferences are left out: they hold Mac paths and per-machine hashes.
@@ -64,8 +63,13 @@ fn transcode(mac: &Key, linux: &Key, blob: &[u8]) -> Option<Vec<u8>> {
 
 /// The "Chrome Safe Storage" password. macOS asks the user first, in its own Keychain prompt.
 fn keychain_password() -> Result<Vec<u8>, String> {
+    keychain("Chrome Safe Storage").map_err(|e| if e.starts_with("nothing") { "no Chrome key in the Keychain: has Chrome run on this Mac?".into() } else { e })
+}
+
+/// A generic Keychain password by service name. macOS asks the user first, in its own Keychain prompt.
+pub fn keychain(service: &str) -> Result<Vec<u8>, String> {
     unsafe {
-        let svc = CFStringCreateWithBytes(std::ptr::null(), b"Chrome Safe Storage".as_ptr(), 19, 0x0800_0100, false);
+        let svc = CFStringCreateWithBytes(std::ptr::null(), service.as_ptr(), service.len() as isize, 0x0800_0100, false);
         let keys = [kSecClass, kSecAttrService, kSecReturnData];
         let vals = [kSecClassGenericPassword, svc, kCFBooleanTrue];
         let q = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), vals.as_ptr(), 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
@@ -76,7 +80,7 @@ fn keychain_password() -> Result<Vec<u8>, String> {
         if r != 0 || out.is_null() {
             return Err(match r {
                 -128 => "the Keychain request was declined".into(),
-                -25300 => "no Chrome key in the Keychain: has Chrome run on this Mac?".into(),
+                -25300 => format!("nothing called \"{service}\" in the Keychain"),
                 _ => format!("Keychain error {r}"),
             });
         }
@@ -84,6 +88,11 @@ fn keychain_password() -> Result<Vec<u8>, String> {
         CFRelease(out);
         Ok(v)
     }
+}
+
+/// A Mac Chrome profile's folder, e.g. "Default" or "Profile 1".
+pub fn profile_dir(dir: &str) -> PathBuf {
+    chrome_dir().join(dir)
 }
 
 fn chrome_dir() -> PathBuf {
@@ -203,21 +212,8 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
 
 /// Header line, then each file's bytes, into the guest script's stdin.
 fn send(o: &Orb, machine: &str, header: &str, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
-    let mut child = Command::new(&o.bin).args(["run", "-m", machine, "python3", "-c", GUEST])
-        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("orb: {e}"))?;
-    let mut w = child.stdin.take().unwrap();
-    let wrote = (|| -> std::io::Result<()> {
-        w.write_all(header.as_bytes())?;
-        w.write_all(b"\n")?;
-        files.iter().try_for_each(|(_, d)| w.write_all(d))
-    })();
-    drop(w);
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
-    let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
-    if !out.status.success() || wrote.is_err() {
-        return Err(format!("import into Linux Chrome failed: {}", msg.trim()));
-    }
-    Ok(())
+    let input: Vec<u8> = [header.as_bytes(), b"\n"].concat().into_iter().chain(files.iter().flat_map(|(_, d)| d.iter().copied())).collect();
+    o.python(machine, GUEST, &input).map(drop).map_err(|e| format!("import into Linux Chrome failed: {e}"))
 }
 
 #[cfg(test)]

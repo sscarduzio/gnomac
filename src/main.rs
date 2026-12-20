@@ -1,11 +1,13 @@
 mod app;
 mod bridge;
 mod chrome;
+mod dotfiles;
 mod gui;
 mod image;
 mod keys;
 mod orb;
 mod provision;
+mod t3;
 
 use app::Config;
 use std::io::Write;
@@ -20,6 +22,8 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   fullscreen                switch the GNOME window in or out of macOS full screen (Control-Option-Command-F)
   start | stop              start / stop the machine
   chrome-import [PROFILE]   copy a Mac Chrome profile's logins, bookmarks and history into Linux Chrome
+  t3-import                 copy the T3 web app's preferences (labs, threads, ...) into T3 Code in Linux
+  ssh-import | gh-import    link the Mac's ~/.ssh into Linux | GitHub CLI settings and login
                             (no PROFILE: lists them; macOS asks before Gnomac reads Chrome's Keychain key)
   snapshot [NAME] | snapshots | restore NAME
   export                    full backup to ~/gnomac backups/
@@ -98,6 +102,9 @@ fn cli(args: &[String]) -> Result<(), String> {
         }
         ["fullscreen"] => app::toggle_fullscreen(&orb()?, &cfg.machine)?,
         ["chrome-import"] => chrome::profiles()?.iter().for_each(|(dir, name)| println!("{dir}\t{name}")),
+        ["ssh-import"] => println!("imported {}", dotfiles::ssh(&orb()?, &cfg.machine)?),
+        ["gh-import"] => println!("imported {}", dotfiles::gh(&orb()?, &cfg.machine)?),
+        ["t3-import"] => println!("imported {}", t3::import(&orb()?, &cfg.machine)?),
         ["chrome-import", profile] => println!("imported {}", chrome::import(&orb()?, &cfg.machine, profile)?),
         ["start"] => drop(orb()?.run(&["start", &cfg.machine])?),
         ["stop"] => app::stop_machine(&orb()?, &cfg.machine)?,

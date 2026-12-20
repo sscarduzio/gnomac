@@ -181,6 +181,21 @@ fn ok(out: Output, what: &str) -> Result<String, String> {
 }
 
 impl Orb {
+    /// Run a Python script in the machine with `input` on its stdin (secrets stay off the command line).
+    /// Returns its stdout; an error carries its output.
+    pub fn python(&self, machine: &str, code: &str, input: &[u8]) -> Result<String, String> {
+        use std::io::Write;
+        let mut child = Command::new(&self.bin).args(["run", "-m", machine, "python3", "-c", code])
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("orb: {e}"))?;
+        let wrote = child.stdin.take().unwrap().write_all(input);
+        let out = child.wait_with_output().map_err(|e| e.to_string())?;
+        let (o, e) = (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr));
+        if !out.status.success() || wrote.is_err() {
+            return Err(format!("{}{}", o, e).trim().to_string());
+        }
+        Ok(o)
+    }
+
     pub fn run(&self, args: &[&str]) -> Result<String, String> {
         let out = Command::new(&self.bin).args(args).stdin(Stdio::null()).output().map_err(|e| format!("orbctl: {e}"))?;
         ok(out, &format!("orbctl {}", args.first().unwrap_or(&"")))
