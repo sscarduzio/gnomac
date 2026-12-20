@@ -2,7 +2,7 @@
 # Provisioning steps, run inside the machine as its default user (passwordless sudo) by the Mac app:
 #   <vars> + this file + `<check|apply>_<step>`   piped to `orb -m <machine> bash -s`.
 # check_* must be cheap and side-effect free (exit 0 = done); apply_* must be safe to rerun.
-# The app records "<step> <version>" in /var/lib/gnomac/steps after apply+check pass.
+# The app records "<step> <version>" in ~/.local/state/gnomac/steps after apply+check pass.
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac

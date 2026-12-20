@@ -1,16 +1,25 @@
 # Architecture
 
-```
-Gnomac.app ─ Contents/MacOS/Gnomac      Rust: GUI (no args) or CLI (args); every guest asset compiled in
-             └ Contents/Helpers/CamBridge.app   Swift: camera/mic capture → TCP (its own TCC permissions)
-     │ orbctl (from the OrbStack bundle)
-     ▼
-OrbStack machine "gnome" (Fedora 44)
-  /opt/gnomac/          assets written by setup (scripts, layer source, viewer patches, units)
-  ~/.local/state/gnomac/steps     "<step> <version>" of each finished step
-  user unit gnomac-session ─ gnome-session.sh ─ private PipeWire + gnome-shell --devkit
-                                                └ patched mutter-devkit (Wayland client of OrbStack → Mac window)
-  user units mac-camera / mac-mic ← TCP 5600/5601 from CamBridge
+```mermaid
+flowchart TD
+  subgraph mac["Mac"]
+    app["Gnomac.app<br/>Rust: GUI (no args) or CLI (args)<br/>every guest asset compiled in"]
+    cam["CamBridge.app (inside Gnomac.app)<br/>Swift: camera/mic capture → TCP<br/>its own TCC permissions"]
+    win["Mac window"]
+    app --- cam
+  end
+  subgraph vm["OrbStack machine (Fedora 44): wlgpu, or the one in settings"]
+    assets["/opt/gnomac<br/>assets written by setup"]
+    state["~/.local/state/gnomac/steps<br/>step + version of each finished step"]
+    sess["user unit gnomac-session"]
+    gs["private PipeWire +<br/>gnome-shell --devkit"]
+    mdk["patched mutter-devkit<br/>Wayland client of OrbStack"]
+    units["user units mac-camera / mac-mic"]
+    sess --> gs --> mdk
+  end
+  app -- "orbctl (from the OrbStack bundle)" --> vm
+  mdk --> win
+  cam -- "TCP 5600 / 5601" --> units
 ```
 
 ## Source
