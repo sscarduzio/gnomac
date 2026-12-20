@@ -62,7 +62,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             if let Some((d, t)) = s.setup {
                 println!("setup: {d}/{t} steps current");
             }
-            println!("window: {}\ncamera bridge: {}\nmic bridge: {}", s.window, s.camera, s.mic);
+            println!("window: {}\ncamera bridge: {}\nmic bridge: {} (setting; the Gnomac app does the capture)", s.window, cfg.camera, cfg.mic);
             s.snapshots.iter().for_each(|x| println!("snapshot: {} ({})", x.name, x.created));
             if let Some(e) = s.error {
                 println!("error: {e}");

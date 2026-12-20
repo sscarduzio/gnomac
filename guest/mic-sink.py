@@ -1,9 +1,11 @@
 #!/usr/bin/python3
-# Guest side of the Mac mic bridge: 48 kHz mono s16le PCM over TCP (CamBridge.app mic mode) -> pw-cat -> virtual
+# Guest side of the Mac mic bridge: 48 kHz mono s16le PCM over TCP (from Gnomac) -> pw-cat -> virtual
 # PipeWire source "Mac Microphone" (null sink with media.class=Audio/Source/Virtual), made the default source.
+# On demand: Gnomac keeps the Mac mic (and its indicator) off until an app here records from "Mac Microphone";
+# this script tells it over the same connection, "1" in use / "0" idle.
 # (Tried and dropped: GStreamer pipewiresink mode=provide loses ~90% of audio; module-pipe-source slipped a byte.)
 # Usage: mic-sink.py [port]
-import atexit, signal, socket, subprocess, sys, time
+import atexit, signal, socket, subprocess, sys, threading, time
 port = int(sys.argv[1]) if len(sys.argv) > 1 else 5601
 pa = lambda *a: subprocess.run(['pactl', *a], capture_output=True, text=True).stdout
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so atexit runs on `systemctl stop`
@@ -14,6 +16,21 @@ def ensure_source():  # (re)create it on every connection: a restarted PipeWire 
            'channel_map=mono', 'rate=48000', "sink_properties='device.description=\"Mac Microphone\" priority.session=3000'").strip()
     pa('set-default-source', 'mac-mic'); return m
 atexit.register(lambda: [pa('unload-module', l.split()[0]) for l in pa('list', 'short', 'modules').splitlines() if 'sink_name=mac-mic' in l])
+def in_use(node):  # any link from the node's output ports to a consumer
+    out, cur = subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True).stdout, ''
+    for line in out.splitlines():
+        if not line.startswith(' '): cur = line
+        elif '|->' in line and cur.startswith(node + ':'): return True
+    return False
+def tell_demand(conn):  # until the connection ends
+    last = None
+    while True:
+        d = in_use('mac-mic')
+        if d != last:
+            try: conn.sendall(b'1' if d else b'0')
+            except OSError: return
+            print('mic-sink:', 'in use' if d else 'idle', flush=True); last = d
+        time.sleep(0.5)
 srv = socket.create_server(('0.0.0.0', port), reuse_port=True)
 while True:
     conn, _ = srv.accept()
@@ -28,7 +45,8 @@ while True:
     for _ in range(50):
         if subprocess.run(['pw-link', 'mac-mic-feed:output_MONO', 'mac-mic:input_MONO'], capture_output=True).returncode == 0: break
         time.sleep(0.1)
+    threading.Thread(target=tell_demand, args=(conn,), daemon=True).start()
     try:
         while (d := conn.recv(4096)): cat.stdin.write(d); cat.stdin.flush()
-    except BrokenPipeError: pass
+    except OSError: pass  # broken pipe, or reset when Gnomac quits
     conn.close(); cat.kill(); cat.wait()  # Mac side stopped or reconnecting: wait for the next connection

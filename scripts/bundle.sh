@@ -1,15 +1,14 @@
 #!/bin/bash
-# Build dist/Gnomac.app: the Rust app (every guest asset is compiled into the binary) plus the CamBridge helper.
+# Build dist/Gnomac.app: one binary (every guest asset and the Swift camera/mic capture are compiled into it).
 # Signed ad-hoc here; scripts/sign.sh re-signs with a Developer ID when one is configured (docs/releasing.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NAME=Gnomac; ID=dev.gnomac; VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-APP=dist/$NAME.app; C=$APP/Contents; H=$C/Helpers/CamBridge.app/Contents
+APP=dist/$NAME.app; C=$APP/Contents
 cargo build --release
-rm -rf "$APP"; mkdir -p "$C/MacOS" "$C/Resources" "$H/MacOS"
+rm -rf "$APP"; mkdir -p "$C/MacOS" "$C/Resources"
 cp target/release/gnomac "$C/MacOS/$NAME"
 cp assets/AppIcon.icns "$C/Resources/"  # regenerate with: swift scripts/make-icon.swift
-swiftc -O -o "$H/MacOS/CamBridge" helper/CamBridge.swift
 plist() { # id name exe extra-keys
   cat <<P
 <?xml version="1.0" encoding="UTF-8"?>
@@ -27,13 +26,11 @@ $4
 </dict></plist>
 P
 }
-plist "$ID.cambridge" CamBridge CamBridge '<key>LSUIElement</key><true/>
-<key>NSCameraUsageDescription</key><string>Streams this camera into the Linux machine (GNOME camera).</string>
-<key>NSMicrophoneUsageDescription</key><string>Streams this microphone into the Linux machine (GNOME microphone).</string>' > "$H/Info.plist"
 plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
-<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Gnomac</string><key>CFBundleURLSchemes</key><array><string>gnomac</string></array></dict></array>' > "$C/Info.plist"
-# Identifier-based designated requirement: macOS camera/mic permission survives rebuilds of the helper.
-codesign -s - -f --identifier "$ID.cambridge" -r="designated => identifier \"$ID.cambridge\"" "$C/Helpers/CamBridge.app"
-codesign -s - -f --identifier "$ID.app" "$APP"
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Gnomac</string><key>CFBundleURLSchemes</key><array><string>gnomac</string></array></dict></array>
+<key>NSCameraUsageDescription</key><string>Streams the Mac camera into GNOME.</string>
+<key>NSMicrophoneUsageDescription</key><string>Streams the Mac microphone into GNOME.</string>' > "$C/Info.plist"
+# Without the usage strings macOS kills the app (SIGABRT) on its first camera/mic access.
+codesign -s - -f --identifier "$ID.app" -r="designated => identifier \"$ID.app\"" "$APP"  # identifier-based: Accessibility, camera and mic grants survive rebuilds
 codesign --verify --strict "$APP" && echo "built $APP ($(du -sh "$APP" | cut -f1))"

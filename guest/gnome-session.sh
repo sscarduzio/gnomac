@@ -36,6 +36,9 @@ exec dbus-run-session -- bash -c '
   pipewire & sleep 1; wireplumber & pipewire-pulse 2>/dev/null &
   # Power Off / Restart / Log Out (no gnome-session in --devkit mode)
   /usr/bin/python3 "$2"/session-manager.py &
+  # D-Bus-activated apps (Camera, Files, ...) get this env, not the Shell'"'"'s: without it they open on OrbStack'"'"'s
+  # display (wayland-0) instead of GNOME, i.e. no window. gnome-session would do this; --devkit has none.
+  dbus-update-activation-environment WAYLAND_DISPLAY=gnome-wl XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
   sleep 1
   exec env $1 gnome-shell --devkit --wayland --no-x11 --wayland-display=gnome-wl
 ' _ "$SW" "$(dirname "$SELF")"

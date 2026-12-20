@@ -19,8 +19,7 @@ app)
 <key>com.apple.security.device.audio-input</key><true/>
 </dict></plist>
 P
-  codesign -f -s "$SIGN_IDENTITY" -o runtime --timestamp --entitlements "$E" dist/Gnomac.app/Contents/Helpers/CamBridge.app
-  codesign -f -s "$SIGN_IDENTITY" -o runtime --timestamp dist/Gnomac.app
+  codesign -f -s "$SIGN_IDENTITY" -o runtime --timestamp --entitlements "$E" dist/Gnomac.app  # the capture runs in-process
   codesign --verify --strict --deep dist/Gnomac.app ;;
 dmg)
   DMG=dist/Gnomac-$VER.dmg

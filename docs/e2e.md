@@ -46,9 +46,10 @@ The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![per
 ## Bridges
 - Mic, guest side: a synthetic 440 Hz PCM stream from the Mac to `gnomac-e2e.orb.local:5601` became the default
   source "Mac Microphone"; `pw-record` from it got peak 12000 = the amplitude sent. PASS.
-- Mac side (CamBridge capture) and the camera: not run, because the first use shows macOS's camera/microphone
-  permission prompt for "CamBridge", which is the user's click. Manual check: tick "Mac microphone" and
-  "Mac camera" in the app, click Allow, then record in GNOME Sound settings / open Snapshot.
+- Capture runs inside Gnomac (no CamBridge helper since 0.1.2), on demand. Checked by hand on the user's Mac:
+  the camera light stays off with the switch on; linking a viewer to "Mac Camera" sends "in use", the Mac streams
+  (~3.3 MB/s, 15 fps), and unlinking turns the camera off again. GNOME Camera (Snapshot) opens and shows live video
+  at ~15 fps. Mic: `pw-record` from "Mac Microphone" toggles in use / idle on the guest side.
 - Same bridges, measured with the earlier standalone scripts (same helper and guest units): camera ~201 ms end to
   end, Mac 6% / guest 9% CPU; microphone exactly 48 kHz, 322 ms acoustic round trip, Mac 4.6% / guest ~1% CPU.
 - On/off is saved (`camera=`/`mic=` in the settings file) and the Mac side is brought back when Gnomac opens or

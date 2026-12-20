@@ -4,7 +4,6 @@
 
 - **Gnomac.app** finds OrbStack's `orbctl` in the OrbStack bundle and drives the machine configured in settings
   (for example `wlgpu`). Every guest asset is compiled into the binary.
-- **CamBridge.app** sits inside Gnomac.app and has its own camera/mic permissions.
 - Setup writes the assets to `/opt/gnomac` and records each finished step and its version in
   `~/.local/state/gnomac/steps`.
 
@@ -14,10 +13,10 @@
 | `src/orb.rs` | Finds OrbStack (app bundle, version ≥ 2.3.0, `orbctl` inside the bundle since Finder apps have no Homebrew PATH); parses `orbctl list/snapshot list/apps list --format json`; runs scripts in the machine (`orbctl run -m M bash -s`, script on stdin) |
 | `src/provision.rs` | The ordered step list, the asset table (`include_str!`), versioning and the skip/run rule |
 | `src/app.rs` | Operations shared by GUI and CLI: status, setup, open/close window, export, delete; settings file |
-| `src/bridge.rs` | Camera/mic: LaunchAgent plist for CamBridge + guest unit on/off |
+| `src/bridge.rs` | Camera/mic: in-process capture on/off + guest unit on/off |
 | `src/gui.rs` | AppKit window + menu-bar item via `objc2` |
 | `guest/` | Everything that runs in the machine; `steps.sh` holds every step's `check_`/`apply_` |
-| `helper/CamBridge.swift` | The Mac-side capture helper |
+| `src/capture.swift` | Camera/mic capture (AVFoundation, VideoToolbox JPEG, TCP); `build.rs` links it into the binary |
 
 ## Provisioning model
 - A step is skipped only if the machine recorded its **current version** and its **check passes**. So:
@@ -60,9 +59,12 @@ OrbStack's `apps list` gives titles but not machines. The viewer patch sets the 
 ("GNOME — <machine>"), so several machines can each run a GNOME window.
 
 ## Bridges
-CamBridge runs as a LaunchAgent (plist in `~/Library/Application Support/gnomac/`, not `~/Library/LaunchAgents`),
-so macOS asks camera/mic permission for CamBridge itself and the bridge lives until turned off or logout.
-Its designated requirement is identifier-based, so the permission survives rebuilds.
+Capture runs inside the Gnomac process (Swift static library, C API `gnomac_capture_*`), so macOS asks camera/mic
+permission for Gnomac itself; the poller keeps it in line with the saved `camera=`/`mic=` setting while the machine
+runs, so the CLI only changes the setting. **On demand:** Gnomac stays connected to the guest's `cam-sink.py` /
+`mic-sink.py`, which watch PipeWire links to "Mac Camera" / "Mac Microphone" and send `1` (in use) / `0` (idle) back;
+the Mac device runs, and its light/indicator is on, only while a Linux app uses it. A black frame at start makes the
+camera visible to apps before any Mac frame arrives.
 
 ## Releases, signing and notarization
 `scripts/bundle.sh` → `scripts/sign.sh app` → `scripts/dmg.sh` → `scripts/sign.sh dmg`, driven by

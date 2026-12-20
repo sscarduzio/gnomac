@@ -16,8 +16,8 @@ Each step is skipped when its secrets are missing.
 | `APPLE_APP_PASSWORD` | app-specific password from appleid.apple.com |
 | `TAP_GITHUB_TOKEN` | updates `Casks/gnomac.rb` in `<owner>/homebrew-tap` |
 
-With the certificate, the app and helper are signed with the hardened runtime (the helper gets the camera and
-microphone entitlements); with the Apple ID secrets as well, the DMG is notarized and stapled.
+With the certificate, the app is signed with the hardened runtime (with the camera and microphone entitlements;
+the capture runs in-process); with the Apple ID secrets as well, the DMG is notarized and stapled.
 
 `TAP_GITHUB_TOKEN`: a **fine-grained personal access token**, resource owner = you, repository access = **only
 `homebrew-tap`**, repository permissions: **Contents: Read and write** (Metadata: read is added automatically).

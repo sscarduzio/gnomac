@@ -285,9 +285,9 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
     apply_prefs(o, cfg)
 }
 
-/// Turn a bridge on or off and remember it.
+/// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
 pub fn set_bridge(o: &Orb, cfg: &mut Config, kind: Kind, on: bool) -> Result<(), String> {
-    if on { bridge::start(o, &cfg.machine, kind)? } else { bridge::stop(o, &cfg.machine, kind)? }
+    bridge::guest(o, &cfg.machine, kind, on)?;
     match kind {
         Kind::Camera => cfg.camera = on,
         Kind::Mic => cfg.mic = on,
@@ -295,18 +295,20 @@ pub fn set_bridge(o: &Orb, cfg: &mut Config, kind: Kind, on: bool) -> Result<(),
     cfg.save()
 }
 
-/// Bring back the bridges the user left on (the Mac side is gone after a logout, reboot or machine stop).
-pub fn resume_bridges(o: &Orb, cfg: &Config) -> Result<(), String> {
-    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic)] {
-        if on && !bridge::running(k) {
-            bridge::start(o, &cfg.machine, k)?;
+/// Capture exactly the bridges the saved setting has on, while the machine runs. Called by the app's poller.
+pub fn reconcile_bridges(machine_running: bool) {
+    let c = Config::load();
+    for (k, on) in [(Kind::Camera, c.camera), (Kind::Mic, c.mic)] {
+        match (on && machine_running, bridge::running(k)) {
+            (true, false) => bridge::capture(&c.machine, k),
+            (false, true) => bridge::pause(k),
+            _ => {}
         }
     }
-    Ok(())
 }
 
 pub fn stop_machine(o: &Orb, machine: &str) -> Result<(), String> {
-    [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause); // no helper retrying against a stopped host
+    [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
     o.run(&["stop", machine]).map(drop)
 }
 
@@ -325,7 +327,7 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
                 std::thread::sleep(Duration::from_millis(500));
                 let _ = crate::keys::tap::ax_fullscreen(&window_title(machine), Some(true));
             }
-            return resume_bridges(o, &cfg).map_err(|e| format!("GNOME is open, but a camera/mic bridge did not resume: {e}"));
+            return Ok(());
         }
         if Instant::now() > deadline {
             return Err("GNOME did not open a window within 90 s. If Fedora updated mutter, click Set up / Repair (it rebuilds the viewer). Log in the machine: /run/user/<uid>/gnomac-session.log".into());
@@ -412,11 +414,7 @@ pub fn export(o: &Orb, machine: &str) -> Result<PathBuf, String> {
 }
 
 pub fn delete(o: &Orb, machine: &str) -> Result<(), String> {
-    for k in [Kind::Camera, Kind::Mic] {
-        if bridge::running(k) {
-            let _ = bridge::stop(o, machine, k);
-        }
-    }
+    [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause);
     o.run(&["delete", "-f", machine]).map(drop)
 }
 

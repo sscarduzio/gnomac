@@ -40,7 +40,7 @@ Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux 
 |---|---|
 | Home | Launch / Show GNOME; **Immersive Mode** (GNOME opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
 | Apps | Google Chrome (Google's arm64 repo) and T3 Code (official AppImage, checksum-pinned); everything else from Software inside GNOME, with no password |
-| Permissions | Mac camera and microphone bridges (macOS asks once for "CamBridge"; remembered and resumed after a logout, reboot or machine stop), sound, the no-Linux-passwords trust model |
+| Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), sound, the no-Linux-passwords trust model |
 | Sharing | Mac home inside Linux; Linux files in Finder |
 | Network | `<machine>.orb.local` hostname and address |
 | Machine | Start/Stop, Close GNOME, Resources, snapshots (take/restore), full backup export, Repair (reruns setup), Delete |

@@ -75,7 +75,9 @@ fn poller() {
         let mut ticks = 0;
         loop {
             if REFRESH.swap(false, Ordering::SeqCst) || ticks >= 12 {
-                let st = app::status(&cfg());
+                let mut st = app::status(&cfg());
+                app::reconcile_bridges(st.running()); // the saved setting (GUI or CLI) decides what is captured
+                (st.camera, st.mic) = (crate::bridge::running(Kind::Camera), crate::bridge::running(Kind::Mic));
                 shared(|s| s.status = Some(st));
                 ticks = 0;
             }
@@ -444,7 +446,7 @@ impl Controller {
                     let mut c = cfg();
                     app::set_bridge(&o, &mut c, k, !on)?;
                     shared(|s| s.cfg = Some(c));
-                    Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for permission for CamBridge.".into() })
+                    Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
                 })
             }
             act::IMMERSIVE | act::KEYBOARD | act::CMD_CAPTURE | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
@@ -916,7 +918,7 @@ pub fn run() {
 
     // ----- Permissions -----
     let perm = [
-        { let s = b.switch(act::CAMERA); b.row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", "Appears in Linux as \"Mac Camera\" while on. macOS asks once for CamBridge.", None, Some(s)) },
+        { let s = b.switch(act::CAMERA); b.row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.", None, Some(s)) },
         { let s = b.switch(act::MIC); b.row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", "Appears in Linux as \"Mac Microphone\" while on. OrbStack's own microphone records silence.", None, Some(s)) },
         b.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None, None),
         b.row("lock.open.fill", NSColor::systemGrayColor(), "No Linux Passwords", "Your Mac account is the security boundary: installing software or changing settings in Linux never asks for a password.", None, None),
@@ -1085,16 +1087,6 @@ pub fn run() {
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     poller();
-    // bridges left on come back when the app opens (their LaunchAgents do not survive a logout or reboot)
-    std::thread::spawn(|| {
-        let c = cfg();
-        if (c.camera || c.mic) && let Some(o) = orb::detect_orb() && o.machine(&c.machine).ok().flatten().is_some_and(|m| m.state == "running") {
-            if let Err(e) = app::resume_bridges(&o, &c) {
-                shared(|s| s.message = format!("⚠️ Camera/mic bridge: {e}"));
-            }
-            REFRESH.store(true, Ordering::SeqCst);
-        }
-    });
     window.center();
     ctrl.redraw();
     ctrl.show();
