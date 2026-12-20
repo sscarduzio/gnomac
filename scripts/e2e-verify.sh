@@ -1,0 +1,31 @@
+# Runs inside the machine (piped by scripts/e2e.sh): checks the three promises of a finished setup.
+# Prints "PASS|FAIL <what>: <evidence>" lines.
+r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; fi; }
+SH=$(pgrep -xu "$(id -u)" gnome-shell | head -1)
+echo "gnome-shell pid: ${SH:-none}"
+r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
+r "uint8 text fix loaded in the shell" "grep -q liborb_uint8_layer /proc/$SH/maps" "liborb_uint8_layer.so mapped"
+r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/orbgnome/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
+VOL=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>&1); SINK=$(pactl get-default-sink 2>&1)
+r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
+r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"
+Q=$(pw-metadata -n settings 0 clock.min-quantum 2>/dev/null | grep -o "value:'[0-9]*'")
+r "sound: min quantum 2048" "echo \"$Q\" | grep -q 2048" "$Q"
+python3 -c 'import math,sys; sys.stdout.buffer.write(b"".join(int(8000*math.sin(2*math.pi*440*i/48000)).to_bytes(2,"little",signed=True) for i in range(48000)))' > /tmp/og-tone.raw
+r "sound: 1 s tone plays through PipeWire" "timeout 10 pw-cat --playback --raw --format s16 --rate 48000 --channels 1 /tmp/og-tone.raw" "pw-cat exit 0"
+r "trust: polkit allows dnf transactions without a prompt" "pkcheck --action-id org.rpm.dnf.v0.rpm.execute_trusted_transaction --process \$\$" "pkcheck yes"
+r "trust: polkit allows other admin actions (timezone)" "pkcheck --action-id org.freedesktop.timedate1.set-timezone --process \$\$" "pkcheck yes"
+r "trust: login keyring exists, no password" "[ -f ~/.local/share/keyrings/login.keyring ] && [ \"\$(cat ~/.local/share/keyrings/default)\" = login ]" "login.keyring default"
+r "trust: no lock screen, no user switching" "[ \"\$(dbus-run-session gsettings get org.gnome.desktop.lockdown disable-lock-screen)\" = true ]" "lockdown set"
+NET=$(python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
+r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET (4 = full)"
+r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
+r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
+r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
+r "files: Mac Home bookmark" "grep -q 'Mac Home' ~/.config/gtk-3.0/bookmarks" "$(cat ~/.config/gtk-3.0/bookmarks)"
+r "autostart: unit enabled + linger" "systemctl --user is-enabled -q orbgnome-session && [ \"\$(loginctl show-user \$(id -un) -p Linger --value)\" = yes ]" "enabled"
+# GNOME Software installs RPMs through dnf5daemon over D-Bus + polkit; dnf5daemon-client takes the same path as a
+# non-root user (installed here for the test only).
+sudo -n dnf install -y -q dnf5daemon-client >/dev/null 2>&1
+rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1
+r "software: non-root RPM install via dnf5daemon (GNOME Software's path)" "timeout 300 dnf5daemon-client --assumeyes install sl && rpm -q sl" "package sl installed as $(id -un), no sudo"

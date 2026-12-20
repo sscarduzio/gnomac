@@ -1,1 +1,10 @@
 [   5s] 1/12 Installing GNOME desktop packages
+[ 286s] 2/12 Installing build tools
+[ 325s] 3/12 Copying setup files into the machine
+[ 325s] 4/12 Building the GPU text fix (Vulkan layer)
+[ 326s] 5/12 Building the patched GNOME window viewer
+[ 344s] 6/12 Letting GNOME Software install packages
+[ 344s] 7/12 Turning off NetworkManager (apps see the network as online)
+[ 344s] 8/12 Setting up Flathub with GPU drivers
+[ 345s] 9/12 GNOME settings: Option key, extension, no lock screen
+error: GNOME settings: Option key, extension, no lock screen: bash: line 81: dbus-run-session: command not found

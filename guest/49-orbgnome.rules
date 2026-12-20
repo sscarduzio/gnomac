@@ -1,0 +1,9 @@
+// The Mac is the security boundary: this machine is one user's Linux desktop, reachable only through the Mac
+// account that runs OrbStack (which already has passwordless sudo here). So nothing inside asks for a Linux
+// password: every polkit action is allowed for wheel (GNOME Software, Settings, date/time, disks, ...).
+// The devkit session also has no local/active logind seat, so Fedora's stock rules would never match anyway.
+polkit.addRule(function(action, subject) {
+    if (subject.isInGroup("wheel")) {
+        return polkit.Result.YES;
+    }
+});

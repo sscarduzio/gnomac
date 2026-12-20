@@ -1,8 +1,0 @@
-// OrbStack machine: GNOME runs without a local/active logind seat session, so Fedora's stock
-// org.rpm.dnf.v0.rules (which needs active+local) never matches and GNOME Software can't install RPMs.
-// wheel already has passwordless sudo on OrbStack machines.
-polkit.addRule(function(action, subject) {
-    if (action.id.indexOf("org.rpm.dnf.v0.") == 0 && subject.isInGroup("wheel")) {
-        return polkit.Result.YES;
-    }
-});

@@ -1,0 +1,13 @@
+[   0s] 1/12 Installing GNOME desktop packages
+[   3s] 2/12 Installing build tools (done)
+[   3s] 3/12 Copying setup files into the machine
+[   3s] 4/12 Building the GPU text fix (Vulkan layer) (done)
+[   3s] 5/12 Building the patched GNOME window viewer (done)
+[   3s] 6/12 Letting GNOME Software install packages (done)
+[   3s] 7/12 Turning off NetworkManager (apps see the network as online) (done)
+[   3s] 8/12 Setting up Flathub with GPU drivers (done)
+[   3s] 9/12 GNOME settings: Option key, extension, no lock screen
+[   4s] 10/12 Audio: larger buffers, volume at 100%
+[   4s] 11/12 Files: Mac Home bookmark
+[   4s] 12/12 Installing the GNOME autostart unit
+[   4s] setup complete

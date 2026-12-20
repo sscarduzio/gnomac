@@ -7,7 +7,7 @@ D=/opt/orbgnome
 DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis
   xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
-  gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot"
+  gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring"
 BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
   pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel"
 gs() { dbus-run-session gsettings "$@"; }
@@ -30,10 +30,22 @@ check_viewer() {
 }
 apply_viewer() { sudo -n bash $D/mdk/build.sh; }
 
-check_polkit() { sudo -n cmp -s $D/49-orbgnome-dnf.rules /etc/polkit-1/rules.d/49-orbgnome-dnf.rules; }
-apply_polkit() {
-  sudo -n install -m 644 $D/49-orbgnome-dnf.rules /etc/polkit-1/rules.d/
+# Trust the Mac user (the Mac is the security boundary): no polkit prompts, and a login keyring with an empty
+# password so Chrome and other apps never ask for a keyring password (OrbStack users have no Linux password).
+KR=~/.local/share/keyrings/login.keyring
+check_trust() {
+  sudo -n cmp -s $D/49-orbgnome.rules /etc/polkit-1/rules.d/49-orbgnome.rules && [ -f $KR ] &&
+    [ "$(cat ~/.local/share/keyrings/default 2>/dev/null)" = login ]
+}
+apply_trust() {
+  sudo -n rm -f /etc/polkit-1/rules.d/49-orbgnome-dnf.rules   # app 0.1 name
+  sudo -n install -m 644 $D/49-orbgnome.rules /etc/polkit-1/rules.d/
   sudo -n systemctl try-restart polkit
+  mkdir -p ~/.local/share/keyrings
+  # gnome-keyring's textual format = an unencrypted keyring: always unlocked, never asks for a password.
+  [ -f $KR ] || printf '[keyring]\ndisplay-name=Login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > $KR
+  chmod 600 $KR
+  echo login > ~/.local/share/keyrings/default
 }
 
 # NetworkManager sees eth0 as externally managed and reports "local only", so GNOME Software queues installs as
@@ -62,7 +74,9 @@ check_gnome() {
   [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
   gs get org.gnome.shell enabled-extensions | grep -q "'$EXT'" &&
   [ "$(gs get org.gnome.desktop.screensaver lock-enabled)" = false ] &&
-  [ "$(gs get org.gnome.desktop.session idle-delay)" = "uint32 0" ]
+  [ "$(gs get org.gnome.desktop.session idle-delay)" = "uint32 0" ] &&
+  [ "$(gs get org.gnome.desktop.lockdown disable-lock-screen)" = true ] &&
+  [ "$(gs get org.gnome.desktop.lockdown disable-user-switching)" = true ]
 }
 apply_gnome() {
   mkdir -p ~/.local/share/gnome-shell/extensions
@@ -74,19 +88,25 @@ l = ast.literal_eval(cur) if cur.strip() else []
 print(repr(l + [sys.argv[2]] if sys.argv[2] not in l else l))
 PY
   # Cmd never reaches Linux (OrbStack swallows it); a lone tap of Option opens the overview instead.
-  # The Mac locks itself: GNOME's own lock would ask for a Linux password the user doesn't have.
+  # The Mac is the security boundary and locks itself: GNOME's lock screen would ask for a Linux password the
+  # user doesn't have, and there is only one user (no user switching).
   dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"\$(cat /tmp/og-ext)\" &&
     gsettings set org.gnome.mutter overlay-key Alt_L &&
     gsettings set org.gnome.desktop.screensaver lock-enabled false &&
     gsettings set org.gnome.desktop.session idle-delay 0 &&
+    gsettings set org.gnome.desktop.lockdown disable-lock-screen true &&
+    gsettings set org.gnome.desktop.lockdown disable-user-switching true &&
     gsettings set org.gnome.settings-daemon.plugins.power sleep-inactive-ac-type nothing"
   rm -f /tmp/og-ext
 }
 
 PWC=~/.config/pipewire/pipewire.conf.d/10-orbsnd-quantum.conf
 WPC=~/.config/wireplumber/wireplumber.conf.d/50-orbgnome-volume.conf
-check_audio() { same $D/10-orbsnd-quantum.conf $PWC && same $D/50-orbgnome-volume.conf $WPC; }
+RTK=/etc/systemd/system/rtkit-daemon.service.d/orbstack.conf
+check_audio() { same $D/10-orbsnd-quantum.conf $PWC && same $D/50-orbgnome-volume.conf $WPC && same $D/rtkit-orbstack.conf $RTK; }
 apply_audio() {
+  sudo -n install -D -m 644 $D/rtkit-orbstack.conf $RTK
+  sudo -n systemctl daemon-reload; sudo -n systemctl try-restart rtkit-daemon
   install -D -m 644 $D/10-orbsnd-quantum.conf $PWC
   install -D -m 644 $D/50-orbgnome-volume.conf $WPC
 }
@@ -100,7 +120,8 @@ check_session() {
   same $D/units/orbgnome-session.service $UNITS/orbgnome-session.service &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
   [ -s ~/.config/orbgnome/session.env ] && systemctl --user is-enabled -q orbgnome-session &&
-  [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ]
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
+  sudo -n cmp -s $D/orbgnome.sudoers /etc/sudoers.d/orbgnome
 }
 apply_session() {
   userbus; mkdir -p $UNITS ~/.config/orbgnome
@@ -111,6 +132,7 @@ apply_session() {
   systemctl --user daemon-reload
   systemctl --user enable orbgnome-session.service
   sudo -n loginctl enable-linger "$(id -un)"
+  sudo -n visudo -cqf $D/orbgnome.sudoers && sudo -n install -m 440 $D/orbgnome.sudoers /etc/sudoers.d/orbgnome
 }
 
 # Optional extras

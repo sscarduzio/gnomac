@@ -23,7 +23,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "flatpak-venus.sh",
     "cam-sink.py",
     "mic-sink.py",
-    "49-orbgnome-dnf.rules",
+    "49-orbgnome.rules",
     "10-orbsnd-quantum.conf",
     "50-orbgnome-volume.conf",
     "layer/orb_uint8_layer.c",
@@ -36,6 +36,8 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/orbgnome-session.service",
     "units/mac-camera.service",
     "units/mac-mic.service",
+    "orbgnome.sudoers",
+    "rtkit-orbstack.conf",
 ];
 
 pub struct Step {
@@ -59,13 +61,13 @@ pub const STEPS: &[Step] = &[
     step("assets", "Copying setup files into the machine", &[]),
     step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
     step("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
-    step("polkit", "Letting GNOME Software install packages", &["49-orbgnome-dnf.rules"]),
+    step("trust", "Trusting the Mac user: no Linux password prompts", &["49-orbgnome.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
-    step("gnome", "GNOME settings: Option key, extension, no lock screen", &["gnome-ext/"]),
-    step("audio", "Audio: larger buffers, volume at 100%", &["10-orbsnd-quantum.conf", "50-orbgnome-volume.conf"]),
+    Step { id: "gnome", title: "GNOME settings: Option key, extension, no lock screen", version: 2, deps: &["gnome-ext/"], extra: false },
+    step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-orbgnome-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Home bookmark", &[]),
-    step("session", "Installing the GNOME autostart unit", &["units/"]),
+    step("session", "Installing the GNOME autostart unit", &["units/", "orbgnome.sudoers"]),
     Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
     Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },
 ];
