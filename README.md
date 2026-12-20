@@ -50,6 +50,23 @@ Settings apply live in the running GNOME (Immersive Mode at the next launch; res
 The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off`, and
 `gnomac help` for the rest.
 
+### Full screen
+
+**Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the GNOME
+window in and out of macOS full screen, live, in its own Space. GNOME's screen follows the window: on a 14-inch
+MacBook Pro it is 3600×2260 at 2× in full screen and the window's size otherwise. Immersive Mode only decides
+whether GNOME *starts* in full screen.
+
+macOS still shows a few things over a full-screen app. These are your Mac's settings; Gnomac doesn't change them:
+
+- **Menu bar** slides down when the pointer pushes against the top edge. Keep System Settings → Control Center →
+  *Automatically hide and show the menu bar* on **In Full Screen Only** (the default): **Never** keeps it on screen
+  over GNOME's top bar.
+- **Dock** appears when the pointer reaches its edge. Putting it on the left or right (Desktop & Dock → Position on
+  screen) keeps it away from GNOME's dash at the bottom.
+- **Hot corners** (Desktop & Dock → Hot Corners…) fire in full screen too; GNOME has its own top-left hot corner.
+- The **camera notch** strip stays black: OrbStack keeps full-screen windows below it.
+
 The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Support/gnomac/settings`, or
 `GNOMAC_MACHINE=<name>`, to use another one.
 

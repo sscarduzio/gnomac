@@ -32,6 +32,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "mdk/build.sh",
     "mdk/0001-mdk-default-maxFramerate-to-max.patch",
     "mdk/0002-mdk-window-title-and-fullscreen-from-env.patch",
+    "mdk/0003-mdk-toggle-fullscreen-on-sigusr1.patch",
     "gnome-ext/libgl-unleak@gnomac/extension.js",
     "gnome-ext/libgl-unleak@gnomac/metadata.json",
     "units/gnomac-session.service",

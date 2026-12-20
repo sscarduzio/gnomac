@@ -13,6 +13,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   status                    OrbStack, machine, setup and window state
   setup [--extras a,b]      create the machine if needed and provision it (extras: chrome, t3code)
   open | close              open / close the GNOME window
+  fullscreen                switch the GNOME window in or out of macOS full screen (Control-Option-Command-F)
   start | stop              start / stop the machine
   snapshot [NAME] | snapshots | restore NAME
   export                    full backup to ~/gnomac backups/
@@ -82,6 +83,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         }
         ["open"] => app::open_window(&orb()?, &cfg.machine)?,
         ["close"] => app::close_window(&orb()?, &cfg.machine)?,
+        ["fullscreen"] => app::toggle_fullscreen(&orb()?, &cfg.machine)?,
         ["start"] => drop(orb()?.run(&["start", &cfg.machine])?),
         ["stop"] => app::stop_machine(&orb()?, &cfg.machine)?,
         ["snapshot", name @ ..] => {

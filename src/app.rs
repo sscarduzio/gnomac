@@ -323,6 +323,17 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     }
 }
 
+/// Switch the open GNOME window in or out of macOS full screen, live (the viewer toggles on SIGUSR1).
+pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
+    let Some(id) = find_window(o, machine) else { return Err("GNOME is not open".into()) };
+    // Only a viewer built with the toggle patch handles SIGUSR1; an older one would die from it.
+    let out = o.script(machine, "P=$(pgrep -xu $(id -u) mutter-devkit | head -1); [ -n \"$P\" ] && grep -qa g_unix_signal_add /proc/$P/exe && kill -USR1 $P && echo ok", &mut |_| {})?;
+    if !out.contains("ok") {
+        return Err("This GNOME viewer predates the full-screen toggle: run Set up / Repair, then reopen GNOME".into());
+    }
+    o.run(&["apps", "show", &id.to_string()]).map(drop)
+}
+
 pub fn close_window(o: &Orb, machine: &str) -> Result<(), String> {
     o.script(machine, "systemctl --user stop gnomac-session", &mut |_| {}).map(drop)
 }

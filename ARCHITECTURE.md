@@ -49,7 +49,9 @@ The cost is some `unsafe` and verbose constructors, contained in `gui.rs`. The l
 a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.
 Preferences live in the Mac-side settings file and are pushed into the machine by `guest/prefs.sh` (gsettings on
 the live GNOME session bus, `~/.config/gnomac/prefs.env` for the viewer, `systemctl --user enable/disable`).
-Immersive Mode is the viewer patch `MDK_FULLSCREEN=1` → `gtk_window_fullscreen`, which OrbStack maps to macOS full screen.
+Immersive Mode is the viewer patch `MDK_FULLSCREEN=1` → `gtk_window_fullscreen`, which OrbStack maps to macOS full screen. The live toggle
+(`gnomac fullscreen`, Control-Option-Command-F as a Carbon hot key, no permission) sends SIGUSR1 to the viewer
+(patch 0003); Gnomac first checks the running viewer has that handler, since SIGUSR1 kills an older one.
 Work runs on threads that write to one `Mutex`; a 0.5 s main-thread timer redraws from it, and a poller refreshes
 status every 3 s (never starting a stopped machine, since `orbctl run` would).
 

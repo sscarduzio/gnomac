@@ -37,6 +37,7 @@ The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![per
 |---|---|
 | `gnomac set dark on`, `set large-text on` | applied live in 0.5 s / 0.2 s: `color-scheme 'prefer-dark'`, `text-scaling-factor 1.25`; keyboard `[('xkb','fi+mac')]` from the Mac's Finnish layout |
 | Viewer rebuild for the fullscreen patch (`setup` rerun) | 13 s, only the changed steps ran |
+| `gnomac fullscreen` in, then out (live, viewer SIGUSR1) | 0.08 s each; window 1280×846 → 1800×1130 at (0,39) → back; GNOME's mode 2560×1600 → 3600×2260 @2× → back |
 | `set immersive on`, close, open | GNOME window 1800×1130 at (0,39): macOS full screen ![immersive](e2e/shots/gnomac-e2e-immersive-dark.png) |
 | `gnome-backgrounds` added | Adwaita wallpaper after the next launch (it was a plain blue) |
 

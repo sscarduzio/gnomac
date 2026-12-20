@@ -1,0 +1,38 @@
+--- a/mdk/mdk-main-window.c
++++ b/mdk/mdk-main-window.c
+@@ -19,6 +19,8 @@
+ 
+ #include "mdk-main-window.h"
+ 
++#include <glib-unix.h>
++
+ #include "mdk-context.h"
+ #include "mdk-launcher.h"
+ #include "mdk-window.h"
+@@ -88,6 +90,20 @@
+                                         launchers);
+ }
+ 
++/* SIGUSR1 toggles full screen, so a host app can switch it without restarting the session. */
++static gboolean
++toggle_fullscreen (gpointer user_data)
++{
++  GtkWindow *window = user_data;
++
++  if (gtk_window_is_fullscreen (window))
++    gtk_window_unfullscreen (window);
++  else
++    gtk_window_fullscreen (window);
++  gtk_window_present (window);
++  return G_SOURCE_CONTINUE;
++}
++
+ static void
+ mdk_main_window_init (MdkMainWindow *main_window)
+ {
+@@ -98,4 +114,5 @@
+   /* Immersive mode: OrbStack turns a fullscreen toplevel into a macOS full-screen window. */
+   if (g_strcmp0 (g_getenv ("MDK_FULLSCREEN"), "1") == 0)
+     gtk_window_fullscreen (GTK_WINDOW (main_window));
++  g_unix_signal_add (SIGUSR1, toggle_fullscreen, main_window);
+ }
