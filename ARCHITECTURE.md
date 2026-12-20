@@ -36,6 +36,17 @@ OrbStack machine "gnome" (Fedora 44)
 - Scripts are wrapped in `{ … } </dev/null` so bash parses all of the script before running it, and no command can
   read the rest of the script from stdin.
 
+## Trust model
+The Mac account is the security boundary; the machine has one user with passwordless sudo (OrbStack's default).
+Setup removes every Linux-side prompt that would only stop that same user: polkit allows all actions for wheel,
+the login keyring is unencrypted, GNOME's lock screen and user switching are locked down. Isolation from other
+Mac users and from the network is OrbStack's job (its machines are reachable only from this Mac).
+
+## The GNOME session's process tree
+`gnome-session.sh` re-execs itself as `sudo unshare -m` to bind-mount the patched viewer privately. sudo would
+open a PAM/logind session and move GNOME into a new `session-*.scope`, outside the user unit, so stopping the unit
+would leave GNOME running; a sudoers drop-in sets `!pam_session` for `unshare`.
+
 ## GUI
 `objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a ~0.7 MB app, no web view.
 `egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.

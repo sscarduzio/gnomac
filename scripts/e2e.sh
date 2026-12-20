@@ -16,14 +16,14 @@ winshot() { # screenshot the on-screen window with this title (needs Screen Reco
 }
 {
 echo "== $(date '+%F %T') OrbGnome e2e on '$M' ($($ORB version | head -1))"
-if $ORB list | grep -q "^$M "; then echo "== 0. delete old '$M'"; t $BIN delete; fi
+if grep -q "^$M " <<<"$($ORB list)"; then echo "== 0. delete old '$M'"; t $BIN delete; fi
 echo "== 1. setup from zero"; t $BIN setup || exit 1
 echo "== 2. setup again (must be all '(done)')"; t $BIN setup
 echo "== 3. open GNOME"; t $BIN open; sleep 8
-echo "== 3b. close + reopen (session must really stop)"; t $BIN close; sleep 2; $ORB apps list | grep -q "GNOME — $M" && echo "  FAIL window still open" || echo "  PASS window gone"; t $BIN open; sleep 8
+echo "== 3b. close + reopen (session must really stop)"; t $BIN close; sleep 2; grep -q "GNOME — $M" <<<"$($ORB apps list)" && echo "  FAIL window still open" || echo "  PASS window gone"; t $BIN open; sleep 8
 winshot "GNOME — $M" $OUT/shots/$M-gnome.png
-echo "== 4. checks inside the machine"; $ORB run -m $M bash -s < scripts/e2e-verify.sh
+echo "== 4. checks inside the machine"; { echo "OG_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m $M bash -s
 echo "== 5. machine restart: GNOME autostarts"; s=$(date +%s); $ORB restart $M
-for i in $(seq 180); do $ORB apps list | grep -q "GNOME — $M" && break; sleep 1; done; echo "  window back after $(( $(date +%s) - s )) s"
+for i in $(seq 180); do grep -q "GNOME — $M" <<<"$($ORB apps list)" && break; sleep 1; done; echo "  window back after $(( $(date +%s) - s )) s"
 echo "== 6. status"; $BIN status
 } 2>&1 | tee $OUT/$M-run.txt

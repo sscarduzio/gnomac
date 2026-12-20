@@ -1,12 +1,15 @@
 # Runs inside the machine (piped by scripts/e2e.sh): checks the three promises of a finished setup.
 # Prints "PASS|FAIL <what>: <evidence>" lines.
+# orb shells point PipeWire/Pulse clients at OrbStack's own audio proxy; GNOME and its apps use the session's
+# PipeWire in /run/user/<uid>, which is what these checks are about.
+unset PIPEWIRE_RUNTIME_DIR PULSE_SERVER
 r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; fi; }
 SH=$(pgrep -xu "$(id -u)" gnome-shell | head -1)
 echo "gnome-shell pid: ${SH:-none}"
 r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
 r "uint8 text fix loaded in the shell" "grep -q liborb_uint8_layer /proc/$SH/maps" "liborb_uint8_layer.so mapped"
 r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/orbgnome/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
-VOL=$(wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>&1); SINK=$(pactl get-default-sink 2>&1)
+VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)
 r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
 r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"
 Q=$(pw-metadata -n settings 0 clock.min-quantum 2>/dev/null | grep -o "value:'[0-9]*'")
@@ -24,8 +27,6 @@ r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q fla
 r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
 r "files: Mac Home bookmark" "grep -q 'Mac Home' ~/.config/gtk-3.0/bookmarks" "$(cat ~/.config/gtk-3.0/bookmarks)"
 r "autostart: unit enabled + linger" "systemctl --user is-enabled -q orbgnome-session && [ \"\$(loginctl show-user \$(id -un) -p Linger --value)\" = yes ]" "enabled"
-# GNOME Software installs RPMs through dnf5daemon over D-Bus + polkit; dnf5daemon-client takes the same path as a
-# non-root user (installed here for the test only).
-sudo -n dnf install -y -q dnf5daemon-client >/dev/null 2>&1
+# GNOME Software installs RPMs by calling dnf5daemon-server over D-Bus as the user; polkit decides. Same calls here.
 rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1
-r "software: non-root RPM install via dnf5daemon (GNOME Software's path)" "timeout 300 dnf5daemon-client --assumeyes install sl && rpm -q sl" "package sl installed as $(id -un), no sudo"
+r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 300 python3 \"\$OG_REPO/scripts/dnf-dbus-install.py\" sl && rpm -q sl" "package sl installed as $(id -un) via dnf5daemon, no sudo"

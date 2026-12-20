@@ -41,9 +41,15 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 - A patched `mutter-devkit` viewer (built in the machine from Fedora's source RPM): 60 Hz instead of 0 Hz, which
   fixes seconds of input lag in GTK 4.24 apps, and a window title per machine. Bind-mounted in a private mount
   namespace; the package itself is untouched.
-- A polkit rule so GNOME Software can install RPMs; NetworkManager off, so apps see the network as online.
+- **The Mac is the security boundary.** The machine belongs to one Mac user, who already has passwordless sudo in
+  it, so nothing inside asks for a Linux password: polkit allows every action for that user (GNOME Software
+  installs RPMs, Settings changes system settings), the login keyring has no password (Chrome and other apps never
+  prompt), and there is no GNOME lock screen or user switching (lock the Mac instead).
+- NetworkManager off, so apps see the network as online.
+- rtkit without its self-imposed process limit: OrbStack machines share one kernel, so with two Fedora machines
+  running, the second rtkit could not start and GNOME took two minutes to appear.
 - Flatpak with Flathub, plus the machine's Venus Vulkan driver for Flatpak apps (Flathub's arm64 runtime has none).
-- Overlay key on Option; no GNOME lock screen (the Mac locks itself).
+- Overlay key on Option.
 - PipeWire quantum 2048 (OrbStack's sound card crackles below that) and new outputs at 100% volume.
 - A "Mac Home" bookmark in Files.
 

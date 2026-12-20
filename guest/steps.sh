@@ -3,6 +3,7 @@
 # check_* must be cheap and side-effect free (exit 0 = done); apply_* must be safe to rerun.
 # The app records "<step> <version>" in /var/lib/orbgnome/steps after apply+check pass.
 set -euo pipefail
+trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/orbgnome
 DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis
   xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
