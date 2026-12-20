@@ -1,0 +1,64 @@
+name: Release
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-15
+    env:
+      HAS_CERT: ${{ secrets.DEVELOPER_ID_CERT_P12 != '' }}
+      HAS_TAP: ${{ secrets.TAP_GITHUB_TOKEN != '' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Tag matches Cargo.toml version
+        run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
+      - run: cargo test --release
+      - run: scripts/bundle.sh
+      # Signing and notarization run only when the secrets exist (see docs/releasing.md)
+      - name: Import Developer ID certificate
+        if: env.HAS_CERT == 'true'
+        env:
+          P12: ${{ secrets.DEVELOPER_ID_CERT_P12 }}
+          P12_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
+        run: |
+          K=$RUNNER_TEMP/build.keychain-db; KP=$(uuidgen)
+          echo "$P12" | base64 --decode > $RUNNER_TEMP/cert.p12
+          security create-keychain -p "$KP" "$K"
+          security set-keychain-settings -lut 3600 "$K"
+          security unlock-keychain -p "$KP" "$K"
+          security import $RUNNER_TEMP/cert.p12 -k "$K" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$K" >/dev/null
+          security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
+          echo "SIGN_IDENTITY=$(security find-identity -v -p codesigning "$K" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)" >> $GITHUB_ENV
+          rm $RUNNER_TEMP/cert.p12
+      - run: scripts/sign.sh app
+      - name: DMG
+        run: brew install create-dmg && DMG_HEADLESS=1 scripts/dmg.sh
+      - name: Notarize DMG
+        env:
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: scripts/sign.sh dmg
+      - name: GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTE="Unsigned build: on first launch right-click Gnomac → Open (or System Settings → Privacy & Security → Open Anyway)."
+          [ "$HAS_CERT" = true ] && NOTE="Signed and notarized."
+          gh release create "$GITHUB_REF_NAME" dist/Gnomac-*.dmg dist/Gnomac-*.dmg.sha256 \
+            --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE"
+      - name: Update the Homebrew cask
+        if: env.HAS_TAP == 'true'
+        env:
+          TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          VER=${GITHUB_REF_NAME#v}; SHA=$(cut -d' ' -f1 dist/Gnomac-$VER.dmg.sha256)
+          git clone -q "https://x-access-token:$TAP_TOKEN@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" tap
+          cd tap
+          sed -i '' -e "s/^  version \".*\"/  version \"$VER\"/" -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" Casks/gnomac.rb
+          git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+            commit -qam "gnomac $VER" && git push -q

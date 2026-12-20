@@ -346,7 +346,7 @@ mod tests {
 
     #[test]
     fn machine_names() {
-        assert!(valid_machine_name("gnome") && valid_machine_name("og-e2e-1"));
+        assert!(valid_machine_name("gnome") && valid_machine_name("gnomac-e2e-1"));
         assert!(!valid_machine_name("") && !valid_machine_name("-x") && !valid_machine_name("A") && !valid_machine_name("a b") && !valid_machine_name("a;b"));
     }
 }

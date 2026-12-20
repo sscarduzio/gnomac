@@ -150,7 +150,9 @@ mod lbl {
     pub const LINUX_FILES: isize = 10;
 }
 
-const PAGES: &[(&str, &str, fn() -> Retained<NSColor>)] = &[
+/// (title, SF Symbol, tile color)
+type Page = (&'static str, &'static str, fn() -> Retained<NSColor>);
+const PAGES: &[Page] = &[
     ("Home", "house.fill", NSColor::systemBlueColor),
     ("Apps", "square.grid.2x2.fill", NSColor::systemOrangeColor),
     ("Permissions", "hand.raised.fill", NSColor::systemBlueColor),

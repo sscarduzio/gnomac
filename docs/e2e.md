@@ -1,35 +1,34 @@
 # End-to-end test, 2026-12-20
 
-Host: M1 Max, macOS 27, OrbStack 2.3.0. Machine `og-e2e` (new; the user's `wlgpu` was not touched).
-Reproduce: `./scripts/bundle.sh && scripts/e2e.sh og-e2e` (it **deletes** the named machine first).
-Full log: [e2e/og-e2e-run.txt](e2e/og-e2e-run.txt).
+Host: M1 Max, macOS 27, OrbStack 2.3.0. Machine `gnomac-e2e`, created from zero by the run.
+Reproduce: `./scripts/bundle.sh && scripts/e2e.sh gnomac-e2e` (it **deletes** the named machine first).
+Full log: [e2e/gnomac-e2e-run.txt](e2e/gnomac-e2e-run.txt).
 
-## Timings (final from-zero run, 11:35)
+## Timings (release-candidate run from zero, 12:34, on the current code)
 | Step | Time |
 |---|---|
-| Delete old machine | 5 s |
-| Create Fedora 44 machine | ~4 s |
-| Install GNOME desktop packages (dnf) | 508 s (network-bound: 286 s in an earlier run) |
-| Install build tools | 25 s |
-| Copy assets, build Vulkan layer | < 1 s |
-| Build patched viewer from Fedora's mutter SRPM | 16 s |
+| Delete old machine, create Fedora 44 machine | ~5 s |
+| Install GNOME desktop packages (dnf) | 115 s (network-bound: 286–508 s in earlier runs) |
+| Install build tools | 24 s |
+| Copy assets, build Vulkan layer | 1 s |
+| Build patched viewer from Fedora's mutter SRPM | 23 s |
 | All other steps | 2 s |
-| **Setup total** | **555 s** |
-| Setup again (idempotent: every step "(done)") | 0.5 s |
+| **Setup total** | **168 s** |
+| Setup again (idempotent: every step "(done)") | 1 s |
 | Open GNOME (window up and in front) | 4 s |
-| Close, then reopen | 0 s + 3 s (window really gone in between) |
+| Close, then reopen | 0 s + 4 s (window really gone in between) |
 | GNOME back after `orbctl restart` (autostart) | 12 s |
 | Snapshot | 0.05 s |
 | Optional extras: Google Chrome, T3 Code | see below |
 
-## Checks inside the machine: 18/18 PASS
+## Checks inside the machine: all PASS
 GPU text (Shell on renderD128, uint8 layer mapped, patched viewer for the installed mutter), sound (OrbStack card
 default sink, volume 1.00, quantum 2048, a tone plays), trust (polkit yes for dnf and timezone, passwordless
 login keyring that stores and returns a secret, lockdown), Software (GNetworkMonitor full, NetworkManager off,
 an RPM installed as the user over D-Bus through dnf5daemon, which is GNOME Software's path), Flathub + Venus,
-Option overlay key, Mac Home bookmark, autostart.
+Option overlay key, Mac Home bookmark, Downloads/Documents = the Mac's folders (`GLib.get_user_special_dir`), autostart.
 
-Screenshot, GNOME with text drawn on the GPU: ![GNOME](e2e/shots/og-e2e-gnome.png)
+Screenshot, GNOME with text drawn on the GPU: ![GNOME](e2e/shots/gnomac-e2e-gnome.png)
 The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![permissions](e2e/shots/app-page2.png)
 ![machine](e2e/shots/app-page5.png) ![startup](e2e/shots/app-page6.png), and the older single-window UI during setup ![setup](e2e/shots/app-during-setup.png)
 
@@ -38,11 +37,11 @@ The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![per
 |---|---|
 | `gnomac set dark on`, `set large-text on` | applied live in 0.5 s / 0.2 s: `color-scheme 'prefer-dark'`, `text-scaling-factor 1.25`; keyboard `[('xkb','fi+mac')]` from the Mac's Finnish layout |
 | Viewer rebuild for the fullscreen patch (`setup` rerun) | 13 s, only the changed steps ran |
-| `set immersive on`, close, open | GNOME window 1800×1130 at (0,39): macOS full screen ![immersive](e2e/shots/og-e2e-immersive-dark.png) |
+| `set immersive on`, close, open | GNOME window 1800×1130 at (0,39): macOS full screen ![immersive](e2e/shots/gnomac-e2e-immersive-dark.png) |
 | `gnome-backgrounds` added | Adwaita wallpaper after the next launch (it was a plain blue) |
 
 ## Bridges
-- Mic, guest side: a synthetic 440 Hz PCM stream from the Mac to `og-e2e.orb.local:5601` became the default
+- Mic, guest side: a synthetic 440 Hz PCM stream from the Mac to `gnomac-e2e.orb.local:5601` became the default
   source "Mac Microphone"; `pw-record` from it got peak 12000 = the amplitude sent. PASS.
 - Mac side (CamBridge capture) and the camera: not run, because the first use shows macOS's camera/microphone
   permission prompt for "CamBridge", which is the user's click. Manual check: tick "Mac microphone" and
@@ -59,4 +58,3 @@ The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![per
 | A renamed viewer patch stayed in `/opt/gnomac/mdk` | both versions applied, viewer build failed | the assets step clears old `*.patch` files |
 | Viewer build failed once with no output | — | ERR traps name the failing command; `dnf download` retried |
 
-`wlgpu`'s own launcher has the same sudo-session and rtkit issues (not changed: it is the user's machine).

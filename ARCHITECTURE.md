@@ -67,6 +67,9 @@ CamBridge runs as a LaunchAgent (plist in `~/Library/Application Support/gnomac/
 so macOS asks camera/mic permission for CamBridge itself and the bridge lives until turned off or logout.
 Its designated requirement is identifier-based, so the permission survives rebuilds.
 
-## Signing and notarization (planned)
-Developer ID sign the helper, then the app, with hardened runtime; the helper needs the camera and audio-input
-entitlements under hardened runtime. Notarize the zipped app with `notarytool`, staple, ship as a DMG or zip.
+## Releases, signing and notarization
+`scripts/bundle.sh` → `scripts/sign.sh app` → `scripts/dmg.sh` → `scripts/sign.sh dmg`, driven by
+`.github/workflows/release.yml` on a `v*` tag. Signing (hardened runtime; the helper gets the camera and audio-input
+entitlements) and notarization run only when their secrets exist; until then releases are ad-hoc signed and users
+open them once with right-click → Open. The same workflow bumps the Homebrew cask in `<owner>/homebrew-tap` when
+`TAP_GITHUB_TOKEN` is set. Details: [docs/releasing.md](docs/releasing.md).

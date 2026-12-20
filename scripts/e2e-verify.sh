@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Runs inside the machine (piped by scripts/e2e.sh): checks the three promises of a finished setup.
 # Prints "PASS|FAIL <what>: <evidence>" lines.
 # orb shells point PipeWire/Pulse clients at OrbStack's own audio proxy; GNOME and its apps use the session's
@@ -26,7 +27,9 @@ r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(sy
 r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
 r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
 r "files: Mac Home bookmark" "grep -q 'Mac Home' ~/.config/gtk-3.0/bookmarks" "$(cat ~/.config/gtk-3.0/bookmarks)"
+DL=$(python3 -c 'from gi.repository import GLib; print(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD), GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS))')
+r "files: Downloads and Documents are the Mac's" "[ \"\$DL\" = \"/Users/\$USER/Downloads /Users/\$USER/Documents\" ]" "$DL"
 r "autostart: unit enabled + linger" "systemctl --user is-enabled -q gnomac-session && [ \"\$(loginctl show-user \$(id -un) -p Linger --value)\" = yes ]" "enabled"
 # GNOME Software installs RPMs by calling dnf5daemon-server over D-Bus as the user; polkit decides. Same calls here.
 rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1
-r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 300 python3 \"\$OG_REPO/scripts/dnf-dbus-install.py\" sl && rpm -q sl" "package sl installed as $(id -un) via dnf5daemon, no sudo"
+r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 300 python3 \"\$GNOMAC_REPO/scripts/dnf-dbus-install.py\" sl && rpm -q sl" "package sl installed as $(id -un) via dnf5daemon, no sudo"

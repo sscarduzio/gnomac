@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- Gnomac logo: a desktop window with a top bar and a dock, on a deep blue rounded square. Original artwork. -->
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B6BEA"/><stop offset="1" stop-color="#0D1F61"/>
+    </linearGradient>
+    <linearGradient id="screen" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#232733"/><stop offset="1" stop-color="#14161D"/>
+    </linearGradient>
+    <filter id="shadow" x="-10%" y="-10%" width="120%" height="125%">
+      <feDropShadow dx="0" dy="12" stdDeviation="16" flood-color="#000" flood-opacity="0.35"/>
+    </filter>
+  </defs>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#bg)" filter="url(#shadow)"/>
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="none" stroke="#fff" stroke-opacity="0.12" stroke-width="4"/>
+  <rect x="217" y="283" width="590" height="475" rx="40" fill="url(#screen)" stroke="#fff" stroke-opacity="0.2" stroke-width="6"/>
+  <path d="M257 283h510a40 40 0 0 1 40 40v17H217v-17a40 40 0 0 1 40-40z" fill="#07080B"/>
+  <rect x="241" y="300" width="53" height="23" rx="11.5" fill="#fff" fill-opacity="0.9"/>
+  <rect x="465" y="301" width="94" height="21" rx="10" fill="#fff"/>
+  <rect x="370" y="625" width="284" height="95" rx="33" fill="#3A3F4B"/>
+  <rect x="398" y="644" width="57" height="57" rx="14" fill="#FF9F0A"/>
+  <rect x="483" y="644" width="57" height="57" rx="14" fill="#30D158"/>
+  <rect x="568" y="644" width="57" height="57" rx="14" fill="#40C8E0"/>
+</svg>

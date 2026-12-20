@@ -1,4 +1,9 @@
+<p align="center"><img src="assets/banner.png" alt="Gnomac: a full GNOME desktop on your Mac" width="860"></p>
+
 # Gnomac
+
+[![CI](https://github.com/sscarduzio/gnomac/actions/workflows/ci.yml/badge.svg)](https://github.com/sscarduzio/gnomac/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/sscarduzio/gnomac)](https://github.com/sscarduzio/gnomac/releases/latest)
 
 A Mac app that gives you a full GNOME desktop in one window, with [OrbStack](https://orbstack.dev) as the only backend.
 Download the app; if OrbStack is missing it tells you to install it, then it creates a Fedora 44 machine, sets it up,
@@ -11,6 +16,16 @@ your Mac home, and sound works without setup.
 - Apple Silicon Mac, macOS 14 or newer
 - OrbStack 2.3.0 or newer (first version with GPU and Linux GUI apps). The app never installs it for you.
 - About 6 GB of disk for the machine
+
+## Install
+- **DMG:** download `Gnomac-<version>.dmg` from [Releases](https://github.com/sscarduzio/gnomac/releases/latest)
+  and drag Gnomac to Applications.
+- **Homebrew:** `brew install --cask sscarduzio/tap/gnomac`
+
+Releases are not signed with an Apple Developer ID yet, so macOS blocks the first launch ("Apple could not verify…").
+Open it once with **right-click → Open** (or System Settings → Privacy & Security → **Open Anyway**); after that it
+opens normally. With Homebrew you can instead choose to skip the quarantine flag yourself:
+`brew install --cask --no-quarantine sscarduzio/tap/gnomac` (your call: it turns off that check for this app).
 
 ## Use
 Open `Gnomac.app` and click **Set Up GNOME** (about 3–10 minutes the first time, mostly package downloads), then
@@ -57,7 +72,8 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 - Flatpak with Flathub, plus the machine's Venus Vulkan driver for Flatpak apps (Flathub's arm64 runtime has none).
 - Overlay key on Option.
 - PipeWire quantum 2048 (OrbStack's sound card crackles below that) and new outputs at 100% volume.
-- A "Mac Home" bookmark in Files.
+- Files: Downloads and Documents are the Mac's `~/Downloads` and `~/Documents` (browsers save where you expect),
+  plus a "Mac Home" bookmark.
 
 ## Build
 ```bash
@@ -66,10 +82,12 @@ cargo test
 ```bash
 ./scripts/bundle.sh
 ```
-That builds `dist/Gnomac.app` (ad-hoc signed). The CLI is the same binary: `Gnomac.app/Contents/MacOS/Gnomac help`
-lists `status`, `setup`, `open`, `close`, snapshots, export, bridges.
+That builds `dist/Gnomac.app` (ad-hoc signed); `scripts/dmg.sh` makes the DMG (`brew install create-dmg` for the
+Finder layout). The CLI is the same binary: `Gnomac.app/Contents/MacOS/Gnomac help` lists `status`, `setup`, `open`,
+`close`, `set`, snapshots, export, bridges. `scripts/make-icon.sh` regenerates the icon from `assets/logo.svg`.
 
-Signing and notarization are not done yet; `scripts/bundle.sh` says where the Developer ID and `notarytool` go.
+Releases: push a `v*` tag matching `Cargo.toml`; the workflow builds, (optionally) signs and notarizes, publishes
+the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md).
 
 ## Known limits (OrbStack)
 - Cmd alone never reaches Linux; Cmd+key arrives as Ctrl+key.

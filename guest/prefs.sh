@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Applies the Mac app's preferences inside the machine; live when GNOME runs (uses the session's D-Bus).
 # Vars from the app: P_FULLSCREEN P_DARK P_XKB ("" = leave the layout alone) P_LARGE_TEXT P_AUTOSTART
 set -uo pipefail

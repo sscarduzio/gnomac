@@ -1,0 +1,24 @@
+name: CI
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --release
+      - run: cargo clippy --release -- -D warnings
+      - run: brew install shellcheck create-dmg
+      - run: shellcheck -S error guest/*.sh guest/*/*.sh scripts/*.sh
+      - name: Bundle (app + DMG)
+        run: |
+          scripts/bundle.sh
+          DMG_HEADLESS=1 scripts/dmg.sh

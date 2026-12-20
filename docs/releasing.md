@@ -1,0 +1,55 @@
+# Releasing
+
+1. Set `version` in `Cargo.toml`, commit, then `git tag v<version> && git push origin v<version>`.
+2. `.github/workflows/release.yml` tests, builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
+   `.sha256`, and publishes a GitHub Release with generated notes.
+
+## Optional secrets (Settings → Secrets and variables → Actions)
+Each step is skipped when its secrets are missing.
+
+| Secret | Used for |
+|---|---|
+| `DEVELOPER_ID_CERT_P12` | base64 of a "Developer ID Application" certificate + key exported as .p12 (`base64 -i cert.p12 \| pbcopy`) |
+| `DEVELOPER_ID_CERT_PASSWORD` | the .p12 export password |
+| `APPLE_ID` | Apple ID email of the developer account (notarization) |
+| `APPLE_TEAM_ID` | 10-character team ID |
+| `APPLE_APP_PASSWORD` | app-specific password from appleid.apple.com |
+| `TAP_GITHUB_TOKEN` | updates `Casks/gnomac.rb` in `<owner>/homebrew-tap` |
+
+With the certificate, the app and helper are signed with the hardened runtime (the helper gets the camera and
+microphone entitlements); with the Apple ID secrets as well, the DMG is notarized and stapled.
+
+`TAP_GITHUB_TOKEN`: a **fine-grained personal access token**, resource owner = you, repository access = **only
+`homebrew-tap`**, repository permissions: **Contents: Read and write** (Metadata: read is added automatically).
+Nothing else. Without it, update the cask by hand: set `version` and `sha256` (from the release's `.sha256`).
+
+## Homebrew cask
+The tap lives at `github.com/<owner>/homebrew-tap`, file `Casks/gnomac.rb`:
+```ruby
+cask "gnomac" do
+  version "0.1.0"
+  sha256 "<sha256 of the DMG>"
+
+  url "https://github.com/sscarduzio/gnomac/releases/download/v#{version}/Gnomac-#{version}.dmg"
+  name "Gnomac"
+  desc "Full GNOME desktop on your Mac, run by OrbStack"
+  homepage "https://github.com/sscarduzio/gnomac"
+
+  depends_on arch: :arm64
+  depends_on macos: ">= :sonoma"
+
+  app "Gnomac.app"
+
+  zap trash: [
+    "~/Library/Application Support/gnomac",
+    "~/Library/LaunchAgents/dev.gnomac.login.plist",
+    "~/Library/Logs/gnomac.log",
+  ]
+
+  caveats <<~EOS
+    Gnomac needs OrbStack 2.3.0 or newer (it never installs it for you):
+      brew install --cask orbstack
+  EOS
+end
+```
+Submitting to the official `homebrew/cask` is a separate decision (it expects signed, notable apps).

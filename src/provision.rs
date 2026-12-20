@@ -67,7 +67,7 @@ pub const STEPS: &[Step] = &[
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
     Step { id: "gnome", title: "GNOME settings: Option key, extension, no lock screen", version: 2, deps: &["gnome-ext/"], extra: false },
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
-    step("files", "Files: Mac Home bookmark", &[]),
+    step("files", "Files: Mac Downloads, Documents and Home", &[]),
     step("session", "Installing the GNOME autostart unit", &["units/", "gnomac.sudoers"]),
     Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
     Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },
@@ -138,7 +138,7 @@ pub fn shq(s: &str) -> String {
 /// The script that runs one function from steps.sh with the app's variables set.
 pub fn step_script(call: &str, mac_home: &str) -> String {
     let steps = ASSETS.iter().find(|(p, _)| *p == "steps.sh").unwrap().1;
-    format!("OG_MAC_HOME={}\n{steps}\n{call}\n", shq(mac_home))
+    format!("GNOMAC_MAC_HOME={}\n{steps}\n{call}\n", shq(mac_home))
 }
 
 /// One script that writes every asset into GUEST_DIR (in place: files built there, like the viewer, stay).
@@ -289,7 +289,7 @@ mod tests {
     fn quoting() {
         assert_eq!(shq("/Users/o'brien"), r"'/Users/o'\''brien'");
         let s = step_script("check_files", "/Users/a b");
-        assert!(s.starts_with("OG_MAC_HOME='/Users/a b'\n") && s.ends_with("\ncheck_files\n"));
+        assert!(s.starts_with("GNOMAC_MAC_HOME='/Users/a b'\n") && s.ends_with("\ncheck_files\n"));
         assert!(record_script("layer", "1.ab").contains("echo 'layer 1.ab'"));
     }
 }

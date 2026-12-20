@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 660 400" width="660" height="400">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#F4F7FF"/><stop offset="1" stop-color="#DCE5FB"/>
+    </linearGradient>
+  </defs>
+  <rect width="660" height="400" fill="url(#g)"/>
+  <text x="330" y="62" text-anchor="middle" fill="#0D1F61" font-family="-apple-system, Helvetica, sans-serif" font-size="22" font-weight="700">Drag Gnomac to Applications</text>
+  <text x="330" y="90" text-anchor="middle" fill="#4A5A8A" font-family="-apple-system, Helvetica, sans-serif" font-size="13">Needs OrbStack 2.3 or newer (free for personal use) · orbstack.dev</text>
+  <path d="M265 205h112" stroke="#2B6BEA" stroke-width="8" stroke-linecap="round"/>
+  <path d="M370 185l28 20-28 20z" fill="#2B6BEA"/>
+</svg>

@@ -1,7 +1,6 @@
 #!/bin/bash
 # Build dist/Gnomac.app: the Rust app (every guest asset is compiled into the binary) plus the CamBridge helper.
-# Signing: ad-hoc for now. For distribution, replace "-" with a Developer ID identity, add --options runtime
-# and --timestamp, then notarize with `xcrun notarytool submit dist/Gnomac.zip --wait` and `xcrun stapler staple`.
+# Signed ad-hoc here; scripts/sign.sh re-signs with a Developer ID when one is configured (docs/releasing.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NAME=Gnomac; ID=dev.gnomac; VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)

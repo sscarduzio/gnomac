@@ -1,18 +1,18 @@
-== 2026-12-20 12:16:17 Gnomac e2e on 'og-e2e' (Version: 2.3.0 (2030000))
+== 2026-12-20 12:33:56 Gnomac e2e on 'gnomac-e2e' (Version: 2.3.0 (2030000))
 == 1. setup from zero
-[   5s] 1/12 Installing GNOME desktop packages
-[ 121s] 2/12 Installing build tools
-[ 147s] 3/12 Copying setup files into the machine
-[ 148s] 4/12 Building the GPU text fix (Vulkan layer)
-[ 148s] 5/12 Building the patched GNOME window viewer
-[ 165s] 6/12 Trusting the Mac user: no Linux password prompts
-[ 166s] 7/12 Turning off NetworkManager (apps see the network as online)
-[ 166s] 8/12 Setting up Flathub with GPU drivers
-[ 167s] 9/12 GNOME settings: Option key, extension, no lock screen
-[ 167s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
-[ 167s] 11/12 Files: Mac Home bookmark
-[ 167s] 12/12 Installing the GNOME autostart unit
-[ 167s] setup complete
+[   4s] 1/12 Installing GNOME desktop packages
+[ 119s] 2/12 Installing build tools
+[ 143s] 3/12 Copying setup files into the machine
+[ 144s] 4/12 Building the GPU text fix (Vulkan layer)
+[ 144s] 5/12 Building the patched GNOME window viewer
+[ 167s] 6/12 Trusting the Mac user: no Linux password prompts
+[ 167s] 7/12 Turning off NetworkManager (apps see the network as online)
+[ 167s] 8/12 Setting up Flathub with GPU drivers
+[ 168s] 9/12 GNOME settings: Option key, extension, no lock screen
+[ 168s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
+[ 168s] 11/12 Files: Mac Downloads, Documents and Home
+[ 168s] 12/12 Installing the GNOME autostart unit
+[ 169s] setup complete
   -> exit 0 in 168 s
 == 2. setup again (must be all '(done)')
 [   0s] 1/12 Installing GNOME desktop packages (done)
@@ -25,19 +25,19 @@
 [   0s] 8/12 Setting up Flathub with GPU drivers (done)
 [   0s] 9/12 GNOME settings: Option key, extension, no lock screen (done)
 [   0s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix (done)
-[   0s] 11/12 Files: Mac Home bookmark (done)
+[   0s] 11/12 Files: Mac Downloads, Documents and Home (done)
 [   0s] 12/12 Installing the GNOME autostart unit (done)
-[   0s] setup complete
+[   1s] setup complete
   -> exit 0 in 1 s
 == 3. open GNOME
-  -> exit 0 in 3 s
+  -> exit 0 in 4 s
 == 3b. close + reopen (session must really stop)
-  -> exit 0 in 1 s
+  -> exit 0 in 0 s
   PASS window gone
-  -> exit 0 in 3 s
-  screenshot docs/e2e/shots/og-e2e-gnome.png
+  -> exit 0 in 4 s
+  screenshot docs/e2e/shots/gnomac-e2e-gnome.png
 == 4. checks inside the machine
-gnome-shell pid: 4584
+gnome-shell pid: 4655
 PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
 PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
 PASS patched viewer bind-mounted: viewer built for mutter-devkit-50.6-2.fc44.aarch64
@@ -54,13 +54,14 @@ PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
 PASS keys: overlay key is Option: Alt_L
 PASS files: Mac Home bookmark: file:///Users/me Mac Home
+PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
 PASS autostart: unit enabled + linger: enabled
 PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as the user via dnf5daemon, no sudo
 == 5. machine restart: GNOME autostarts
   window back after 12 s
 == 6. status
 orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
-machine: og-e2e running (fedora 44), 2.8 GB on disk
+machine: gnomac-e2e running (fedora 44), 2.8 GB on disk
 setup: 12/12 steps current
 window: true
 camera bridge: false

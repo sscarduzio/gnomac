@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Provisioning steps, run inside the machine as its default user (passwordless sudo) by the Mac app:
 #   <vars> + this file + `<check|apply>_<step>`   piped to `orb -m <machine> bash -s`.
 # check_* must be cheap and side-effect free (exit 0 = done); apply_* must be safe to rerun.
@@ -5,7 +6,7 @@
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac
-DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds
+DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
   xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring"
@@ -112,8 +113,17 @@ apply_audio() {
 }
 
 BM=~/.config/gtk-3.0/bookmarks
-check_files() { grep -qxF "file://$OG_MAC_HOME Mac Home" $BM 2>/dev/null; }
-apply_files() { mkdir -p ~/.config/gtk-3.0; echo "file://$OG_MAC_HOME Mac Home" >> $BM; }
+# Downloads and Documents are the Mac's folders; "Mac Home" in the Files sidebar
+check_files() {
+  grep -qxF "file://$GNOMAC_MAC_HOME Mac Home" $BM 2>/dev/null &&
+    [ "$(xdg-user-dir DOWNLOAD)" = "$GNOMAC_MAC_HOME/Downloads" ] && [ "$(xdg-user-dir DOCUMENTS)" = "$GNOMAC_MAC_HOME/Documents" ]
+}
+apply_files() {
+  mkdir -p ~/.config/gtk-3.0
+  grep -qxF "file://$GNOMAC_MAC_HOME Mac Home" $BM 2>/dev/null || echo "file://$GNOMAC_MAC_HOME Mac Home" >> $BM
+  xdg-user-dirs-update --set DOWNLOAD "$GNOMAC_MAC_HOME/Downloads"
+  xdg-user-dirs-update --set DOCUMENTS "$GNOMAC_MAC_HOME/Documents"
+}
 
 UNITS=~/.config/systemd/user
 check_session() {
