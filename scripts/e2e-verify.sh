@@ -10,6 +10,13 @@ echo "gnome-shell pid: ${SH:-none}"
 r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
 r "uint8 text fix loaded in the shell" "grep -q liborb_uint8_layer /proc/$SH/maps" "liborb_uint8_layer.so mapped"
 r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/gnomac/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
+# The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
+# session's GPU environment, with and without the layer. "bug still there" means the layer is still needed.
+cc -O1 -o /tmp/og-idx8 "$GNOMAC_REPO/scripts/idx8.c" -lEGL -lGLESv2 2>/dev/null
+I8=$( (set -a; . ~/.config/gnomac/session.env; /tmp/og-idx8 | grep -c FAIL) )
+I8OFF=$( (set -a; . ~/.config/gnomac/session.env; ORB_FIX_UINT8_DISABLE=1 /tmp/og-idx8 | grep -c FAIL) )
+r "gpu: 8-bit index draws work with the uint8 layer" "[ '$I8' = 0 ]" "$I8 failing draws"
+r "gpu: OrbStack's uint8 bug still there (layer still needed)" "[ '$I8OFF' -gt 0 ]" "$I8OFF failing draws without the layer; 0 would mean OrbStack fixed it"
 VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)
 r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
 r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"

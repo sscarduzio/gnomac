@@ -85,5 +85,7 @@ systemd-resolved, which OrbStack machines don't run, and reported "local only", 
 The session now uses GLib's netlink monitor (`GIO_USE_NETWORK_MONITOR=netlink`). Also seen: after a mutter update,
 a session started before setup rebuilds the viewer keeps the stock viewer (no title, 0 Hz) until GNOME is reopened.
 
-With the uint8 Vulkan layer switched off, GNOME Shell drew its text on both Fedora 45 *and* Fedora 44, so OrbStack
-may have fixed orbstack/orbstack#2851. The layer stays until that is checked across apps.
+With the uint8 Vulkan layer switched off, GNOME Shell's overview still showed its text on both releases, but that
+screen just didn't hit an 8-bit index draw: `scripts/idx8.c` (drawing with `GL_UNSIGNED_BYTE` indices) still gets
+nothing without the layer, so orbstack/orbstack#2851 is not fixed and the layer stays. e2e now runs idx8 with and
+without the layer, so a fix in OrbStack shows up as a failing "bug still there" check.
