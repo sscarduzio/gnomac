@@ -24,7 +24,7 @@ LK=$(dbus-run-session sh -c 'for k in "screensaver lock-enabled" "screensaver id
 r "trust: never locks, blanks or sleeps (locked system defaults)" "[ \"$LK\" = 'false/false false/false true/false uint32 0/false false/false ' ]" "$LK"
 SW=$(dbus-run-session sh -c 'for k in allow-updates download-updates; do echo "$(gsettings get org.gnome.software $k)/$(gsettings writable org.gnome.software $k)"; done' | tr '\n' ' ')
 r "updates: GNOME Software has no offline updates or upgrade banner" "[ \"$SW\" = 'false/false false/false ' ] && ! sudo -n dnf5 offline status 2>/dev/null | grep -qi 'reboot'" "$SW"
-NET=$(python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
+NET=$(env $(tr '\0' '\n' < /proc/$SH/environ | grep ^GIO_USE_NETWORK_MONITOR) python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
 r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET (4 = full)"
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
 r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"

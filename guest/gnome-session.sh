@@ -4,6 +4,9 @@
 # SHELL_GPU=0 forces software GL for the Shell; MDK_FIX=0 uses the stock mutter-devkit viewer.
 unset DISPLAY ORB_FIX_UINT8_DISABLE
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
+# GLib >= 2.90 (Fedora 45) asks systemd-resolved, which OrbStack machines don't run, and reports "local only", so
+# GNOME Software queues installs. The netlink monitor (GLib's default before) sees OrbStack's route.
+export GIO_USE_NETWORK_MONITOR=netlink
 # Read by the patched viewer (0002 patch): the Mac app finds this machine's window by title.
 export MDK_WINDOW_TITLE="GNOME — $(hostname -s)"
 # The stock viewer makes the virtual monitor 0 Hz, so GTK >= 4.24 apps get refresh = 4.29 s and lag by seconds.
