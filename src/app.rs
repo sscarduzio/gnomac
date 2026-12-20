@@ -370,13 +370,25 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
 /// Real macOS full screen through Accessibility (OrbStack's own full screen leaves a see-through title strip).
 /// Without the Accessibility permission the caller explains how to do it by hand.
 pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
-    if find_window(o, machine).is_none() {
-        return Err("GNOME is not open".into());
-    }
+    let id = find_window(o, machine).ok_or("GNOME is not open")?;
     if !crate::keys::tap::trusted() {
         return Err(NEEDS_AX.into());
     }
-    crate::keys::tap::ax_fullscreen(&window_title(machine), None)
+    let title = window_title(machine);
+    if let Ok(()) = crate::keys::tap::ax_fullscreen(&title, None) {
+        return Ok(());
+    }
+    // Accessibility only sees windows on the current Space: bring GNOME's Space up, then try again.
+    o.run(&["apps", "show", &id.to_string()])?;
+    let mut r = Err(String::new());
+    for _ in 0..10 {
+        std::thread::sleep(Duration::from_millis(300));
+        r = crate::keys::tap::ax_fullscreen(&title, None);
+        if r.is_ok() {
+            break;
+        }
+    }
+    r
 }
 
 pub const NEEDS_AX: &str = "needs-accessibility";

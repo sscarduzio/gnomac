@@ -1,5 +1,5 @@
---- a/mdk/mdk-devkit.css	2026-12-20 18:20:46.551656017 +0100
-+++ b/mdk/mdk-devkit.css	2026-12-20 18:20:46.560656060 +0100
+--- a/mdk/mdk-devkit.css	2026-12-20 23:21:12.547113789 +0100
++++ b/mdk/mdk-devkit.css	2026-12-20 23:21:12.561114635 +0100
 @@ -1,3 +1,10 @@
  picture.monitor {
    opacity: 1.0;
@@ -11,8 +11,8 @@
 +  background-color: #1d1d20;
 +  color: #f2f2f2;
 +}
---- a/mdk/mdk-main-window.c	2026-12-20 18:20:46.551656017 +0100
-+++ b/mdk/mdk-main-window.c	2026-12-20 18:20:46.559048635 +0100
+--- a/mdk/mdk-main-window.c	2026-12-20 23:21:12.547113789 +0100
++++ b/mdk/mdk-main-window.c	2026-12-20 23:21:12.559614002 +0100
 @@ -30,6 +30,7 @@
    MdkWindow parent;
  
@@ -30,13 +30,13 @@
  }
  
  /* SIGUSR1 toggles full screen, so a host app can switch it without restarting the session. */
-@@ -104,6 +107,57 @@
+@@ -104,6 +107,44 @@
    return G_SOURCE_CONTINUE;
  }
  
-+/* Gnomac's menu in place of the devkit's: the Mac app (through OrbStack's `mac open`; full screen too, which Gnomac
-+ * makes a real macOS full screen) and the session (through
-+ * Gnomac's org.gnome.SessionManager stand-in, which shows the Shell's confirm dialog). */
++/* Gnomac's buttons in place of the devkit's menu, whose popover OrbStack never shows: Gnomac Settings and full
++ * screen, through OrbStack's `mac open` (Gnomac makes it a real macOS full screen). Log Out, Restart and Power Off
++ * are in GNOME's own system menu. */
 +static void
 +gnomac_open (GSimpleAction *action, GVariant *param, gpointer user_data)
 +{
@@ -47,48 +47,35 @@
 +}
 +
 +static void
-+gnomac_session (GSimpleAction *action, GVariant *param, gpointer user_data)
++gnomac_button (GtkHeaderBar *bar, const char *icon, const char *label, const char *action)
 +{
-+  const char *method = g_variant_get_string (param, NULL);
++  GtkWidget *b = gtk_button_new_from_icon_name (icon);
 +
-+  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
-+
-+  if (bus)
-+    g_dbus_connection_call (bus,
-+                          "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager",
-+                          method, g_str_equal (method, "Logout") ? g_variant_new ("(u)", 0) : NULL,
-+                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++  gtk_widget_set_valign (b, GTK_ALIGN_CENTER);
++  gtk_widget_set_tooltip_text (b, label);
++  gtk_accessible_update_property (GTK_ACCESSIBLE (b), GTK_ACCESSIBLE_PROPERTY_LABEL, label, -1);
++  gtk_actionable_set_detailed_action_name (GTK_ACTIONABLE (b), action);
++  gtk_header_bar_pack_end (bar, b);
 +}
 +
 +static void
 +gnomac_menu (MdkMainWindow *main_window)
 +{
-+  const GActionEntry entries[] = {
-+    { "open", gnomac_open, "s" },
-+    { "session", gnomac_session, "s" },
-+  };
++  const GActionEntry entries[] = { { "open", gnomac_open, "s" } };
 +  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
-+  g_autoptr (GMenu) menu = g_menu_new ();
-+  g_autoptr (GMenu) mac = g_menu_new ();
-+  g_autoptr (GMenu) session = g_menu_new ();
++  GtkHeaderBar *bar = GTK_HEADER_BAR (gtk_window_get_titlebar (GTK_WINDOW (main_window)));
 +
 +  g_action_map_add_action_entries (G_ACTION_MAP (group), entries, G_N_ELEMENTS (entries), main_window);
 +  gtk_widget_insert_action_group (GTK_WIDGET (main_window), "gnomac", G_ACTION_GROUP (group));
-+  g_menu_append (mac, "Gnomac Settings\u2026", "gnomac.open::settings");
-+  g_menu_append (mac, "Toggle Full Screen (\u2303\u2325\u2318F)", "gnomac.open::fullscreen");
-+  g_menu_append (mac, "Update System\u2026", "gnomac.open::update");
-+  g_menu_append (session, "Log Out\u2026", "gnomac.session::Logout");
-+  g_menu_append (session, "Restart\u2026", "gnomac.session::Reboot");
-+  g_menu_append (session, "Power Off\u2026", "gnomac.session::Shutdown");
-+  g_menu_append_section (menu, NULL, G_MENU_MODEL (mac));
-+  g_menu_append_section (menu, NULL, G_MENU_MODEL (session));
-+  gtk_menu_button_set_menu_model (main_window->gear_menu_button, G_MENU_MODEL (menu));
++  gtk_widget_set_visible (GTK_WIDGET (main_window->gear_menu_button), FALSE);
++  gnomac_button (bar, "view-fullscreen-symbolic", "Toggle Full Screen (\u2303\u2325\u2318F)", "gnomac.open::fullscreen");
++  gnomac_button (bar, "emblem-system-symbolic", "Gnomac Settings", "gnomac.open::settings");
 +}
 +
  static void
  mdk_main_window_init (MdkMainWindow *main_window)
  {
-@@ -116,4 +170,5 @@
+@@ -116,4 +157,5 @@
    if (g_strcmp0 (g_getenv ("MDK_FULLSCREEN"), "1") == 0)
      gtk_window_maximize (GTK_WINDOW (main_window));
    g_unix_signal_add (SIGUSR1, toggle_fullscreen, main_window);

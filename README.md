@@ -88,12 +88,12 @@ outside Chrome's usual folder (Chrome 158+ "v11" secrets) are skipped.
 ### Full screen
 
 **Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the GNOME
-window in and out of macOS full screen, live, in its own Space; so does **Toggle Full Screen** in the GNOME window's
-☰ menu. Gnomac does this through Accessibility (OrbStack's own full screen leaves a see-through title strip). OrbStack's
+window in and out of macOS full screen, live, in its own Space; so does the ⛶ button in the GNOME window's
+title bar. Gnomac does this through Accessibility (OrbStack's own full screen leaves a see-through title strip). OrbStack's
 window has no full screen command of its own, so without the Accessibility permission Gnomac asks for it instead.
 GNOME's screen follows the window: on a 14-inch MacBook Pro it is 3600×2260 at 2× in
 full screen and the window's size otherwise. Immersive Mode opens GNOME maximized, and in full screen when Gnomac
-has Accessibility. In full screen the ☰ is hidden; Gnomac's menu-bar item, the "Gnomac Settings" launcher and the
+has Accessibility. In full screen the title bar is hidden; Gnomac's menu-bar item, the "Gnomac Settings" launcher and the
 Quick Settings button stay available.
 
 macOS still shows a few things over a full-screen app. These are your Mac's settings; Gnomac doesn't change them:
@@ -116,8 +116,8 @@ The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Su
 GNOME's power menu works: **Power Off** stops the machine (Gnomac shows it stopped), **Restart** reboots it and
 GNOME comes back by itself, **Log Out** closes GNOME and leaves the machine running. GNOME's own confirm dialog asks
 first; Suspend isn't offered. **Gnomac Settings** (in Activities, and a button in Quick Settings) brings Gnomac's
-window to the front on the Mac; so does the ☰ menu in the GNOME window's title bar, which also has Toggle Full
-Screen, Update System, Log Out, Restart and Power Off. Links work too, from GNOME or the Mac: `gnomac://settings`,
+window to the front on the Mac; so does the ⚙ button in the GNOME window's title bar, next to ⛶ for full screen
+(OrbStack does not show the viewer's own pop-up menus, so these are buttons). Links work too, from GNOME or the Mac: `gnomac://settings`,
 `gnomac://settings/machine` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first).
 
 ### Where the machine comes from
