@@ -1,0 +1,227 @@
+//! "Import from Mac Chrome": copies a Mac Chrome profile's logins (cookies, saved passwords), bookmarks and history
+//! into Linux Chrome's Default profile. Mac Chrome encrypts secrets with a key from the Keychain; Linux Chrome reads
+//! "v10" secrets with its fixed built-in key. So each secret is decrypted with the Mac key and re-encrypted with the
+//! Linux one, in memory, and sent to the machine over orbctl's stdin; nothing decrypted touches the disk on the Mac.
+use crate::orb::Orb;
+use std::ffi::c_void;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+const GUEST: &str = include_str!("../guest/chrome-import.py");
+/// Copied as-is. Preferences are left out: they hold Mac paths and per-machine hashes.
+const PLAIN: &[&str] = &["Bookmarks", "History"];
+/// File, table, column of each encrypted store.
+const SECRET: &[(&str, &str, &str)] = &[("Cookies", "cookies", "encrypted_value"), ("Login Data", "logins", "password_value")];
+
+#[link(name = "Security", kind = "framework")]
+unsafe extern "C" {
+    static kSecClass: *const c_void;
+    static kSecClassGenericPassword: *const c_void;
+    static kSecAttrService: *const c_void;
+    static kSecReturnData: *const c_void;
+    fn SecItemCopyMatching(query: *const c_void, result: *mut *const c_void) -> i32;
+}
+#[link(name = "CoreFoundation", kind = "framework")]
+unsafe extern "C" {
+    static kCFBooleanTrue: *const c_void;
+    static kCFTypeDictionaryKeyCallBacks: c_void;
+    static kCFTypeDictionaryValueCallBacks: c_void;
+    fn CFDictionaryCreate(a: *const c_void, k: *const *const c_void, v: *const *const c_void, n: isize, kc: *const c_void, vc: *const c_void) -> *const c_void;
+    fn CFStringCreateWithBytes(a: *const c_void, b: *const u8, n: isize, enc: u32, ext: bool) -> *const c_void;
+    fn CFDataGetBytePtr(d: *const c_void) -> *const u8;
+    fn CFDataGetLength(d: *const c_void) -> isize;
+    fn CFRelease(o: *const c_void);
+}
+// CommonCrypto, part of libSystem
+unsafe extern "C" {
+    fn CCKeyDerivationPBKDF(alg: u32, pw: *const u8, pw_len: usize, salt: *const u8, salt_len: usize, prf: u32, rounds: u32, out: *mut u8, out_len: usize) -> i32;
+    fn CCCrypt(op: u32, alg: u32, opts: u32, key: *const u8, key_len: usize, iv: *const u8, data: *const u8, len: usize, out: *mut u8, avail: usize, moved: *mut usize) -> i32;
+}
+
+type Key = [u8; 16];
+
+fn derive(password: &[u8], rounds: u32) -> Key {
+    let mut k = [0u8; 16];
+    // kCCPBKDF2 = 2, kCCPRFHmacAlgSHA1 = 1
+    unsafe { CCKeyDerivationPBKDF(2, password.as_ptr(), password.len(), b"saltysalt".as_ptr(), 9, 1, rounds, k.as_mut_ptr(), 16) };
+    k
+}
+
+/// AES-128-CBC, PKCS7, IV of 16 spaces: Chrome's os_crypt on both systems.
+fn aes(decrypt: bool, key: &Key, data: &[u8]) -> Option<Vec<u8>> {
+    let mut out = vec![0u8; data.len() + 16];
+    let mut n = 0;
+    let r = unsafe { CCCrypt(decrypt as u32, 0, 1, key.as_ptr(), 16, [b' '; 16].as_ptr(), data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut n) };
+    (r == 0).then(|| { out.truncate(n); out })
+}
+
+/// A Mac "v10" secret as Linux Chrome's "v10" (its built-in key). None if it isn't one or doesn't decrypt.
+fn transcode(mac: &Key, linux: &Key, blob: &[u8]) -> Option<Vec<u8>> {
+    let plain = aes(true, mac, blob.strip_prefix(b"v10")?)?;
+    Some([b"v10".as_slice(), &aes(false, linux, &plain)?].concat())
+}
+
+/// The "Chrome Safe Storage" password. macOS asks the user first, in its own Keychain prompt.
+fn keychain_password() -> Result<Vec<u8>, String> {
+    unsafe {
+        let svc = CFStringCreateWithBytes(std::ptr::null(), b"Chrome Safe Storage".as_ptr(), 19, 0x0800_0100, false);
+        let keys = [kSecClass, kSecAttrService, kSecReturnData];
+        let vals = [kSecClassGenericPassword, svc, kCFBooleanTrue];
+        let q = CFDictionaryCreate(std::ptr::null(), keys.as_ptr(), vals.as_ptr(), 3, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+        let mut out = std::ptr::null();
+        let r = SecItemCopyMatching(q, &mut out);
+        CFRelease(q);
+        CFRelease(svc);
+        if r != 0 || out.is_null() {
+            return Err(match r {
+                -128 => "the Keychain request was declined".into(),
+                -25300 => "no Chrome key in the Keychain: has Chrome run on this Mac?".into(),
+                _ => format!("Keychain error {r}"),
+            });
+        }
+        let v = std::slice::from_raw_parts(CFDataGetBytePtr(out), CFDataGetLength(out) as usize).to_vec();
+        CFRelease(out);
+        Ok(v)
+    }
+}
+
+fn chrome_dir() -> PathBuf {
+    std::env::var_os("GNOMAC_CHROME_DIR").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(crate::app::mac_home()).join("Library/Application Support/Google/Chrome"))
+}
+
+/// (folder, name) of each Mac Chrome profile, from Chrome's Local State.
+pub fn profiles() -> Vec<(String, String)> {
+    let state = std::fs::read_to_string(chrome_dir().join("Local State")).unwrap_or_default();
+    let v: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
+    let mut p: Vec<_> = v["profile"]["info_cache"].as_object().into_iter().flatten()
+        .map(|(dir, i)| (dir.clone(), i["name"].as_str().unwrap_or(dir).to_string())).collect();
+    p.sort();
+    p
+}
+
+fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
+    let o = Command::new("/usr/bin/sqlite3").arg(db).arg(sql).output().map_err(|e| e.to_string())?;
+    if !o.status.success() {
+        return Err(format!("{}: {}", db.display(), String::from_utf8_lossy(&o.stderr).trim()));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+}
+
+/// A consistent copy of a Chrome database that Chrome may have open: the file plus its journal, then folded together.
+fn snapshot(src: &Path, tmp: &Path) -> Result<Option<Vec<u8>>, String> {
+    if !src.exists() {
+        return Ok(None);
+    }
+    let dst = tmp.join(src.file_name().unwrap());
+    for ext in ["", "-wal", "-journal"] {
+        let s = PathBuf::from(format!("{}{ext}", src.display()));
+        if s.exists() {
+            std::fs::copy(&s, format!("{}{ext}", dst.display())).map_err(|e| format!("{}: {e}", s.display()))?;
+        }
+    }
+    sqlite(&dst, "PRAGMA journal_mode=DELETE;")?;
+    std::fs::read(&dst).map(Some).map_err(|e| e.to_string())
+}
+
+fn major(version: &str) -> u32 {
+    version.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).and_then(|s| s.parse().ok()).unwrap_or(0)
+}
+
+/// Linux Chrome must be closed and no older than Mac Chrome (an older one can't open newer databases).
+pub fn preflight(o: &Orb, machine: &str) -> Result<(), String> {
+    let out = o.script(machine, "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING", &mut |_| {})?;
+    if out.contains("MISSING") {
+        return Err("Google Chrome isn't installed in GNOME: turn it on in Apps first".into());
+    }
+    if out.contains("RUNNING") {
+        return Err("Chrome is open in GNOME: quit it there, then import again".into());
+    }
+    let mac = Command::new("/usr/bin/defaults").args(["read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString"]).output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    if major(&mac) > major(&out) {
+        return Err(format!("Linux Chrome ({}) is older than Mac Chrome ({}): run Update System first", out.trim(), mac.trim()));
+    }
+    Ok(())
+}
+
+/// Returns e.g. "412 cookies, 37 passwords, bookmarks, history".
+pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
+    preflight(o, machine)?;
+    let src = chrome_dir().join(profile);
+    if !src.is_dir() {
+        return Err(format!("no Chrome profile '{profile}' on this Mac"));
+    }
+    let pw = match std::env::var("GNOMAC_CHROME_SAFE_STORAGE") {
+        Ok(p) => p.into_bytes(), // tests: a throwaway Chrome run with --use-mock-keychain
+        Err(_) => keychain_password()?,
+    };
+    let (mac, linux) = (derive(&pw, 1003), derive(b"peanuts", 1));
+    drop(pw);
+    let tmp = std::env::temp_dir().join(format!("gnomac-chrome-{}", std::process::id()));
+    std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
+    let r = (|| {
+        let (mut files, mut updates, mut counts) = (vec![], serde_json::Map::new(), vec![]);
+        for &(file, table, col) in SECRET {
+            let Some(data) = snapshot(&src.join(file), &tmp)? else { continue };
+            let rows = sqlite(&tmp.join(file), &format!("SELECT rowid || '|' || hex({col}) FROM {table} WHERE length({col}) > 3"))?;
+            let fixed: Vec<_> = rows.lines().filter_map(|l| {
+                let (id, hex) = l.split_once('|')?;
+                let blob: Vec<u8> = (0..hex.len()).step_by(2).filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect();
+                let new = transcode(&mac, &linux, &blob)?;
+                Some(serde_json::json!([id.parse::<i64>().ok()?, new.iter().map(|b| format!("{b:02x}")).collect::<String>()]))
+            }).collect();
+            counts.push(format!("{} {}", fixed.len(), if file == "Cookies" { "cookies" } else { "passwords" }));
+            updates.insert(file.into(), fixed.into());
+            files.push((file, data));
+        }
+        for &file in PLAIN {
+            let p = src.join(file);
+            let data = if file == "History" { snapshot(&p, &tmp)? } else { std::fs::read(&p).ok() };
+            if let Some(d) = data {
+                files.push((file, d));
+                counts.push(file.to_lowercase());
+            }
+        }
+        let header = serde_json::json!({ "files": files.iter().map(|(f, d)| serde_json::json!([f, d.len()])).collect::<Vec<_>>(), "updates": updates });
+        send(o, machine, &header.to_string(), &files)?;
+        Ok(counts.join(", "))
+    })();
+    let _ = std::fs::remove_dir_all(&tmp);
+    r
+}
+
+/// Header line, then each file's bytes, into the guest script's stdin.
+fn send(o: &Orb, machine: &str, header: &str, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
+    let mut child = Command::new(&o.bin).args(["run", "-m", machine, "python3", "-c", GUEST])
+        .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("orb: {e}"))?;
+    let mut w = child.stdin.take().unwrap();
+    let wrote = (|| -> std::io::Result<()> {
+        w.write_all(header.as_bytes())?;
+        w.write_all(b"\n")?;
+        files.iter().try_for_each(|(_, d)| w.write_all(d))
+    })();
+    drop(w);
+    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let msg = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+    if !out.status.success() || wrote.is_err() {
+        return Err(format!("import into Linux Chrome failed: {}", msg.trim()));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn transcodes_mac_secret_for_linux() {
+        let (mac, linux) = (derive(b"mock_password", 1003), derive(b"peanuts", 1));
+        let blob = [b"v10".as_slice(), &aes(false, &mac, b"session=abc").unwrap()].concat();
+        let out = transcode(&mac, &linux, &blob).unwrap();
+        assert_eq!(aes(true, &linux, &out[3..]).unwrap(), b"session=abc");
+        assert!(transcode(&mac, &linux, b"plain").is_none());
+        assert_eq!(major("Google Chrome 159.0.8154.112 "), 159);
+    }
+}

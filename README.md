@@ -73,6 +73,17 @@ the viewer for a new mutter. GNOME Software installs apps but shows no updates: 
 reboot that GNOME's devkit mode can't do, and its Fedora upgrade offer isn't tested with Gnomac yet (`dnf upgrade`
 stays on the same Fedora release).
 
+### Import from Mac Chrome
+
+**Apps → Import from Mac Chrome** (or `gnomac chrome-import [PROFILE]`) copies a Mac Chrome profile's cookies
+(signed-in sessions), saved passwords, bookmarks and history into Chrome in GNOME, so you don't sign in again.
+Quit Chrome in GNOME first; Mac Chrome can stay open. macOS asks whether Gnomac may use Chrome's key from your
+Keychain. Gnomac decrypts each secret with it and re-encrypts it with Linux Chrome's built-in key in memory, and
+sends it into the machine over orbctl's pipe; nothing decrypted is written on the Mac. Inside Linux those secrets
+are then protected only by the machine's file permissions. Replaced files are kept as `*.before-import`. Sites
+that tie a sign-in to the device (Google's device-bound sessions, banks) still ask you to sign in. Profiles kept
+outside Chrome's usual folder (Chrome 158+ "v11" secrets) are skipped.
+
 ### Full screen
 
 **Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the GNOME

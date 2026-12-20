@@ -137,6 +137,7 @@ mod act {
     pub const FULLSCREEN: isize = 24;
     pub const UPDATE: isize = 25;
     pub const CMD_CAPTURE: isize = 26;
+    pub const CHROME_IMPORT: isize = 27;
     pub const SHOW_WINDOW: isize = 23;
     pub const EXTRA: isize = 100; // + index into EXTRAS
 }
@@ -361,6 +362,34 @@ impl Controller {
                     }
                 })
             }),
+            act::CHROME_IMPORT => {
+                let mtm = MainThreadMarker::from(self);
+                let profiles = crate::chrome::profiles();
+                let a = NSAlert::new(mtm);
+                a.setMessageText(&ns("Import from Mac Chrome"));
+                if profiles.is_empty() {
+                    a.setInformativeText(&ns("No Chrome profile found on this Mac."));
+                    a.runModal();
+                    return;
+                }
+                a.setInformativeText(&ns("Copies the profile's cookies (your signed-in sessions), saved passwords, bookmarks and history into Chrome \
+                    in GNOME, replacing what is there (kept as \"…before-import\" files). Quit Chrome in GNOME first; Mac Chrome can stay open.\n\n\
+                    macOS asks whether Gnomac may use Chrome's key from your Keychain: allow it. In Linux, the imported passwords and \
+                    cookies are protected only by the machine's file permissions (Linux Chrome's built-in key), not by a keyring.\n\n\
+                    Some sites tie a sign-in to the device (Google's device-bound sessions, banks) and will still ask you to sign in."));
+                let pick = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), NSSize::new(260., 26.)), false);
+                for (dir, name) in &profiles {
+                    pick.addItemWithTitle(&ns(&format!("{name} ({dir})")));
+                }
+                a.setAccessoryView(Some(&pick));
+                a.addButtonWithTitle(&ns("Import"));
+                a.addButtonWithTitle(&ns("Cancel"));
+                if a.runModal() != NSAlertFirstButtonReturn {
+                    return;
+                }
+                let p = profiles[pick.indexOfSelectedItem().max(0) as usize].0.clone();
+                with_orb!("Importing from Mac Chrome", |o, m| crate::chrome::import(&o, &m, &p).map(|s| format!("Imported {s}. Open Chrome in GNOME.")))
+            }
             act::FULLSCREEN if !keys::tap::trusted() => {
                 // Real macOS full screen needs Accessibility; without it, say how to do it by hand.
                 if confirm(
@@ -874,6 +903,10 @@ pub fn run() {
         };
         let s = b.switch(act::EXTRA + i as isize);
         app_rows.push(b.row(sym, color, name, sub, None, Some(s)));
+        if *id == "chrome" {
+            let bt = b.button("Import…", act::CHROME_IMPORT);
+            app_rows.push(b.row("key.fill", NSColor::systemYellowColor(), "Import from Mac Chrome", "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.", None, Some(view(&bt))));
+        }
     }
     app_rows.push(b.row("bag.fill", NSColor::systemBlueColor(), "Everything else", "Install from Software inside GNOME (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.", None, None));
     let apps = vec![view(&card(mtm, &app_rows))];
