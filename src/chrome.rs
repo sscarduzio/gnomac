@@ -91,15 +91,24 @@ fn chrome_dir() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from(crate::app::mac_home()).join("Library/Application Support/Google/Chrome"))
 }
 
-/// (folder, name) of each Mac Chrome profile, from Chrome's Local State.
-pub fn profiles() -> Vec<(String, String)> {
-    let state = std::fs::read_to_string(chrome_dir().join("Local State")).unwrap_or_default();
+/// (folder, name) of each Mac Chrome profile, from Chrome's Local State. Empty when Chrome was never run here.
+pub fn profiles() -> Result<Vec<(String, String)>, String> {
+    let state = match std::fs::read_to_string(chrome_dir().join("Local State")) {
+        Ok(s) => s,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
+        // macOS guards other apps' data: EPERM until the user allows Gnomac.
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(BLOCKED.into()),
+        Err(e) => return Err(e.to_string()),
+    };
     let v: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
     let mut p: Vec<_> = v["profile"]["info_cache"].as_object().into_iter().flatten()
         .map(|(dir, i)| (dir.clone(), i["name"].as_str().unwrap_or(dir).to_string())).collect();
     p.sort();
-    p
+    Ok(p)
 }
+
+pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data. Allow Gnomac when macOS asks to access data from other apps, \
+    or turn Gnomac on in System Settings → Privacy & Security → Full Disk Access, then try again.";
 
 fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
     let o = Command::new("/usr/bin/sqlite3").arg(db).arg(sql).output().map_err(|e| e.to_string())?;

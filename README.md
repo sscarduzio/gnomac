@@ -77,7 +77,8 @@ stays on the same Fedora release).
 
 **Apps → Import from Mac Chrome** (or `gnomac chrome-import [PROFILE]`) copies a Mac Chrome profile's cookies
 (signed-in sessions), saved passwords, bookmarks and history into Chrome in GNOME, so you don't sign in again.
-Quit Chrome in GNOME first; Mac Chrome can stay open. macOS asks whether Gnomac may use Chrome's key from your
+Quit Chrome in GNOME first; Mac Chrome can stay open. macOS first asks whether Gnomac may access data from
+other apps (or turn Gnomac on under Privacy & Security → Full Disk Access), then whether it may use Chrome's key from your
 Keychain. Gnomac decrypts each secret with it and re-encrypts it with Linux Chrome's built-in key in memory, and
 sends it into the machine over orbctl's pipe; nothing decrypted is written on the Mac. Inside Linux those secrets
 are then protected only by the machine's file permissions. Replaced files are kept as `*.before-import`. Sites
@@ -88,9 +89,9 @@ outside Chrome's usual folder (Chrome 158+ "v11" secrets) are skipped.
 
 **Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the GNOME
 window in and out of macOS full screen, live, in its own Space; so does **Toggle Full Screen** in the GNOME window's
-☰ menu. Gnomac does this through Accessibility (OrbStack's own full screen leaves a see-through title strip). Without
-the Accessibility permission Gnomac explains the manual way instead: click the GNOME window, then Globe-F (Fn-F) or
-Window › Enter Full Screen. GNOME's screen follows the window: on a 14-inch MacBook Pro it is 3600×2260 at 2× in
+☰ menu. Gnomac does this through Accessibility (OrbStack's own full screen leaves a see-through title strip). OrbStack's
+window has no full screen command of its own, so without the Accessibility permission Gnomac asks for it instead.
+GNOME's screen follows the window: on a 14-inch MacBook Pro it is 3600×2260 at 2× in
 full screen and the window's size otherwise. Immersive Mode opens GNOME maximized, and in full screen when Gnomac
 has Accessibility. In full screen the ☰ is hidden; Gnomac's menu-bar item, the "Gnomac Settings" launcher and the
 Quick Settings button stay available.

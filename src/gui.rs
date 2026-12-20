@@ -367,11 +367,14 @@ impl Controller {
                 let profiles = crate::chrome::profiles();
                 let a = NSAlert::new(mtm);
                 a.setMessageText(&ns("Import from Mac Chrome"));
-                if profiles.is_empty() {
-                    a.setInformativeText(&ns("No Chrome profile found on this Mac."));
-                    a.runModal();
-                    return;
-                }
+                let profiles = match profiles {
+                    Ok(p) if !p.is_empty() => p,
+                    r => {
+                        a.setInformativeText(&ns(r.err().as_deref().unwrap_or("No Chrome profile found on this Mac.")));
+                        a.runModal();
+                        return;
+                    }
+                };
                 a.setInformativeText(&ns("Copies the profile's cookies (your signed-in sessions), saved passwords, bookmarks and history into Chrome \
                     in GNOME, replacing what is there (kept as \"…before-import\" files). Quit Chrome in GNOME first; Mac Chrome can stay open.\n\n\
                     macOS asks whether Gnomac may use Chrome's key from your Keychain: allow it. In Linux, the imported passwords and \
@@ -395,9 +398,9 @@ impl Controller {
                 if confirm(
                     MainThreadMarker::from(self),
                     "Make GNOME full screen from the Mac",
-                    "Click the GNOME window, then press Globe-F (Fn-F) or choose Window › Enter Full Screen in the menu bar. \
-                     Do the same to leave full screen.\n\nOr allow Gnomac under Accessibility and it does this for you, also \
-                     when Immersive Mode opens GNOME.",
+                    "OrbStack's window has no full screen command of its own, so Gnomac switches it through Accessibility. \
+                     Turn Gnomac on in System Settings → Privacy & Security → Accessibility, then try again. Immersive Mode \
+                     then also opens GNOME in full screen.",
                     "Allow Accessibility…",
                 ) {
                     keys::tap::ask_permission();

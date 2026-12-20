@@ -97,7 +97,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             println!("{r}");
         }
         ["fullscreen"] => app::toggle_fullscreen(&orb()?, &cfg.machine)?,
-        ["chrome-import"] => chrome::profiles().iter().for_each(|(dir, name)| println!("{dir}\t{name}")),
+        ["chrome-import"] => chrome::profiles()?.iter().for_each(|(dir, name)| println!("{dir}\t{name}")),
         ["chrome-import", profile] => println!("imported {}", chrome::import(&orb()?, &cfg.machine, profile)?),
         ["start"] => drop(orb()?.run(&["start", &cfg.machine])?),
         ["stop"] => app::stop_machine(&orb()?, &cfg.machine)?,
