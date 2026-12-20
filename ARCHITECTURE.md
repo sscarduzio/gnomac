@@ -1,26 +1,12 @@
 # Architecture
 
-```mermaid
-flowchart TD
-  subgraph mac["Mac"]
-    app["Gnomac.app<br/>Rust: GUI (no args) or CLI (args)<br/>every guest asset compiled in"]
-    cam["CamBridge.app (inside Gnomac.app)<br/>Swift: camera/mic capture → TCP<br/>its own TCC permissions"]
-    win["Mac window"]
-    app --- cam
-  end
-  subgraph vm["OrbStack machine (Fedora 44): wlgpu, or the one in settings"]
-    assets["/opt/gnomac<br/>assets written by setup"]
-    state["~/.local/state/gnomac/steps<br/>step + version of each finished step"]
-    sess["user unit gnomac-session"]
-    gs["private PipeWire +<br/>gnome-shell --devkit"]
-    mdk["patched mutter-devkit<br/>Wayland client of OrbStack"]
-    units["user units mac-camera / mac-mic"]
-    sess --> gs --> mdk
-  end
-  app -- "orbctl (from the OrbStack bundle)" --> vm
-  mdk --> win
-  cam -- "TCP 5600 / 5601" --> units
-```
+![Gnomac architecture](docs/architecture.svg)
+
+- **Gnomac.app** finds OrbStack's `orbctl` in the OrbStack bundle and drives the machine configured in settings
+  (for example `wlgpu`). Every guest asset is compiled into the binary.
+- **CamBridge.app** sits inside Gnomac.app and has its own camera/mic permissions.
+- Setup writes the assets to `/opt/gnomac` and records each finished step and its version in
+  `~/.local/state/gnomac/steps`.
 
 ## Source
 | File | Role |
