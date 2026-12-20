@@ -844,7 +844,7 @@ pub fn run() {
 
     let layout_name = app::mac_layout().unwrap_or_else(|| "the Mac's".into());
     let quick = [
-        { let s = b.switch(act::IMMERSIVE); b.row("arrow.up.left.and.arrow.down.right", NSColor::blackColor(), "Immersive Mode", "GNOME opens in full screen. Takes effect the next time it opens.", None, Some(s)) },
+        { let s = b.switch(act::IMMERSIVE); b.row("arrow.up.left.and.arrow.down.right", NSColor::blackColor(), "Immersive Mode", "GNOME opens filling the screen. Takes effect the next time it opens.", None, Some(s)) },
         { let s = b.switch(act::KEYBOARD); b.row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", &format!("Linux uses {layout_name} layout"), Some(lbl::KEYBOARD), Some(s)) },
         { let s = b.switch(act::CMD_CAPTURE); b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s)) },
         { let s = b.switch(act::DARK); b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s)) },

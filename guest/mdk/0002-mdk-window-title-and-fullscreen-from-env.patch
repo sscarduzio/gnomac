@@ -1,13 +1,14 @@
 --- a/mdk/mdk-main-window.c
 +++ b/mdk/mdk-main-window.c
-@@ -92,4 +92,10 @@
+@@ -92,4 +92,11 @@
  mdk_main_window_init (MdkMainWindow *main_window)
  {
    gtk_widget_init_template (GTK_WIDGET (main_window));
 +  /* Lets a host app tell several devkit windows apart (OrbStack lists windows by title only). */
 +  if (g_getenv ("MDK_WINDOW_TITLE"))
 +    gtk_window_set_title (GTK_WINDOW (main_window), g_getenv ("MDK_WINDOW_TITLE"));
-+  /* Immersive mode: OrbStack turns a fullscreen toplevel into a macOS full-screen window. */
++  /* Immersive mode: fill the screen. Maximized, not fullscreen: OrbStack shows a fullscreen toplevel as a
++   * screen-size window under a see-through title strip (no header bar, so no Gnomac menu). */
 +  if (g_strcmp0 (g_getenv ("MDK_FULLSCREEN"), "1") == 0)
-+    gtk_window_fullscreen (GTK_WINDOW (main_window));
++    gtk_window_maximize (GTK_WINDOW (main_window));
  }

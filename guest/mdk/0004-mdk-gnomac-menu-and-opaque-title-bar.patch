@@ -96,7 +96,7 @@
  {
 @@ -115,4 +175,5 @@
    if (g_strcmp0 (g_getenv ("MDK_FULLSCREEN"), "1") == 0)
-     gtk_window_fullscreen (GTK_WINDOW (main_window));
+     gtk_window_maximize (GTK_WINDOW (main_window));
    g_unix_signal_add (SIGUSR1, toggle_fullscreen, main_window);
 +  gnomac_menu (main_window);
  }
