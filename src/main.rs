@@ -13,6 +13,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   status                    OrbStack, machine, setup and window state
   setup [--extras a,b]      create the machine if needed and provision it (extras: chrome, t3code)
   open | close              open / close the GNOME window
+  update                    snapshot, then update Fedora packages and Flatpak apps (same Fedora release)
   fullscreen                switch the GNOME window in or out of macOS full screen (Control-Option-Command-F)
   start | stop              start / stop the machine
   snapshot [NAME] | snapshots | restore NAME
@@ -83,6 +84,13 @@ fn cli(args: &[String]) -> Result<(), String> {
         }
         ["open"] => app::open_window(&orb()?, &cfg.machine)?,
         ["close"] => app::close_window(&orb()?, &cfg.machine)?,
+        ["update"] => {
+            let r = app::update(&orb()?, &cfg, &mut |ev| match ev {
+                provision::Event::Step { index, total, title, skipped } => println!("{}/{} {}{}", index + 1, total, title, if skipped { " (done)" } else { "" }),
+                provision::Event::Line(l) => println!("{l}"),
+            })?;
+            println!("{r}");
+        }
         ["fullscreen"] => app::toggle_fullscreen(&orb()?, &cfg.machine)?,
         ["start"] => drop(orb()?.run(&["start", &cfg.machine])?),
         ["stop"] => app::stop_machine(&orb()?, &cfg.machine)?,

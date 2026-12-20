@@ -50,6 +50,12 @@ Settings apply live in the running GNOME (Immersive Mode at the next launch; res
 The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off`, and
 `gnomac help` for the rest.
 
+**Updates** go through **Update System** in the menu-bar item (or `gnomac update`): it takes a `pre-update-…` snapshot
+(the last two are kept), runs `dnf upgrade` and `flatpak update` in the machine, then rechecks setup, which rebuilds
+the viewer for a new mutter. GNOME Software installs apps but shows no updates: its "Restart & Update" needs a
+reboot that GNOME's devkit mode can't do, and its Fedora upgrade offer isn't tested with Gnomac yet (`dnf upgrade`
+stays on the same Fedora release).
+
 ### Full screen
 
 **Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the GNOME
@@ -65,7 +71,8 @@ macOS still shows a few things over a full-screen app. These are your Mac's sett
 - **Dock** appears when the pointer reaches its edge. Putting it on the left or right (Desktop & Dock → Position on
   screen) keeps it away from GNOME's dash at the bottom.
 - **Hot corners** (Desktop & Dock → Hot Corners…) fire in full screen too; GNOME has its own top-left hot corner.
-- The **camera notch** strip stays black: OrbStack keeps full-screen windows below it.
+- The **camera notch** strip stays black: OrbStack keeps full-screen windows below it
+  ([orbstack/orbstack#2854](https://github.com/orbstack/orbstack/issues/2854)).
 
 The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Support/gnomac/settings`, or
 `GNOMAC_MACHINE=<name>`, to use another one.

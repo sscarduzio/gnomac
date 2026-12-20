@@ -323,6 +323,38 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     }
 }
 
+const UPDATE_SCRIPT: &str = r#"set -euo pipefail
+pk() { rpm -q gnome-shell mutter mutter-devkit mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null | sort; }
+# GNOME Software's offline updates need a reboot through a session manager that --devkit doesn't have.
+sudo -n dnf5 offline clean >/dev/null 2>&1 || true
+B=$(pk)
+sudo -n dnf upgrade --refresh -y
+flatpak update -y --noninteractive
+[ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
+"#;
+
+/// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to Fedora 45), after a
+/// `pre-update-*` snapshot (the last 2 are kept), then rerun setup so the viewer and Flatpak's GPU driver follow.
+/// Returns a note for the user when GNOME must restart to use the new shell, mutter or Mesa.
+pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
+    let stamp = Command::new("/bin/date").arg("+%Y%m%d-%H%M%S").output().map_err(|e| e.to_string())?;
+    let name = format!("pre-update-{}", String::from_utf8_lossy(&stamp.stdout).trim());
+    o.run(&["snapshot", "create", &cfg.machine, &name])?;
+    let mut old: Vec<String> = o.snapshots(&cfg.machine)?.into_iter().map(|s| s.name).filter(|n| n.starts_with("pre-update-")).collect();
+    old.sort();
+    for n in &old[..old.len().saturating_sub(2)] {
+        o.run(&["snapshot", "delete", &cfg.machine, n])?;
+    }
+    on(provision::Event::Line(&format!("snapshot {name}")));
+    let out = o.script(&cfg.machine, UPDATE_SCRIPT, &mut |l| on(provision::Event::Line(l)))?;
+    setup(o, cfg, on)?;
+    Ok(if out.contains("GNOMAC_SHELL_CHANGED") && find_window(o, &cfg.machine).is_some() {
+        "Updated. GNOME, mutter or Mesa changed: close and reopen GNOME to use them.".into()
+    } else {
+        "Updated.".into()
+    })
+}
+
 /// Switch the open GNOME window in or out of macOS full screen, live (the viewer toggles on SIGUSR1).
 pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
     let Some(id) = find_window(o, machine) else { return Err("GNOME is not open".into()) };

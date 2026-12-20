@@ -22,6 +22,8 @@ r "trust: polkit allows other admin actions (timezone)" "pkcheck --action-id org
 r "trust: login keyring exists, no password" "[ -f ~/.local/share/keyrings/login.keyring ] && [ \"\$(cat ~/.local/share/keyrings/default)\" = login ]" "login.keyring default"
 LK=$(dbus-run-session sh -c 'for k in "screensaver lock-enabled" "screensaver idle-activation-enabled" "lockdown disable-lock-screen" "session idle-delay"; do set -- $k; echo "$(gsettings get org.gnome.desktop.$1 $2)/$(gsettings writable org.gnome.desktop.$1 $2)"; done; echo "$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim)/$(gsettings writable org.gnome.settings-daemon.plugins.power idle-dim)"' | tr '\n' ' ')
 r "trust: never locks, blanks or sleeps (locked system defaults)" "[ \"$LK\" = 'false/false false/false true/false uint32 0/false false/false ' ]" "$LK"
+SW=$(dbus-run-session sh -c 'for k in allow-updates download-updates; do echo "$(gsettings get org.gnome.software $k)/$(gsettings writable org.gnome.software $k)"; done' | tr '\n' ' ')
+r "updates: GNOME Software has no offline updates or upgrade banner" "[ \"$SW\" = 'false/false false/false ' ] && ! sudo -n dnf5 offline status 2>/dev/null | grep -qi 'reboot'" "$SW"
 NET=$(python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
 r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET (4 = full)"
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"

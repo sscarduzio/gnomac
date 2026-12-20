@@ -14,3 +14,10 @@ idle-delay=uint32 0
 idle-dim=false
 sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
+
+# Updates run through Gnomac (Update System): GNOME Software's offline updates and Fedora upgrade banner need a
+# reboot through a session manager that --devkit doesn't have. App installs keep working.
+[org/gnome/software]
+allow-updates=false
+download-updates=false
+download-updates-notify=false

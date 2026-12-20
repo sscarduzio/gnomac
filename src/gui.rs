@@ -134,6 +134,7 @@ mod act {
     pub const RESOURCES: isize = 21;
     pub const REPAIR: isize = 22;
     pub const FULLSCREEN: isize = 24;
+    pub const UPDATE: isize = 25;
     pub const SHOW_WINDOW: isize = 23;
     pub const EXTRA: isize = 100; // + index into EXTRAS
 }
@@ -318,6 +319,16 @@ impl Controller {
                 }
             },
             act::REPAIR => work("Checking the setup", || setup_then(false)),
+            act::UPDATE => work("Updating the system", || {
+                let o = app::require(orb::detect_orb())?;
+                app::update(&o, &cfg(), &mut |ev| match ev {
+                    provision::Event::Step { index, total, title, .. } => shared(|s| s.message = format!("Updating, then checking setup {} of {total}: {title}", index + 1)),
+                    provision::Event::Line(l) => {
+                        log(l);
+                        shared(|s| s.message = format!("Updating: {}", l.chars().take(80).collect::<String>()));
+                    }
+                })
+            }),
             act::FULLSCREEN => with_orb!("Switching full screen", |o, m| app::toggle_fullscreen(&o, &m).map(|_| String::new())),
             act::CLOSE => with_orb!("Closing GNOME", |o, m| app::close_window(&o, &m).map(|_| "GNOME closed.".into())),
             act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| app::stop_machine(&o, &m).map(|_| "Machine stopped.".into())),
@@ -558,6 +569,7 @@ impl Controller {
             let (en, state) = match *k {
                 act::LAUNCH => (ready && idle, false),
                 act::CLOSE | act::FULLSCREEN => (ready && idle && st.window, false),
+                act::UPDATE => (idle && running && set_up, false),
                 act::CAMERA => (idle && running && set_up, st.camera),
                 act::MIC => (idle && running && set_up, st.mic),
                 _ => (true, false),
@@ -950,6 +962,7 @@ pub fn run() {
     fs.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command);
     hotkey::register(target.retain(), fs);
     item("Close GNOME", act::CLOSE, "");
+    item("Update System", act::UPDATE, "");
     menu.addItem(&NSMenuItem::separatorItem(mtm));
     item("Mac Camera in Linux", act::CAMERA, "");
     item("Mac Microphone in Linux", act::MIC, "");
