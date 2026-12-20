@@ -53,9 +53,9 @@ PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = ful
 PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
 PASS keys: overlay key is Option: Alt_L
-PASS files: Mac Home bookmark: file:///Users/sscarduzio Mac Home
+PASS files: Mac Home bookmark: file:///Users/me Mac Home
 PASS autostart: unit enabled + linger: enabled
-PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as sscarduzio via dnf5daemon, no sudo
+PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as the user via dnf5daemon, no sudo
 == 5. machine restart: GNOME autostarts
   window back after 12 s
 == 6. status

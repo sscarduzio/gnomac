@@ -271,12 +271,12 @@ mod tests {
     #[test]
     fn machines_from_real_output() {
         // orbctl 2.3.0 `list --format json`, trimmed
-        let j = r#"[{"id":"01MA","name":"wlgpu","image":{"distro":"fedora","version":"44","arch":"arm64","variant":"default"},
-            "config":{"isolated":false,"default_username":"sscarduzio"},"state":"running","disk_size":6787661824,"ip4":"192.168.139.219"},
+        let j = r#"[{"id":"01MA","name":"desk","image":{"distro":"fedora","version":"44","arch":"arm64","variant":"default"},
+            "config":{"isolated":false,"default_username":"me"},"state":"running","disk_size":6787661824,"ip4":"192.168.139.219"},
             {"name":"other","image":{"distro":"ubuntu","version":"26.04"},"config":{},"state":"stopped"}]"#;
         let m = parse_machines(j).unwrap();
         assert_eq!(m.len(), 2);
-        assert_eq!(m[0], Machine { name: "wlgpu".into(), state: "running".into(), distro: "fedora".into(), version: "44".into(), disk_bytes: 6787661824, user: "sscarduzio".into(), ip4: "192.168.139.219".into() });
+        assert_eq!(m[0], Machine { name: "desk".into(), state: "running".into(), distro: "fedora".into(), version: "44".into(), disk_bytes: 6787661824, user: "me".into(), ip4: "192.168.139.219".into() });
         assert_eq!((m[1].state.as_str(), m[1].disk_bytes, m[1].user.as_str()), ("stopped", 0, ""));
         assert_eq!(parse_machines("[]").unwrap(), vec![]);
         assert!(parse_machines("nope").is_err());

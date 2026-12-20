@@ -5,7 +5,7 @@ import VideoToolbox
 import Network
 import Foundation
 let a = CommandLine.arguments
-let host = a.count > 1 ? a[1] : "wlgpu.orb.local", port = NWEndpoint.Port(a.count > 2 ? a[2] : "5600")!
+let host = a.count > 1 ? a[1] : "gnome.orb.local", port = NWEndpoint.Port(a.count > 2 ? a[2] : "5600")!
 let want = a.count > 3 ? a[3] : "FaceTime HD Camera"
 let log = ProcessInfo.processInfo.environment["CAM_LOG"].flatMap { FileManager.default.createFile(atPath: $0, contents: nil); return FileHandle(forWritingAtPath: $0) }
 func say(_ s: String) { FileHandle.standardError.write((s + "\n").data(using: .utf8)!) }
