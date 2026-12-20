@@ -24,6 +24,7 @@ r "gpu: OrbStack's uint8 bug still there (layer still needed)" "[ '$I8OFF' -gt 0
 SB=$(tr '\0' '\n' < /proc/$SH/environ 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
 CS=$(DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.CanShutdown 2>&1)
 r "power: Power Off / Restart answered (session-manager stand-in)" "[ '$CS' = '(uint32 3,)' ]" "CanShutdown -> $CS"
+r "quiet first start: no welcome tour, no lock notice" "[ \"\$(gsettings get org.gnome.shell welcome-dialog-last-shown-version)\" != \"''\" ] && [ -f ~/.local/share/gnome-shell/lock-warning-shown ]" "welcome-dialog-last-shown-version set (999 by default), lock-warning-shown"
 r "power: Log Out shown" "[ \"\$(gsettings get org.gnome.shell always-show-log-out)\" = true ]" "always-show-log-out"
 r "settings: Gnomac Settings launcher and Quick Settings button" "[ -f ~/.local/share/applications/gnomac-settings.desktop ] && DBUS_SESSION_BUS_ADDRESS=$SB gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Extensions.GetExtensionInfo gnomac@gnomac | grep -q \"'state': <1.0>\"" "launcher + gnomac@gnomac enabled"
 VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)

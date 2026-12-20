@@ -25,3 +25,5 @@ download-updates-notify=false
 # One user, but Log Out closes GNOME (the machine keeps running); reopen it from Gnomac
 [org/gnome/shell]
 always-show-log-out=true
+# No Fedora welcome tour (shown when this is older than the Shell's last tour change)
+welcome-dialog-last-shown-version='999'
