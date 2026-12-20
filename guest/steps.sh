@@ -1,10 +1,10 @@
 # Provisioning steps, run inside the machine as its default user (passwordless sudo) by the Mac app:
 #   <vars> + this file + `<check|apply>_<step>`   piped to `orb -m <machine> bash -s`.
 # check_* must be cheap and side-effect free (exit 0 = done); apply_* must be safe to rerun.
-# The app records "<step> <version>" in /var/lib/orbgnome/steps after apply+check pass.
+# The app records "<step> <version>" in /var/lib/gnomac/steps after apply+check pass.
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
-D=/opt/orbgnome
+D=/opt/gnomac
 DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis
   xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
@@ -35,12 +35,11 @@ apply_viewer() { sudo -n bash $D/mdk/build.sh; }
 # password so Chrome and other apps never ask for a keyring password (OrbStack users have no Linux password).
 KR=~/.local/share/keyrings/login.keyring
 check_trust() {
-  sudo -n cmp -s $D/49-orbgnome.rules /etc/polkit-1/rules.d/49-orbgnome.rules && [ -f $KR ] &&
+  sudo -n cmp -s $D/49-gnomac.rules /etc/polkit-1/rules.d/49-gnomac.rules && [ -f $KR ] &&
     [ "$(cat ~/.local/share/keyrings/default 2>/dev/null)" = login ]
 }
 apply_trust() {
-  sudo -n rm -f /etc/polkit-1/rules.d/49-orbgnome-dnf.rules   # app 0.1 name
-  sudo -n install -m 644 $D/49-orbgnome.rules /etc/polkit-1/rules.d/
+  sudo -n install -m 644 $D/49-gnomac.rules /etc/polkit-1/rules.d/
   sudo -n systemctl try-restart polkit
   mkdir -p ~/.local/share/keyrings
   # gnome-keyring's textual format = an unencrypted keyring: always unlocked, never asks for a password.
@@ -69,7 +68,7 @@ apply_flatpak() {
   BRANCHES="$FP_BRANCHES" bash $D/flatpak-venus.sh
 }
 
-EXT=libgl-unleak@orbgnome
+EXT=libgl-unleak@gnomac
 check_gnome() {
   [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
   [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
@@ -102,14 +101,14 @@ PY
 }
 
 PWC=~/.config/pipewire/pipewire.conf.d/10-orbsnd-quantum.conf
-WPC=~/.config/wireplumber/wireplumber.conf.d/50-orbgnome-volume.conf
+WPC=~/.config/wireplumber/wireplumber.conf.d/50-gnomac-volume.conf
 RTK=/etc/systemd/system/rtkit-daemon.service.d/orbstack.conf
-check_audio() { same $D/10-orbsnd-quantum.conf $PWC && same $D/50-orbgnome-volume.conf $WPC && same $D/rtkit-orbstack.conf $RTK; }
+check_audio() { same $D/10-orbsnd-quantum.conf $PWC && same $D/50-gnomac-volume.conf $WPC && same $D/rtkit-orbstack.conf $RTK; }
 apply_audio() {
   sudo -n install -D -m 644 $D/rtkit-orbstack.conf $RTK
   sudo -n systemctl daemon-reload; sudo -n systemctl try-restart rtkit-daemon
   install -D -m 644 $D/10-orbsnd-quantum.conf $PWC
-  install -D -m 644 $D/50-orbgnome-volume.conf $WPC
+  install -D -m 644 $D/50-gnomac-volume.conf $WPC
 }
 
 BM=~/.config/gtk-3.0/bookmarks
@@ -118,22 +117,22 @@ apply_files() { mkdir -p ~/.config/gtk-3.0; echo "file://$OG_MAC_HOME Mac Home" 
 
 UNITS=~/.config/systemd/user
 check_session() {
-  same $D/units/orbgnome-session.service $UNITS/orbgnome-session.service &&
+  same $D/units/gnomac-session.service $UNITS/gnomac-session.service &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
-  [ -s ~/.config/orbgnome/session.env ] && systemctl --user is-enabled -q orbgnome-session &&
+  [ -s ~/.config/gnomac/session.env ] && systemctl --user is-enabled -q gnomac-session &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
-  sudo -n cmp -s $D/orbgnome.sudoers /etc/sudoers.d/orbgnome
+  sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
 apply_session() {
-  userbus; mkdir -p $UNITS ~/.config/orbgnome
+  userbus; mkdir -p $UNITS ~/.config/gnomac
   install -m 644 $D/units/*.service $UNITS/
   # The user manager lacks part of OrbStack's GUI env (Mesa/Vulkan/GSK settings): snapshot it from this orb shell.
   env | grep -E '^(MESA_|VK_|GSK_|LIBVA_|GST_VAAPI|ANGLE_|QSG_|ELECTRON_|MOZ_|SDL_|CHROMIUM_|WEBKIT_|BROWSER=|NO_AT_BRIDGE=|WAYLAND_DISPLAY=)' \
-    | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/orbgnome/session.env
+    | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env
   systemctl --user daemon-reload
-  systemctl --user enable orbgnome-session.service
+  systemctl --user enable gnomac-session.service
   sudo -n loginctl enable-linger "$(id -un)"
-  sudo -n visudo -cqf $D/orbgnome.sudoers && sudo -n install -m 440 $D/orbgnome.sudoers /etc/sudoers.d/orbgnome
+  sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
 
 # Optional extras

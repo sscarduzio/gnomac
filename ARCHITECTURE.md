@@ -1,14 +1,14 @@
 # Architecture
 
 ```
-OrbGnome.app ─ Contents/MacOS/OrbGnome      Rust: GUI (no args) or CLI (args); every guest asset compiled in
+Gnomac.app ─ Contents/MacOS/Gnomac      Rust: GUI (no args) or CLI (args); every guest asset compiled in
              └ Contents/Helpers/CamBridge.app   Swift: camera/mic capture → TCP (its own TCC permissions)
      │ orbctl (from the OrbStack bundle)
      ▼
 OrbStack machine "gnome" (Fedora 44)
-  /opt/orbgnome/          assets written by setup (scripts, layer source, viewer patches, units)
-  ~/.local/state/orbgnome/steps     "<step> <version>" of each finished step
-  user unit orbgnome-session ─ gnome-session.sh ─ private PipeWire + gnome-shell --devkit
+  /opt/gnomac/          assets written by setup (scripts, layer source, viewer patches, units)
+  ~/.local/state/gnomac/steps     "<step> <version>" of each finished step
+  user unit gnomac-session ─ gnome-session.sh ─ private PipeWire + gnome-shell --devkit
                                                 └ patched mutter-devkit (Wayland client of OrbStack → Mac window)
   user units mac-camera / mac-mic ← TCP 5600/5601 from CamBridge
 ```
@@ -59,7 +59,7 @@ OrbStack's `apps list` gives titles but not machines. The viewer patch sets the 
 ("GNOME — <machine>"), so several machines can each run a GNOME window.
 
 ## Bridges
-CamBridge runs as a LaunchAgent (plist in `~/Library/Application Support/orbgnome/`, not `~/Library/LaunchAgents`),
+CamBridge runs as a LaunchAgent (plist in `~/Library/Application Support/gnomac/`, not `~/Library/LaunchAgents`),
 so macOS asks camera/mic permission for CamBridge itself and the bridge lives until turned off or logout.
 Its designated requirement is identifier-based, so the permission survives rebuilds.
 

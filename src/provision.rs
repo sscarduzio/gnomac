@@ -8,9 +8,9 @@
 use crate::orb::Orb;
 use std::collections::BTreeMap;
 
-pub const GUEST_DIR: &str = "/opt/orbgnome";
-pub const STATE_FILE: &str = "~/.local/state/orbgnome/steps";
-const EOF_MARK: &str = "__ORBGNOME_EOF__";
+pub const GUEST_DIR: &str = "/opt/gnomac";
+pub const STATE_FILE: &str = "~/.local/state/gnomac/steps";
+const EOF_MARK: &str = "__GNOMAC_EOF__";
 
 macro_rules! assets {
     ($($path:literal),* $(,)?) => { &[$(($path, include_str!(concat!("../guest/", $path)))),*] };
@@ -23,20 +23,20 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "flatpak-venus.sh",
     "cam-sink.py",
     "mic-sink.py",
-    "49-orbgnome.rules",
+    "49-gnomac.rules",
     "10-orbsnd-quantum.conf",
-    "50-orbgnome-volume.conf",
+    "50-gnomac-volume.conf",
     "layer/orb_uint8_layer.c",
     "layer/install.sh",
     "mdk/build.sh",
     "mdk/0001-mdk-default-maxFramerate-to-max.patch",
     "mdk/0002-mdk-window-title-from-env.patch",
-    "gnome-ext/libgl-unleak@orbgnome/extension.js",
-    "gnome-ext/libgl-unleak@orbgnome/metadata.json",
-    "units/orbgnome-session.service",
+    "gnome-ext/libgl-unleak@gnomac/extension.js",
+    "gnome-ext/libgl-unleak@gnomac/metadata.json",
+    "units/gnomac-session.service",
     "units/mac-camera.service",
     "units/mac-mic.service",
-    "orbgnome.sudoers",
+    "gnomac.sudoers",
     "rtkit-orbstack.conf",
 ];
 
@@ -61,13 +61,13 @@ pub const STEPS: &[Step] = &[
     step("assets", "Copying setup files into the machine", &[]),
     step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
     step("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
-    step("trust", "Trusting the Mac user: no Linux password prompts", &["49-orbgnome.rules"]),
+    step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
     Step { id: "gnome", title: "GNOME settings: Option key, extension, no lock screen", version: 2, deps: &["gnome-ext/"], extra: false },
-    step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-orbgnome-volume.conf", "rtkit-orbstack.conf"]),
+    step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Home bookmark", &[]),
-    step("session", "Installing the GNOME autostart unit", &["units/", "orbgnome.sudoers"]),
+    step("session", "Installing the GNOME autostart unit", &["units/", "gnomac.sudoers"]),
     Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
     Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },
 ];
@@ -137,7 +137,7 @@ pub fn step_script(call: &str, mac_home: &str) -> String {
 
 /// One script that writes every asset into GUEST_DIR (in place: files built there, like the viewer, stay).
 pub fn assets_script() -> String {
-    let mut s = String::from("set -euo pipefail\nD=/opt/orbgnome\nsudo -n mkdir -p $D\n");
+    let mut s = String::from("set -euo pipefail\nD=/opt/gnomac\nsudo -n mkdir -p $D\n");
     for (path, body) in ASSETS {
         let mode = if path.ends_with(".sh") || path.ends_with(".py") { 755 } else { 644 };
         let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or(".");
@@ -272,7 +272,7 @@ mod tests {
         }
         let s = assets_script();
         assert_eq!(s.matches(&format!("<<'{EOF_MARK}'")).count(), ASSETS.len());
-        assert!(s.starts_with("set -euo pipefail\nD=/opt/orbgnome\n") && s.contains("chmod 755 $D/layer/install.sh") && s.contains("chmod 644 $D/units/mac-mic.service"));
+        assert!(s.starts_with("set -euo pipefail\nD=/opt/gnomac\n") && s.contains("chmod 755 $D/layer/install.sh") && s.contains("chmod 644 $D/units/mac-mic.service"));
     }
 
     #[test]

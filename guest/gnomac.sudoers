@@ -1,4 +1,4 @@
 # The GNOME launcher re-execs itself through `sudo unshare` (a private mount namespace for the patched viewer).
 # Without a PAM session, sudo does not move GNOME into a new logind session scope, so it stays in the
-# orbgnome-session user unit's cgroup and `systemctl --user stop orbgnome-session` really stops it.
+# gnomac-session user unit's cgroup and `systemctl --user stop gnomac-session` really stops it.
 Defaults!/usr/sbin/unshare !pam_session

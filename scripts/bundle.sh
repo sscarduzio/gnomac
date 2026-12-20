@@ -1,14 +1,14 @@
 #!/bin/bash
-# Build dist/OrbGnome.app: the Rust app (every guest asset is compiled into the binary) plus the CamBridge helper.
+# Build dist/Gnomac.app: the Rust app (every guest asset is compiled into the binary) plus the CamBridge helper.
 # Signing: ad-hoc for now. For distribution, replace "-" with a Developer ID identity, add --options runtime
-# and --timestamp, then notarize with `xcrun notarytool submit dist/OrbGnome.zip --wait` and `xcrun stapler staple`.
+# and --timestamp, then notarize with `xcrun notarytool submit dist/Gnomac.zip --wait` and `xcrun stapler staple`.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-NAME=OrbGnome; ID=dev.orbgnome; VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+NAME=Gnomac; ID=dev.gnomac; VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
 APP=dist/$NAME.app; C=$APP/Contents; H=$C/Helpers/CamBridge.app/Contents
 cargo build --release
 rm -rf "$APP"; mkdir -p "$C/MacOS" "$H/MacOS"
-cp target/release/orbgnome "$C/MacOS/$NAME"
+cp target/release/gnomac "$C/MacOS/$NAME"
 swiftc -O -o "$H/MacOS/CamBridge" helper/CamBridge.swift
 plist() { # id name exe extra-keys
   cat <<P

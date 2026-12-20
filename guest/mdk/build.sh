@@ -4,7 +4,7 @@
 set -euo pipefail
 trap 'echo "mdk/build.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 HERE=$(cd "$(dirname "$0")" && pwd); V=$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)
-W=$(mktemp -d /var/tmp/orbgnome-mdk.XXXX); trap 'rm -rf "$W"' EXIT; cd "$W"
+W=$(mktemp -d /var/tmp/gnomac-mdk.XXXX); trap 'rm -rf "$W"' EXIT; cd "$W"
 for i in 1 2 3; do dnf download -q --source "mutter-$V" && break; [ $i = 3 ] && exit 1; sleep 5; done
 rpm2cpio mutter-*.src.rpm | cpio -idm --quiet; tar xJf mutter-*.tar.xz
 cd "$W"/mutter-*/

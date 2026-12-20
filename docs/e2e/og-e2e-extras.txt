@@ -1,0 +1,3 @@
+[   1s] 13/14 Installing Google Chrome
+[ 254s] 14/14 Installing T3 Code
+[1125s] setup complete

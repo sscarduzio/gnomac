@@ -32,10 +32,10 @@ impl Config {
     fn path() -> PathBuf {
         bridge::support_dir().join("settings")
     }
-    /// ORBGNOME_MACHINE overrides the saved machine name (tests, several desktops).
+    /// GNOMAC_MACHINE overrides the saved machine name (tests, several desktops).
     pub fn load() -> Config {
         let mut c = Config::parse(&std::fs::read_to_string(Self::path()).unwrap_or_default());
-        if let Some(m) = std::env::var("ORBGNOME_MACHINE").ok().filter(|m| valid_machine_name(m)) {
+        if let Some(m) = std::env::var("GNOMAC_MACHINE").ok().filter(|m| valid_machine_name(m)) {
             c.machine = m;
         }
         c
@@ -60,7 +60,7 @@ pub fn mac_home() -> String {
 }
 
 pub fn log_path() -> PathBuf {
-    PathBuf::from(mac_home()).join("Library/Logs/orbgnome.log")
+    PathBuf::from(mac_home()).join("Library/Logs/gnomac.log")
 }
 
 #[derive(Debug, Clone, Default)]
@@ -147,25 +147,25 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     if !o.machine(machine)?.is_some_and(|m| m.state == "running") {
         o.run(&["start", machine])?;
     }
-    o.script(machine, "systemctl --user start orbgnome-session", &mut |_| {})?;
+    o.script(machine, "systemctl --user start gnomac-session", &mut |_| {})?;
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if let Some(id) = find_window(o, machine) {
             return o.run(&["apps", "show", &id.to_string()]).map(drop);
         }
         if Instant::now() > deadline {
-            return Err("GNOME did not open a window within 90 s. If Fedora updated mutter, click Set up / Repair (it rebuilds the viewer). Log in the machine: /run/user/<uid>/orbgnome-session.log".into());
+            return Err("GNOME did not open a window within 90 s. If Fedora updated mutter, click Set up / Repair (it rebuilds the viewer). Log in the machine: /run/user/<uid>/gnomac-session.log".into());
         }
         std::thread::sleep(Duration::from_millis(500));
     }
 }
 
 pub fn close_window(o: &Orb, machine: &str) -> Result<(), String> {
-    o.script(machine, "systemctl --user stop orbgnome-session", &mut |_| {}).map(drop)
+    o.script(machine, "systemctl --user stop gnomac-session", &mut |_| {}).map(drop)
 }
 
 pub fn backup_dir() -> PathBuf {
-    PathBuf::from(mac_home()).join("orbgnome backups")
+    PathBuf::from(mac_home()).join("gnomac backups")
 }
 
 /// Full copy of the machine to a file (OrbStack pauses the machine meanwhile). Returns the file.

@@ -115,7 +115,7 @@ struct Ivars {
 define_class!(
     #[unsafe(super(NSObject))]
     #[thread_kind = MainThreadOnly]
-    #[name = "OrbGnomeController"]
+    #[name = "GnomacController"]
     #[ivars = Ivars]
     struct Controller;
 
@@ -390,14 +390,14 @@ pub fn run() {
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
-            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(600.0, 420.0)),
+            NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(680.0, 420.0)),
             NSWindowStyleMask::Titled | NSWindowStyleMask::Closable | NSWindowStyleMask::Miniaturizable,
             NSBackingStoreType::Buffered,
             false,
         )
     };
     unsafe { window.setReleasedWhenClosed(false) };
-    window.setTitle(&ns("OrbGnome"));
+    window.setTitle(&ns("Gnomac"));
 
     let mk_label = |t: &str| label(mtm, t, false);
     let orb_l = mk_label("Checking for OrbStack…");

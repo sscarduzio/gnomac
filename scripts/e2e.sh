@@ -3,11 +3,11 @@
 #   scripts/e2e.sh [machine]      results: docs/e2e/<machine>-*.txt, screenshots in docs/e2e/shots/
 set -uo pipefail
 cd "$(dirname "$0")/.."
-M=${1:-og-e2e}; export ORBGNOME_MACHINE=$M
-BIN=${BIN:-dist/OrbGnome.app/Contents/MacOS/OrbGnome}; OUT=docs/e2e; mkdir -p $OUT/shots
+M=${1:-og-e2e}; export GNOMAC_MACHINE=$M
+BIN=${BIN:-dist/Gnomac.app/Contents/MacOS/Gnomac}; OUT=docs/e2e; mkdir -p $OUT/shots
 ORB=/Applications/OrbStack.app/Contents/MacOS/bin/orbctl
 t() { local s=$(date +%s); "$@"; local rc=$?; echo "  -> exit $rc in $(( $(date +%s) - s )) s"; return $rc; }
-WINID=${TMPDIR:-/tmp}/orbgnome-winid
+WINID=${TMPDIR:-/tmp}/gnomac-winid
 [ -x $WINID ] || echo 'import CoreGraphics
 for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where (w["kCGWindowName"] as? String) == CommandLine.arguments[1] { print(w["kCGWindowNumber"]!); break }' > $WINID.swift && swiftc -O -o $WINID $WINID.swift
 winshot() { # screenshot the on-screen window with this title (needs Screen Recording for the terminal)
@@ -15,7 +15,7 @@ winshot() { # screenshot the on-screen window with this title (needs Screen Reco
   [ -n "$id" ] && screencapture -x -o -l"$id" "$2" && echo "  screenshot $2"
 }
 {
-echo "== $(date '+%F %T') OrbGnome e2e on '$M' ($($ORB version | head -1))"
+echo "== $(date '+%F %T') Gnomac e2e on '$M' ($($ORB version | head -1))"
 if grep -q "^$M " <<<"$($ORB list)"; then echo "== 0. delete old '$M'"; t $BIN delete; fi
 echo "== 1. setup from zero"; t $BIN setup || exit 1
 echo "== 2. setup again (must be all '(done)')"; t $BIN setup

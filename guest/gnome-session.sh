@@ -1,6 +1,6 @@
 #!/bin/bash
 # Full GNOME Shell session, shown on the Mac as one window by OrbStack's Linux Apps host. Started by the systemd
-# user unit orbgnome-session.service (installed by the app's provisioning, /opt/orbgnome = this folder).
+# user unit gnomac-session.service (installed by the app's provisioning, /opt/gnomac = this folder).
 # SHELL_GPU=0 forces software GL for the Shell; MDK_FIX=0 uses the stock mutter-devkit viewer.
 unset DISPLAY ORB_FIX_UINT8_DISABLE
 export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
@@ -17,11 +17,11 @@ if [ -z "$MDK_FIX_NS" ] && [ "${MDK_FIX:-1}" = 1 ] && [ -x "$FIX/mutter-devkit" 
        exec setpriv --reuid="$1" --regid="$2" --init-groups env MDK_FIX_NS=1 HOME="$3" PATH="$4" "$5"' \
       "$FIX" "$(id -u)" "$(id -g)" "$HOME" "$PATH" "$SELF"
   fi
-  echo "orbgnome: patched mutter-devkit is for another mutter version; using the stock viewer (run setup again)" >&2
+  echo "gnomac: patched mutter-devkit is for another mutter version; using the stock viewer (run setup again)" >&2
 fi
 # OrbStack's GPU drops 8-bit index draws (orbstack/orbstack#2851): without the uint8 layer the Shell draws no text.
 if [ ! -f "$HOME/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json" ] && [ "${SHELL_GPU:-1}" = 1 ]; then
-  echo "orbgnome: orb-uint8-layer not installed, using software GL for the Shell" >&2
+  echo "gnomac: orb-uint8-layer not installed, using software GL for the Shell" >&2
   SHELL_GPU=0
 fi
 # Software GL is set on gnome-shell only; the libgl-unleak extension unsets it once the Shell's GL is up.

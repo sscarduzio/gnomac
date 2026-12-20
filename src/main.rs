@@ -7,7 +7,7 @@ mod provision;
 use app::Config;
 use std::io::Write;
 
-const USAGE: &str = "orbgnome: a GNOME desktop on your Mac, run by OrbStack.
+const USAGE: &str = "gnomac: a GNOME desktop on your Mac, run by OrbStack.
 
 With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
   status                    OrbStack, machine, setup and window state
@@ -15,10 +15,10 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   open | close              open / close the GNOME window
   start | stop              start / stop the machine
   snapshot [NAME] | snapshots | restore NAME
-  export                    full backup to ~/orbgnome backups/
+  export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
   camera on|off | mic on|off
-Machine name: saved setting (default 'gnome'); ORBGNOME_MACHINE overrides it.";
+Machine name: saved setting (default 'gnome'); GNOMAC_MACHINE overrides it.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

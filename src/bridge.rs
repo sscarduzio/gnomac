@@ -18,8 +18,8 @@ pub enum Kind {
 impl Kind {
     pub fn label(self) -> &'static str {
         match self {
-            Kind::Camera => "dev.orbgnome.camera-bridge",
-            Kind::Mic => "dev.orbgnome.mic-bridge",
+            Kind::Camera => "dev.gnomac.camera-bridge",
+            Kind::Mic => "dev.gnomac.mic-bridge",
         }
     }
     fn unit(self) -> &'static str {
@@ -39,12 +39,12 @@ impl Kind {
 }
 
 pub fn support_dir() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/orbgnome")
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join("Library/Application Support/gnomac")
 }
 
-/// The helper inside our bundle (Contents/Helpers), or ORBGNOME_CAMBRIDGE for development.
+/// The helper inside our bundle (Contents/Helpers), or GNOMAC_CAMBRIDGE for development.
 pub fn helper() -> Option<PathBuf> {
-    if let Some(p) = std::env::var_os("ORBGNOME_CAMBRIDGE") {
+    if let Some(p) = std::env::var_os("GNOMAC_CAMBRIDGE") {
         return Some(PathBuf::from(p));
     }
     let exe = std::env::current_exe().ok()?;
