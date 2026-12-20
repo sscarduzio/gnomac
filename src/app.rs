@@ -22,11 +22,14 @@ pub struct Config {
     pub autostart: bool,
     /// Launch GNOME when the app opens
     pub launch_on_open: bool,
+    /// Bridges the user turned on: resumed whenever GNOME opens (after a logout, reboot or machine stop)
+    pub camera: bool,
+    pub mic: bool,
 }
 
 impl Default for Config {
     fn default() -> Self {
-        Config { machine: DEFAULT_MACHINE.into(), extras: vec![], immersive: false, keyboard_match: true, dark: false, large_text: false, autostart: true, launch_on_open: false }
+        Config { machine: DEFAULT_MACHINE.into(), extras: vec![], immersive: false, keyboard_match: true, dark: false, large_text: false, autostart: true, launch_on_open: false, camera: false, mic: false }
     }
 }
 
@@ -45,6 +48,8 @@ impl Config {
                 "large_text" => c.large_text = b,
                 "autostart" => c.autostart = b,
                 "launch_on_open" => c.launch_on_open = b,
+                "camera" => c.camera = b,
+                "mic" => c.mic = b,
                 _ => {}
             }
         }
@@ -53,7 +58,7 @@ impl Config {
     pub fn to_text(&self) -> String {
         let b = |x: bool| if x { "1" } else { "0" };
         format!(
-            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\n",
+            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\ncamera={}\nmic={}\n",
             self.machine,
             self.extras.join(","),
             b(self.immersive),
@@ -61,7 +66,9 @@ impl Config {
             b(self.dark),
             b(self.large_text),
             b(self.autostart),
-            b(self.launch_on_open)
+            b(self.launch_on_open),
+            b(self.camera),
+            b(self.mic)
         )
     }
     fn path() -> PathBuf {
@@ -272,6 +279,31 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
     apply_prefs(o, cfg)
 }
 
+/// Turn a bridge on or off and remember it.
+pub fn set_bridge(o: &Orb, cfg: &mut Config, kind: Kind, on: bool) -> Result<(), String> {
+    if on { bridge::start(o, &cfg.machine, kind)? } else { bridge::stop(o, &cfg.machine, kind)? }
+    match kind {
+        Kind::Camera => cfg.camera = on,
+        Kind::Mic => cfg.mic = on,
+    }
+    cfg.save()
+}
+
+/// Bring back the bridges the user left on (the Mac side is gone after a logout, reboot or machine stop).
+pub fn resume_bridges(o: &Orb, cfg: &Config) -> Result<(), String> {
+    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic)] {
+        if on && !bridge::running(k) {
+            bridge::start(o, &cfg.machine, k)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn stop_machine(o: &Orb, machine: &str) -> Result<(), String> {
+    [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause); // no helper retrying against a stopped host
+    o.run(&["stop", machine]).map(drop)
+}
+
 pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     if !o.machine(machine)?.is_some_and(|m| m.state == "running") {
         o.run(&["start", machine])?;
@@ -280,7 +312,9 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if let Some(id) = find_window(o, machine) {
-            return o.run(&["apps", "show", &id.to_string()]).map(drop);
+            o.run(&["apps", "show", &id.to_string()])?;
+            let cfg = Config { machine: machine.into(), ..Config::load() };
+            return resume_bridges(o, &cfg).map_err(|e| format!("GNOME is open, but a camera/mic bridge did not resume: {e}"));
         }
         if Instant::now() > deadline {
             return Err("GNOME did not open a window within 90 s. If Fedora updated mutter, click Set up / Repair (it rebuilds the viewer). Log in the machine: /run/user/<uid>/gnomac-session.log".into());
@@ -326,8 +360,9 @@ mod tests {
 
     #[test]
     fn config_roundtrip() {
-        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\n");
-        assert_eq!(c, Config { machine: "desk-2".into(), extras: vec!["chrome".into(), "t3code".into()], immersive: true, keyboard_match: false, ..Config::default() });
+        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\nmic=1\n");
+        assert_eq!(c, Config { machine: "desk-2".into(), extras: vec!["chrome".into(), "t3code".into()], immersive: true, keyboard_match: false, mic: true, ..Config::default() });
+        assert_eq!(Config::parse(&c.to_text()), c);
         assert_eq!(Config::parse(&c.to_text()), c);
         assert_eq!(Config::parse("").machine, DEFAULT_MACHINE);
         assert_eq!(Config::parse("machine=rm -rf /").machine, DEFAULT_MACHINE);

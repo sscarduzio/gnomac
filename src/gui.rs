@@ -318,7 +318,7 @@ impl Controller {
             },
             act::REPAIR => work("Checking the setup", || setup_then(false)),
             act::CLOSE => with_orb!("Closing GNOME", |o, m| app::close_window(&o, &m).map(|_| "GNOME closed.".into())),
-            act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| o.run(&["stop", &m]).map(|_| "Machine stopped.".into())),
+            act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| app::stop_machine(&o, &m).map(|_| "Machine stopped.".into())),
             act::START_STOP => with_orb!("Starting the machine", |o, m| o.run(&["start", &m]).map(|_| "Machine started.".into())),
             act::DELETE => {
                 let text = format!("Everything inside '{m}' is lost: installed apps, settings and the Linux home, and its snapshots. Your Mac files are not touched.");
@@ -350,9 +350,11 @@ impl Controller {
             act::CAMERA | act::MIC => {
                 let k = if tag == act::CAMERA { Kind::Camera } else { Kind::Mic };
                 let on = if k == Kind::Camera { st.camera } else { st.mic };
-                with_orb!(if on { "Turning the bridge off" } else { "Turning the bridge on" }, |o, m| {
-                    if on { crate::bridge::stop(&o, &m, k) } else { crate::bridge::start(&o, &m, k) }
-                        .map(|_| if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for permission for CamBridge.".into() })
+                with_orb!(if on { "Turning the bridge off" } else { "Turning the bridge on" }, |o, _m| {
+                    let mut c = cfg();
+                    app::set_bridge(&o, &mut c, k, !on)?;
+                    shared(|s| s.cfg = Some(c));
+                    Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for permission for CamBridge.".into() })
                 })
             }
             act::IMMERSIVE | act::KEYBOARD | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
@@ -977,6 +979,16 @@ pub fn run() {
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     poller();
+    // bridges left on come back when the app opens (their LaunchAgents do not survive a logout or reboot)
+    std::thread::spawn(|| {
+        let c = cfg();
+        if (c.camera || c.mic) && let Some(o) = orb::detect_orb() && o.machine(&c.machine).ok().flatten().is_some_and(|m| m.state == "running") {
+            if let Err(e) = app::resume_bridges(&o, &c) {
+                shared(|s| s.message = format!("⚠️ Camera/mic bridge: {e}"));
+            }
+            REFRESH.store(true, Ordering::SeqCst);
+        }
+    });
     window.center();
     ctrl.redraw();
     ctrl.show();

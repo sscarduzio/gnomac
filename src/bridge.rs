@@ -22,6 +22,13 @@ impl Kind {
             Kind::Mic => "dev.gnomac.mic-bridge",
         }
     }
+    /// The standalone wl-iosurface scripts' LaunchAgent: same ports and guest units, so only one may run.
+    fn legacy_label(self) -> &'static str {
+        match self {
+            Kind::Camera => "local.wl-iosurface.cambridge",
+            Kind::Mic => "local.wl-iosurface.micbridge",
+        }
+    }
     fn unit(self) -> &'static str {
         match self {
             Kind::Camera => "mac-camera",
@@ -79,8 +86,12 @@ fn domain() -> String {
     format!("gui/{uid}")
 }
 
+fn loaded(label: &str) -> bool {
+    Command::new("/bin/launchctl").args(["print", &format!("{}/{label}", domain())]).output().is_ok_and(|o| o.status.success())
+}
+
 pub fn running(kind: Kind) -> bool {
-    Command::new("/bin/launchctl").args(["print", &format!("{}/{}", domain(), kind.label())]).output().is_ok_and(|o| o.status.success())
+    loaded(kind.label())
 }
 
 fn unload(kind: Kind) {
@@ -96,6 +107,9 @@ fn unload(kind: Kind) {
 
 pub fn start(orb: &Orb, machine: &str, kind: Kind) -> Result<(), String> {
     let helper = helper().ok_or("CamBridge helper not found (run the app from its .app bundle)")?;
+    if loaded(kind.legacy_label()) {
+        return Err(format!("another bridge ({}) is running on the same port: turn it off first", kind.legacy_label()));
+    }
     orb.script(machine, &format!("systemctl --user enable --now {}", kind.unit()), &mut |_| {})?;
     let dir = support_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
@@ -108,6 +122,11 @@ pub fn start(orb: &Orb, machine: &str, kind: Kind) -> Result<(), String> {
         return Err(format!("launchctl bootstrap: {}", String::from_utf8_lossy(&out.stderr).trim()));
     }
     Ok(())
+}
+
+/// Stops the Mac side only (machine stopping): the guest unit stays enabled, so `start` resumes it later.
+pub fn pause(kind: Kind) {
+    unload(kind);
 }
 
 pub fn stop(orb: &Orb, machine: &str, kind: Kind) -> Result<(), String> {

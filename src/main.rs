@@ -17,7 +17,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   snapshot [NAME] | snapshots | restore NAME
   export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
-  camera on|off | mic on|off
+  set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when GNOME opens
   set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off
 Machine name: saved setting (default 'gnome'); GNOMAC_MACHINE overrides it.";
 
@@ -83,7 +83,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["open"] => app::open_window(&orb()?, &cfg.machine)?,
         ["close"] => app::close_window(&orb()?, &cfg.machine)?,
         ["start"] => drop(orb()?.run(&["start", &cfg.machine])?),
-        ["stop"] => drop(orb()?.run(&["stop", &cfg.machine])?),
+        ["stop"] => app::stop_machine(&orb()?, &cfg.machine)?,
         ["snapshot", name @ ..] => {
             let mut v = vec!["snapshot", "create", cfg.machine.as_str()];
             v.extend(name.iter().copied());
@@ -93,10 +93,9 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["restore", name] => print!("{}", orb()?.run(&["snapshot", "restore", "-f", &cfg.machine, name])?),
         ["export"] => println!("{}", app::export(&orb()?, &cfg.machine)?.display()),
         ["delete"] => app::delete(&orb()?, &cfg.machine)?,
-        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] => {
+        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] | ["set", kind @ ("camera" | "mic"), onoff @ ("on" | "off")] => {
             let k = if *kind == "camera" { bridge::Kind::Camera } else { bridge::Kind::Mic };
-            let o = orb()?;
-            if *onoff == "on" { bridge::start(&o, &cfg.machine, k)? } else { bridge::stop(&o, &cfg.machine, k)? }
+            app::set_bridge(&orb()?, &mut cfg.clone(), k, *onoff == "on")?
         }
         ["set", key, onoff @ ("on" | "off")] => {
             let mut c = cfg.clone();

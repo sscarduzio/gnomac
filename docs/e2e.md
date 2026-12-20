@@ -46,6 +46,12 @@ The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![per
 - Mac side (CamBridge capture) and the camera: not run, because the first use shows macOS's camera/microphone
   permission prompt for "CamBridge", which is the user's click. Manual check: tick "Mac microphone" and
   "Mac camera" in the app, click Allow, then record in GNOME Sound settings / open Snapshot.
+- Same bridges, measured with the earlier standalone scripts (same helper and guest units): camera ~201 ms end to
+  end, Mac 6% / guest 9% CPU; microphone exactly 48 kHz, 322 ms acoustic round trip, Mac 4.6% / guest ~1% CPU.
+- On/off is saved (`camera=`/`mic=` in the settings file) and the Mac side is brought back when Gnomac opens or
+  GNOME launches; stopping the machine stops the Mac side; a running wl-iosurface bridge on the same port is
+  refused with a message. Checked: `set mic off` saves `mic=0` and disables the guest unit; `on` was not run here
+  (it shows the permission prompt).
 
 ## Bugs found by these runs and fixed
 | Bug | Effect | Fix |
