@@ -28,7 +28,7 @@ dmg)
   if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
     xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
     xcrun stapler staple "$DMG"
-    shasum -a 256 "$DMG" > "$DMG.sha256"
+    (cd dist && shasum -a 256 "${DMG#dist/}") > "$DMG.sha256"
   else
     echo "sign: no notarization secrets, DMG signed but not notarized"
   fi ;;

@@ -17,4 +17,4 @@ else
   cp -R "$APP" "$T/"; ln -s /Applications "$T/Applications"
   hdiutil create -quiet -volname "Gnomac $VER" -srcfolder "$T" -fs HFS+ -format UDZO "$DMG"
 fi
-shasum -a 256 "$DMG" | tee "$DMG.sha256"
+(cd dist && shasum -a 256 "${DMG#dist/}") | tee "$DMG.sha256"   # bare file name: shasum -c works next to the download
