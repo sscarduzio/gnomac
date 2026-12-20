@@ -1,0 +1,102 @@
+--- a/mdk/mdk-devkit.css	2026-12-20 17:13:48.836415582 +0100
++++ b/mdk/mdk-devkit.css	2026-12-20 17:13:48.845415614 +0100
+@@ -1,3 +1,10 @@
+ picture.monitor {
+   opacity: 1.0;
+ }
++
++/* Opaque title bar and window: full screen on OrbStack left the title bar strip see-through (the Mac windows
++ * behind showed through). Dark like GNOME's top bar. */
++window, headerbar {
++  background-color: #1d1d20;
++  color: #f2f2f2;
++}
+--- a/mdk/mdk-main-window.c	2026-12-20 17:13:48.836415582 +0100
++++ b/mdk/mdk-main-window.c	2026-12-20 17:13:48.844148651 +0100
+@@ -30,6 +30,7 @@
+   MdkWindow parent;
+ 
+   GMenu *launchers;
++  GtkMenuButton *gear_menu_button;
+ };
+ 
+ G_DEFINE_TYPE (MdkMainWindow, mdk_main_window, MDK_TYPE_WINDOW)
+@@ -88,6 +89,8 @@
+                                                "/ui/mdk-main-window.ui");
+   gtk_widget_class_bind_template_child (widget_class, MdkMainWindow,
+                                         launchers);
++  gtk_widget_class_bind_template_child (widget_class, MdkMainWindow,
++                                        gear_menu_button);
+ }
+ 
+ /* SIGUSR1 toggles full screen, so a host app can switch it without restarting the session. */
+@@ -104,6 +107,63 @@
+   return G_SOURCE_CONTINUE;
+ }
+ 
++/* Gnomac's menu in place of the devkit's: the Mac app (through OrbStack's `mac open`) and the session (through
++ * Gnomac's org.gnome.SessionManager stand-in, which shows the Shell's confirm dialog). */
++static void
++gnomac_open (GSimpleAction *action, GVariant *param, gpointer user_data)
++{
++  g_autofree char *url = g_strconcat ("gnomac://", g_variant_get_string (param, NULL), NULL);
++  const char *argv[] = { "/opt/orbstack-guest/bin/mac", "open", url, NULL };
++
++  g_spawn_async (NULL, (char **) argv, NULL, G_SPAWN_DEFAULT, NULL, NULL, NULL, NULL);
++}
++
++static void
++gnomac_session (GSimpleAction *action, GVariant *param, gpointer user_data)
++{
++  const char *method = g_variant_get_string (param, NULL);
++
++  g_autoptr (GDBusConnection) bus = g_bus_get_sync (G_BUS_TYPE_SESSION, NULL, NULL);
++
++  if (bus)
++    g_dbus_connection_call (bus,
++                          "org.gnome.SessionManager", "/org/gnome/SessionManager", "org.gnome.SessionManager",
++                          method, g_str_equal (method, "Logout") ? g_variant_new ("(u)", 0) : NULL,
++                          NULL, G_DBUS_CALL_FLAGS_NONE, -1, NULL, NULL, NULL);
++}
++
++static void
++gnomac_fullscreen (GSimpleAction *action, GVariant *param, gpointer user_data)
++{
++  toggle_fullscreen (user_data);
++}
++
++static void
++gnomac_menu (MdkMainWindow *main_window)
++{
++  const GActionEntry entries[] = {
++    { "open", gnomac_open, "s" },
++    { "session", gnomac_session, "s" },
++    { "fullscreen", gnomac_fullscreen },
++  };
++  g_autoptr (GSimpleActionGroup) group = g_simple_action_group_new ();
++  g_autoptr (GMenu) menu = g_menu_new ();
++  g_autoptr (GMenu) mac = g_menu_new ();
++  g_autoptr (GMenu) session = g_menu_new ();
++
++  g_action_map_add_action_entries (G_ACTION_MAP (group), entries, G_N_ELEMENTS (entries), main_window);
++  gtk_widget_insert_action_group (GTK_WIDGET (main_window), "gnomac", G_ACTION_GROUP (group));
++  g_menu_append (mac, "Gnomac Settings\u2026", "gnomac.open::settings");
++  g_menu_append (mac, "Toggle Full Screen (\u2303\u2325\u2318F)", "gnomac.fullscreen");
++  g_menu_append (mac, "Update System\u2026", "gnomac.open::update");
++  g_menu_append (session, "Log Out\u2026", "gnomac.session::Logout");
++  g_menu_append (session, "Restart\u2026", "gnomac.session::Reboot");
++  g_menu_append (session, "Power Off\u2026", "gnomac.session::Shutdown");
++  g_menu_append_section (menu, NULL, G_MENU_MODEL (mac));
++  g_menu_append_section (menu, NULL, G_MENU_MODEL (session));
++  gtk_menu_button_set_menu_model (main_window->gear_menu_button, G_MENU_MODEL (menu));
++}
++
+ static void
+ mdk_main_window_init (MdkMainWindow *main_window)
+ {
+@@ -115,4 +175,5 @@
+   if (g_strcmp0 (g_getenv ("MDK_FULLSCREEN"), "1") == 0)
+     gtk_window_fullscreen (GTK_WINDOW (main_window));
+   g_unix_signal_add (SIGUSR1, toggle_fullscreen, main_window);
++  gnomac_menu (main_window);
+ }

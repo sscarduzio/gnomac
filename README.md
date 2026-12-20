@@ -100,7 +100,8 @@ The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Su
 GNOME's power menu works: **Power Off** stops the machine (Gnomac shows it stopped), **Restart** reboots it and
 GNOME comes back by itself, **Log Out** closes GNOME and leaves the machine running. GNOME's own confirm dialog asks
 first; Suspend isn't offered. **Gnomac Settings** (in Activities, and a button in Quick Settings) brings Gnomac's
-window to the front on the Mac. Links work too, from GNOME or the Mac: `gnomac://settings`,
+window to the front on the Mac; so does the ☰ menu in the GNOME window's title bar, which also has Toggle Full
+Screen, Update System, Log Out, Restart and Power Off. Links work too, from GNOME or the Mac: `gnomac://settings`,
 `gnomac://settings/machine` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first).
 
 ### Where the machine comes from
