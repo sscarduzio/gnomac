@@ -67,3 +67,23 @@ The app: ![home](e2e/shots/app-page0.png) ![apps](e2e/shots/app-page1.png) ![per
 | A renamed viewer patch stayed in `/opt/gnomac/mdk` | both versions applied, viewer build failed | the assets step clears old `*.patch` files |
 | Viewer build failed once with no output | — | ERR traps name the failing command; `dnf download` retried |
 
+
+## Fedora 45 trial (2026-12-20, throwaway machines, since deleted)
+
+OrbStack's catalog stops at Fedora 44, so two routes were tried. Both ran the full setup and passed all 20 checks
+([route A](e2e/fedora45-route-a.txt), [route B](e2e/fedora45-route-b.txt)): GNOME 51.2, mutter-devkit 51.2, Mesa 26.3.2.
+
+| | Route A: in-place upgrade | Route B: imported image |
+|---|---|---|
+| How | clone a Fedora 44 Gnomac machine, `dnf --releasever=45 distro-sync --allowerasing`, restart | `fedora:45` Docker image + the catalog machine's 210 packages + OrbStack's `/etc` pieces (networkd `eth0.network`, `sudoers.d/orbstack`, LXC presets, `resolv.conf` → `/run/orbstack/resolv.conf`, user 501 in `orbstack`/`wheel`/`video`/`render`/`input`), packed as `_orbstack/v1/config.json` + `rootfs/`, `orbctl import` |
+| Worked | yes, 4 min upgrade | yes, after fixing three format details (hardlink and PAX paths, root ownership, DNS link) |
+| Viewer patches on mutter 51 | apply, viewer builds in 20 s | same |
+| GPU, sound, input (key helper), full-screen toggle | pass | pass |
+
+Fedora 45 needed one change, now in Gnomac for every release: GLib 2.90 checks connectivity through
+systemd-resolved, which OrbStack machines don't run, and reported "local only", so GNOME Software queued installs.
+The session now uses GLib's netlink monitor (`GIO_USE_NETWORK_MONITOR=netlink`). Also seen: after a mutter update,
+a session started before setup rebuilds the viewer keeps the stock viewer (no title, 0 Hz) until GNOME is reopened.
+
+With the uint8 Vulkan layer switched off, GNOME Shell drew its text on both Fedora 45 *and* Fedora 44, so OrbStack
+may have fixed orbstack/orbstack#2851. The layer stays until that is checked across apps.

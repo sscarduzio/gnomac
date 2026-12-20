@@ -1,0 +1,20 @@
+PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
+PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
+PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
+PASS sound: OrbStack card is the default sink: alsa_output.platform-orbsnd.stereo-fallback
+PASS sound: volume 100%: Volume: 1.00
+PASS sound: min quantum 2048: value:'2048'
+PASS sound: 1 s tone plays through PipeWire: pw-cat exit 0
+PASS trust: polkit allows dnf transactions without a prompt: pkcheck yes
+PASS trust: polkit allows other admin actions (timezone): pkcheck yes
+PASS trust: login keyring exists, no password: login.keyring default
+PASS trust: never locks, blanks or sleeps (locked system defaults): false/false false/false true/false uint32 0/false false/false 
+PASS updates: GNOME Software has no offline updates or upgrade banner: false/false false/false 
+PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
+PASS software: NetworkManager off: inactive
+PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS keys: overlay key is Option: Alt_L
+PASS files: Mac Home bookmark: file:///Users/me Mac Home
+PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
+PASS autostart: unit enabled + linger: enabled
+PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as sscarduzio via dnf5daemon, no sudo
