@@ -68,15 +68,26 @@ r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
 r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
 if [ "$DESK" = gnome ]; then
-ov() { DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive; }
-O1=$(ov); python3 - <<'PY'
-import os, socket, time
+gn() { DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session "$@"; }
+ov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive; }
+setov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null; sleep 1; }
+idle() { gn -d org.gnome.Mutter.IdleMonitor -o /org/gnome/Mutter/IdleMonitor/Core -m org.gnome.Mutter.IdleMonitor.GetIdletime | grep -oE '[0-9]+' | tail -1; }
+bridge_key() { python3 - "$@" <<'PY'   # no argument: only connect
+import os, socket, sys, time
 s = socket.create_connection(('127.0.0.1', 5602), 5)
 s.sendall(open(os.path.expanduser('~/.config/gnomac/bridge.token')).read().strip().encode() + b'\n'); assert s.recv(3) == b'ok\n'
-s.sendall(b'56 1\n'); time.sleep(.05); s.sendall(b'56 0\n'); time.sleep(.5)
+for k in sys.argv[1:]:
+    s.sendall(f'{k} 1\n'.encode()); time.sleep(.05); s.sendall(f'{k} 0\n'.encode())
+time.sleep(.3)
 PY
-sleep 1; O2=$(ov)
-r "keys: Option sent through the bridge toggles the overview" "[ -n '$O2' ] && [ '$O1' != '$O2' ]" "OverviewActive $O1 -> $O2"
+}
+sleep 3; bridge_key; I1=$(idle); bridge_key 56; I2=$(idle)
+r "keys: a key sent through the bridge reaches GNOME" "[ '${I1:-0}' -ge 3000 ] && [ '${I2:-99999}' -lt 2000 ]" "GNOME's idle time $I1 ms (connected, no key) -> $I2 ms (key)"
+# The overview only opens and closes while frames are drawn: not while the Mac's screen sleeps
+setov false; O0=$(ov); setov true; O1=$(ov); setov false
+if [ "$O0" != "$O1" ]; then
+  O1=$(ov); bridge_key 56; sleep 1; O2=$(ov); r "keys: Option toggles the overview" "[ '$O1' != '$O2' ]" "OverviewActive $O1 -> $O2"
+else echo "SKIP keys: Option toggles the overview: GNOME draws no frames (is the Mac's screen asleep?)"; fi
 r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
 fi
 if [ "$DESK" = gnome ]; then

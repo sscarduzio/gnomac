@@ -1,0 +1,127 @@
+== 2026-12-21 23:33:48 Gnomac e2e on 'gnomac-kde-e2e' (Version: 2.3.0 (2030000))
+== 0. delete old 'gnomac-kde-e2e'
+  -> exit 0 in 5 s
+== 1. setup from zero
+[   6s] 1/13 Installing KDE Plasma desktop packages
+[ 248s] 2/13 Copying setup files into the machine
+[ 249s] 3/13 Building the GPU text fix (Vulkan layer)
+[ 249s] 4/13 Building the key helper (Cmd as Super)
+[ 249s] 5/13 Trusting the Mac user: no Linux password prompts
+[ 249s] 6/13 Turning off NetworkManager (apps see the network as online)
+[ 250s] 7/13 Setting up Flathub with GPU drivers
+[ 250s] 8/13 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine
+[ 251s] 9/13 Audio: larger buffers, volume at 100%, rtkit fix
+[ 251s] 10/13 Files: Mac Downloads, Documents and Home
+[ 251s] 11/13 Installing the KDE Plasma autostart unit
+[ 251s] 12/13 Installing Google Chrome
+[ 289s] 13/13 Installing T3 Code
+[ 328s] setup complete
+  -> exit 0 in 329 s
+== 2. setup again (must be all '(done)')
+[   0s] 1/13 Installing KDE Plasma desktop packages (done)
+[   0s] 2/13 Copying setup files into the machine (done)
+[   0s] 3/13 Building the GPU text fix (Vulkan layer) (done)
+[   0s] 4/13 Building the key helper (Cmd as Super) (done)
+[   0s] 5/13 Trusting the Mac user: no Linux password prompts (done)
+[   0s] 6/13 Turning off NetworkManager (apps see the network as online) (done)
+[   0s] 7/13 Setting up Flathub with GPU drivers (done)
+[   0s] 8/13 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine (done)
+[   0s] 9/13 Audio: larger buffers, volume at 100%, rtkit fix (done)
+[   0s] 10/13 Files: Mac Downloads, Documents and Home (done)
+[   1s] 11/13 Installing the KDE Plasma autostart unit (done)
+[   1s] 12/13 Installing Google Chrome (done)
+[   1s] 13/13 Installing T3 Code (done)
+[   1s] setup complete
+  -> exit 0 in 0 s
+== 3. open the desktop
+  -> exit 0 in 3 s
+== 3b. close + reopen (session must really stop)
+  -> exit 0 in 15 s
+  PASS window gone
+  -> exit 0 in 3 s
+  screenshot target/e2e/shots/gnomac-kde-e2e-kde.png
+== 4. checks inside the machine
+desktop: kde, shell pid: 5240
+PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
+PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
+PASS gpu: 8-bit index draws work with the uint8 layer: 0 failing draws
+PASS gpu: OrbStack's uint8 bug still there (layer still needed): 2 failing draws without the layer; 0 would mean OrbStack fixed it
+PASS sound: OrbStack card is the default sink: alsa_output.platform-orbsnd.stereo-fallback
+PASS sound: volume 100%: Volume: 1.00
+PASS sound: min quantum 2048: value:'2048'
+PASS sound: 1 s tone plays through PipeWire: pw-cat exit 0
+PASS trust: polkit allows other admin actions (timezone): pkcheck yes
+PASS trust: login keyring exists, no password: login.keyring default
+PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
+PASS software: NetworkManager off: inactive
+PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
+PASS autostart: unit enabled + linger: enabled
+PASS kwin: composites on the GPU: zink Vulkan 1.4(Virtio-GPU Venus (OrbStack GPU) (MESA_VENUS))
+PASS kwin: Retina scale 2: Geometry: 0,0,1800x1130 Scale: 2 Refresh Rate: 60000 
+PASS session: Plasma runs under gnomac-session: units active
+PASS session: apps started by systemd or D-Bus open inside Plasma: WAYLAND_DISPLAY=wayland-1
+PASS no lock, dim, blank or sleep (fixed in /etc/xdg): Autolock, TurnOffDisplayWhenIdle, AutoSuspendAction
+PASS no lock: a user setting can't turn it back on: immutable
+PASS no lock: even an app asking for it gets none: no kscreenlocker_greet after Lock
+PASS power: Shut Down / Restart go to Gnomac's stand-in: /usr/bin/python3 /opt/gnomac/kde/shutdown.py
+PASS secrets: KWallet off, passwordless keyring answers: login keyring unlocks without a prompt
+PASS portal: Plasma's, not OrbStack's settings-only one: /usr/libexec/xdg-desktop-portal --replace
+PASS software: non-root RPM install through PackageKit (Discover's path): me, no sudo
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+PASS files: every common type has its own app, not Chrome: image/jpeg=org.kde.gwenview.desktop image/png=org.kde.gwenview.desktop image/webp=org.kde.gwenview.desktop application/pdf=org.kde.okular.desktop video/mp4=org.kde.haruna.desktop application/zip=org.kde.ark.desktop text/plain=org.kde.kate.desktop inode/directory=org.kde.dolphin.desktop 
+PASS files: a JPG opens in Gwenview: kioclient exec (what a double click does)
+PASS files: Mac Home in Dolphin's places: user-places.xbel
+PASS settings: Gnomac Settings launcher: gnomac-settings.desktop
+PASS prefs: dark style, live (apps are told): portal color-scheme v u 1
+PASS prefs: large text: Noto Sans,12.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+PASS prefs: keyboard layout de(mac), live: a(sss) 1 "de" "" "German (Macintosh)"
+PASS keys: typed through the bridge, German layout: KEY_Y KEY_H Shift+KEY_A -> 'zhA'
+PASS keys: same keys after switching to US, live: -> 'yhA'
+PASS prefs: back to light and normal text: v u 2
+PASS keys: a tap of Option opens the launcher: KEY_LEFTALT
+PASS keys: a tap of Cmd (Super) opens the launcher: KEY_LEFTMETA
+PASS keys: Super+E opens Dolphin: dolphin pid 6556
+PASS clipboard: wl-copy / wl-paste inside Plasma: round trip
+PASS bridges: a wrong token is refused: camera and mic ports
+PASS bridges: camera frames reach a PipeWire app: white frames, mean luma 251
+PASS bridges: mic sound reaches an app: 440 Hz tone, rms 8485
+PASS flatpak: an app renders with the Venus driver: /usr/lib/aarch64-linux-gnu/GL/host/lib/libvulkan_virtio.so /dev/dri/renderD128  pid 7377
+PASS chrome: opens, GPU process on Venus, no keyring dialog: Chrome/159.0.8154.112 gpu pid 7520
+PASS smooth: apps animate at the display's full rate: 49 fps on a 48 Hz display
+PASS crashes: none this boot: 
+e2e-verify: 0 check(s) failed
+  -> exit 0 (checks)
+== 4b. clipboard, both ways
+PASS clipboard: bridge connected
+PASS clipboard: Mac -> Plasma, Unicode and line breaks
+PASS clipboard: Plasma -> Mac, Unicode
+PASS clipboard: Mac -> Plasma, 2 MB of text
+PASS clipboard: Plasma -> Mac, 2 MB of text
+PASS clipboard: Mac -> Plasma, an image (TIFF arrives as PNG, same size)
+PASS clipboard: Plasma -> Mac, a PNG
+PASS clipboard: a copy marked org.nspasteboard.ConcealedType stays on the Mac
+PASS clipboard: a copy marked org.nspasteboard.TransientType stays on the Mac
+PASS clipboard: a copy marked secret in Plasma stays in Linux
+PASS clipboard: no echo: the Mac's clipboard is left alone afterwards
+PASS clipboard: nothing copied shows up in the logs
+== 5. machine restart: the desktop autostarts
+  window back after 7 s
+== 6. status
+orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
+machine: gnomac-kde-e2e running (fedora 45, KDE Plasma), 6.5 GiB on disk
+setup: 13/13 steps current
+window: true
+camera bridge: true
+mic bridge: true (setting; the Gnomac app does the capture)
+== 7. Restart from Plasma: the machine reboots and Plasma comes back
+  PASS Restart: rebooted, window back
+== 8. Shut Down from Plasma stops the machine
+  PASS Shut Down: machine stopped

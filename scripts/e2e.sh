@@ -49,5 +49,5 @@ fi
 LOG=$OUT/$M-run.txt
 BAD=$(grep -cE '^ *FAIL|-> exit [1-9]' "$LOG")
 echo "== summary: $(grep -cE '^ *PASS' "$LOG") passed, $BAD failed (log: $LOG)"
-grep -E '^ *FAIL|-> exit [1-9]' "$LOG"
+grep -E '^ *(FAIL|SKIP)|-> exit [1-9]' "$LOG"
 [ "$BAD" = 0 ]

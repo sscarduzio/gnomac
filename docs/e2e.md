@@ -100,3 +100,12 @@ With the uint8 Vulkan layer switched off, GNOME Shell's overview still showed it
 screen just didn't hit an 8-bit index draw: `scripts/idx8.c` (drawing with `GL_UNSIGNED_BYTE` indices) still gets
 nothing without the layer, so orbstack/orbstack#2851 is not fixed and the layer stays. e2e now runs idx8 with and
 without the layer, so a fix in OrbStack shows up as a failing "bug still there" check.
+
+## KDE Plasma (2026-12-21, throwaway machine `gnomac-kde-e2e`)
+`GNOMAC_DESKTOP=kde scripts/e2e.sh`, from zero: **62 passed, 0 failed** ([log](e2e/kde-run.txt)). Setup took 329 s with
+Chrome and T3 Code. Besides the checks GNOME has, it covers the clipboard both ways (`scripts/e2e-clip.sh`, on a private
+pasteboard), a JPG opening in Gwenview, frame rate, no lock screen, and Restart and Shut Down from Plasma.
+
+![KDE Plasma in Gnomac](e2e/kde-plasma.png)
+
+The frame-rate check, and GNOME's "Option toggles the overview" (skipped otherwise), need the Mac's screen awake.
