@@ -31,7 +31,11 @@ right-click → Open also works); after that it opens normally. With Homebrew yo
 Open `Gnomac.app` and click **Set Up GNOME** (about 3–10 minutes the first time, mostly package downloads), then
 **Launch GNOME**. A menu-bar item launches and closes GNOME and toggles the bridges.
 
-![Gnomac](docs/e2e/shots/app-page0.png)
+![Gnomac](docs/screenshots/settings-home.png)
+
+**[User guide with screenshots of every page →](docs/guide.md)**
+
+![GNOME on the Mac](docs/screenshots/gnome-desktop.png)
 
 In GNOME: tap **Option** for the overview (OrbStack never passes Cmd alone to Linux); ⌘+key arrives as Ctrl+key.
 Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux files are at `~/OrbStack/<machine>` on the Mac.
@@ -163,11 +167,13 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
   plus a "Mac Home" bookmark.
 
 ### After updating Gnomac
-A new Gnomac version may change setup. Existing machines are **not** changed automatically: Settings → Machine shows
-"*n* of *m* setup steps current" when something is pending. **Repair** (or `gnomac setup`) brings the machine up to
-date, and **Update System** does it too after updating packages. Only the steps that changed run (each step records
-a version plus a hash of the files it uses), usually in seconds; then close and reopen GNOME (or Log Out) so the
-session picks up the change.
+A new Gnomac version may change setup. When Gnomac opens and the running machine was set up by an older version, it
+asks once per launch whether to update it: **Update Now** runs only the steps that changed (each step records a
+version plus a hash of the files it uses), usually in seconds, then restarts GNOME if it was open; **Later** leaves the
+machine as it is. Settings → Machine shows "*n* of *m* setup steps current"; **Repair** (or `gnomac setup`) and
+**Update System** bring it up to date any time (after `gnomac setup`, close and reopen GNOME).
+
+<img src="docs/screenshots/setup-upgrade-prompt.png" alt="Update the GNOME machine prompt" width="260">
 
 ## Build
 ```bash

@@ -29,6 +29,8 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared { cfg: None, status: None, busy: None, progress: None, message: String::new() });
 static REFRESH: AtomicBool = AtomicBool::new(true);
+/// Asked this run whether to bring an older machine's setup up to date (once per launch; Repair stays available).
+static UPGRADE_ASKED: AtomicBool = AtomicBool::new(false);
 /// Set once Full Disk Access shows up after the guided flow: the tick reopens that import.
 static ACCESS_READY: AtomicIsize = AtomicIsize::new(0); // the import (act tag) to reopen
 
@@ -231,6 +233,7 @@ define_class!(
                 self.show();
                 self.handle(tag);
             }
+            self.offer_setup_upgrade();
             self.redraw();
         }
     }
@@ -369,6 +372,46 @@ impl Controller {
             style(b, &fill, 8.0, false);
             l.setTextColor(Some(&text));
         }
+    }
+
+    /// A newer Gnomac changed setup and the running machine was set up by an older one (some steps current, not
+    /// all): ask once per launch, then run only the changed steps and restart GNOME if it was open.
+    fn offer_setup_upgrade(&self) {
+        if UPGRADE_ASKED.load(Ordering::SeqCst) {
+            return;
+        }
+        let (st, busy) = shared(|s| (s.status.clone(), s.busy.is_some()));
+        let Some(st) = st else { return };
+        let Some((done, total)) = st.setup else { return };
+        if busy || !st.running() || done == 0 || done == total {
+            return;
+        }
+        UPGRADE_ASKED.store(true, Ordering::SeqCst);
+        self.show();
+        let a = NSAlert::new(self.mtm());
+        a.setMessageText(&ns("Update the GNOME machine for this version of Gnomac?"));
+        a.setInformativeText(&ns(&format!(
+            "This version of Gnomac changes how the machine \"{}\" is set up ({done} of {total} setup steps are current). \
+             Updating runs only the changed steps, usually in seconds. If GNOME is open, it then restarts: save your \
+             work in open apps first.\n\nLater: Gnomac asks again next time, or use Repair in Settings → Machine.",
+            cfg().machine
+        )));
+        a.addButtonWithTitle(&ns("Update Now"));
+        a.addButtonWithTitle(&ns("Later"));
+        if a.runModal() != NSAlertFirstButtonReturn {
+            log("setup upgrade: later");
+            return;
+        }
+        let reopen = st.window;
+        work("Updating the machine's setup", move || {
+            let r = setup_then(false)?;
+            if reopen {
+                let (o, m) = (app::require(orb::detect_orb())?, cfg().machine);
+                app::close_window(&o, &m)?;
+                app::open_window(&o, &m)?;
+            }
+            Ok(r)
+        });
     }
 
     fn handle(&self, tag: isize) {
