@@ -75,10 +75,8 @@ pub fn await_ack(s: &mut std::net::TcpStream) -> Result<(), String> {
 /// Connect to a bridge service in the machine: token sent, "ok" received.
 pub fn dial(machine: &str, port: u16, token: &str) -> Result<std::net::TcpStream, String> {
     use std::io::Write;
-    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), port))
-        .map_err(|e| e.to_string())?
-        .next()
-        .ok_or("no address")?;
+    let addr =
+        std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), port)).map_err(|e| e.to_string())?.next().ok_or("no address")?;
     let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
     s.set_nodelay(true).ok();
     writeln!(s, "{token}").map_err(|e| e.to_string())?;
