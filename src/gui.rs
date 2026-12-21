@@ -12,7 +12,6 @@ use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_clas
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::RefCell;
-use std::io::Write;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::Duration;
@@ -45,11 +44,7 @@ fn cfg() -> Config {
     Config::load() // always from disk: `gnomac set` in a terminal changes it too
 }
 
-fn log(line: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(app::log_path()) {
-        let _ = writeln!(f, "{line}");
-    }
-}
+use app::log;
 
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
 fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
@@ -108,7 +103,7 @@ fn poller() {
 
 /// Setup with progress shown in the hero card.
 fn setup_then(open: bool) -> Result<String, String> {
-    let o = app::require(orb::detect_orb())?;
+    let o = orb::require()?;
     let c = cfg();
     app::setup(&o, &c, &mut |ev| match ev {
         provision::Event::Step { index, total, title, skipped } => {
@@ -318,12 +313,10 @@ fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
     ) {
         return;
     }
-    if let Some(app) =
-        std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.to_path_buf())).filter(|p| p.extension().is_some_and(|x| x == "app"))
-    {
-        let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(app).status();
+    if let Some(app) = app::bundle_path() {
+        app::open([std::ffi::OsStr::new("-R"), app.as_os_str()]);
     }
-    let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").status();
+    app::open(["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"]);
     std::thread::spawn(move || {
         for _ in 0..600 {
             std::thread::sleep(Duration::from_secs(1));
@@ -414,7 +407,7 @@ impl Controller {
         work("Updating the machine's setup", move || {
             let r = setup_then(false)?;
             if reopen {
-                let (o, m) = (app::require(orb::detect_orb())?, cfg().machine);
+                let (o, m) = (orb::require()?, cfg().machine);
                 app::close_window(&o, &m)?;
                 app::open_window(&o, &m)?;
             }
@@ -441,12 +434,12 @@ impl Controller {
                 Some(Detect::Ready { .. }) if st.set_up() => with_orb!("Opening GNOME", |o, m| app::open_window(&o, &m).map(|_| String::new())),
                 Some(Detect::Ready { .. }) => work("Setting up GNOME", || setup_then(true)),
                 _ => {
-                    let _ = std::process::Command::new("/usr/bin/open").arg(orb::DOWNLOAD_URL).spawn();
+                    app::open([orb::DOWNLOAD_URL]);
                 }
             },
             act::REPAIR => work("Checking the setup", || setup_then(false)),
             act::UPDATE => work("Updating the system", || {
-                let o = app::require(orb::detect_orb())?;
+                let o = orb::require()?;
                 app::update(&o, &cfg(), &mut |ev| match ev {
                     provision::Event::Step { index, total, title, .. } => {
                         shared(|s| s.message = format!("Updating, then checking setup {} of {total}: {title}", index + 1))
@@ -544,12 +537,12 @@ impl Controller {
                     with_orb!("Deleting the machine", |o, m| app::delete(&o, &m).map(|_| "Machine deleted.".into()));
                 }
             }
-            act::FINDER => app::open_path(&orb::mac_dir_of(&m)),
+            act::FINDER => app::open([orb::mac_dir_of(&m)]),
             act::DOWNLOAD => {
-                let _ = std::process::Command::new("/usr/bin/open").arg(app::RELEASES).spawn();
+                app::open([app::RELEASES]);
             }
             act::LOG => {
-                let _ = std::process::Command::new("/usr/bin/open").args(["-a", "Console"]).arg(app::log_path()).spawn();
+                app::open([std::ffi::OsStr::new("-a"), "Console".as_ref(), app::log_path().as_os_str()]);
             }
             act::SNAPSHOT => with_orb!("Taking a snapshot", |o, m| o.run(&["snapshot", "create", &m]).map(|_| "Snapshot taken.".into())),
             act::RESTORE => {
@@ -569,7 +562,7 @@ impl Controller {
             }
             act::EXPORT => with_orb!("Exporting a full backup (the machine pauses meanwhile)", |o, m| {
                 let f = app::export(&o, &m)?;
-                app::open_path(&app::backup_dir());
+                app::open([app::backup_dir()]);
                 Ok(format!("Backup written: {}", f.display()))
             }),
             act::CAMERA | act::MIC => {
@@ -684,7 +677,9 @@ impl Controller {
             match &st.orb {
                 None => "Checking for OrbStack…".into(),
                 Some(Detect::NotInstalled) => "Needs OrbStack, the free Linux runtime for Macs. Install it, open it once, and come back.".into(),
-                Some(Detect::TooOld(v)) => format!("OrbStack {v} is too old: 2.3.0 or newer adds the GPU and Linux windows. Update it from its menu."),
+                Some(Detect::TooOld(v)) => {
+                    format!("OrbStack {v} is too old: {} or newer adds the GPU and Linux windows. Update it from its menu.", orb::min_version())
+                }
                 Some(Detect::NoCli) => "OrbStack's command-line tool is missing: reinstall OrbStack.".into(),
                 Some(Detect::Ready { .. }) if st.window => "GNOME is open".into(),
                 Some(Detect::Ready { .. }) if !exists => "Not set up yet: one click installs GNOME (about 5–10 minutes)".into(),
@@ -780,7 +775,9 @@ impl Controller {
         for (k, sw) in &ui.switches {
             sw.setState(if on(*k) { NSControlStateValueOn } else { NSControlStateValueOff });
             let bridge = *k == act::CAMERA || *k == act::MIC;
-            sw.setEnabled(idle && (*k == act::LOGIN || *k == pref("launch_on_open") || *k == pref("update_check") || ready) && (!bridge || (running && set_up)));
+            sw.setEnabled(
+                idle && (*k == act::LOGIN || *k == pref("launch_on_open") || *k == pref("update_check") || ready) && (!bridge || (running && set_up)),
+            );
         }
         for (k, b) in &ui.buttons {
             let en = match *k {

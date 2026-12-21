@@ -30,12 +30,8 @@ pub fn version_ok(s: &str) -> bool {
     parse_version(s).is_some_and(|v| v >= MIN_VERSION)
 }
 
-fn home() -> PathBuf {
-    PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-}
-
 pub fn detect() -> Detect {
-    let apps = [PathBuf::from("/Applications/OrbStack.app"), home().join("Applications/OrbStack.app")];
+    let apps = [PathBuf::from("/Applications/OrbStack.app"), PathBuf::from(crate::app::mac_home()).join("Applications/OrbStack.app")];
     let Some(app) = apps.iter().find(|p| p.is_dir()) else { return Detect::NotInstalled };
     let version = Command::new("/usr/bin/plutil")
         .args(["-extract", "CFBundleShortVersionString", "raw", "-o", "-"])
@@ -209,13 +205,28 @@ pub fn output_within(cmd: &mut Command, limit: Duration) -> Result<Output, Strin
     Ok(Output { status, stdout: o.join().unwrap_or_default(), stderr: e.join().unwrap_or_default() })
 }
 
-fn ok(out: Output, what: &str) -> Result<String, String> {
+/// stdout of a finished command, or "<what>: <its stderr>".
+pub fn ok(out: Output, what: &str) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
     } else {
         let err = String::from_utf8_lossy(&out.stderr);
         Err(format!("{what}: {}", error_text(&err)))
     }
+}
+
+/// Run a command to completion (its own stdin/stdout settings kept): stdout, or "<what>: <its stderr>".
+pub fn run_cmd(cmd: &mut Command, what: &str) -> Result<String, String> {
+    ok(cmd.output().map_err(|e| format!("{what}: {e}"))?, what)
+}
+
+/// The OrbStack CLI, or why Gnomac can't use it.
+pub fn require() -> Result<Orb, String> {
+    detect_orb().ok_or_else(|| format!("OrbStack {} or newer is needed: {DOWNLOAD_URL}", min_version()))
+}
+
+pub fn min_version() -> String {
+    format!("{}.{}.{}", MIN_VERSION.0, MIN_VERSION.1, MIN_VERSION.2)
 }
 
 impl Orb {
@@ -319,7 +330,7 @@ impl Orb {
 }
 
 pub fn mac_dir_of(machine: &str) -> PathBuf {
-    home().join("OrbStack").join(machine)
+    PathBuf::from(crate::app::mac_home()).join("OrbStack").join(machine)
 }
 
 #[cfg(test)]

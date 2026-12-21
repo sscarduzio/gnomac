@@ -131,13 +131,7 @@ fn chrome_dir() -> PathBuf {
 
 /// (folder, name) of each Mac Chrome profile, from Chrome's Local State. Empty when Chrome was never run here.
 pub fn profiles() -> Result<Vec<(String, String)>, String> {
-    let state = match std::fs::read_to_string(chrome_dir().join("Local State")) {
-        Ok(s) => s,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        // macOS guards other apps' data: EPERM until the user allows Gnomac.
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(BLOCKED.into()),
-        Err(e) => return Err(e.to_string()),
-    };
+    let state = mac_read(std::fs::read_to_string(chrome_dir().join("Local State")))?.unwrap_or_default();
     let v: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
     let mut p: Vec<_> =
         v["profile"]["info_cache"].as_object().into_iter().flatten().map(|(dir, i)| (dir.clone(), i["name"].as_str().unwrap_or(dir).to_string())).collect();
@@ -145,15 +139,22 @@ pub fn profiles() -> Result<Vec<(String, String)>, String> {
     Ok(p)
 }
 
+/// Reading another app's data on the Mac: missing is None; EPERM (macOS guards it until the user gives Gnomac
+/// Full Disk Access) says how to allow it.
+pub fn mac_read<T>(r: std::io::Result<T>) -> Result<Option<T>, String> {
+    match r {
+        Ok(v) => Ok(Some(v)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => Err(BLOCKED.into()),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
 pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data: turn Gnomac on in System Settings → Privacy & Security → \
     Full Disk Access (Import… in the app opens it for you), then try again.";
 
 fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
-    let o = Command::new("/usr/bin/sqlite3").arg(db).arg(sql).output().map_err(|e| e.to_string())?;
-    if !o.status.success() {
-        return Err(format!("{}: {}", db.display(), String::from_utf8_lossy(&o.stderr).trim()));
-    }
-    Ok(String::from_utf8_lossy(&o.stdout).into_owned())
+    crate::orb::run_cmd(Command::new("/usr/bin/sqlite3").arg(db).arg(sql), &db.display().to_string())
 }
 
 /// A consistent copy of a Chrome database that Chrome may have open: the file plus its journal, then folded together.

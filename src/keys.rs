@@ -511,7 +511,7 @@ pub mod tap {
         }
         std::thread::spawn(move || {
             let r = (|| -> Result<TcpStream, String> {
-                let o = app::require(orb::detect_orb())?;
+                let o = orb::require()?;
                 let token = crate::bridge::token(&o, &machine)?;
                 let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), PORT))
                     .map_err(|e| e.to_string())?

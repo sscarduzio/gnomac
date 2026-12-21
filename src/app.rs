@@ -177,8 +177,7 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
     if !on {
         return std::fs::remove_file(login_plist()).or_else(|e| if e.kind() == std::io::ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) });
     }
-    let exe = std::env::current_exe().map_err(|e| e.to_string())?;
-    let bundle = exe.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).ok_or("run Gnomac from its .app bundle to open it at login")?;
+    let bundle = bundle_path().ok_or("run Gnomac from its .app bundle to open it at login")?;
     let p = format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -289,10 +288,6 @@ pub fn status(cfg: &Config, probe: bool) -> Status {
 /// Only our titled window counts: the stock viewer's "Mutter Development Kit" could be another machine's.
 pub fn find_window(o: &Orb, machine: &str) -> Option<u64> {
     o.window_ids(&window_title(machine)).ok()?.into_iter().next()
-}
-
-pub fn require(o: Option<Orb>) -> Result<Orb, String> {
-    o.ok_or_else(|| format!("OrbStack {}.{}.{} or newer is needed: {}", orb::MIN_VERSION.0, orb::MIN_VERSION.1, orb::MIN_VERSION.2, orb::DOWNLOAD_URL))
 }
 
 /// Create the machine if needed, then provision it. `on` gets progress events.
@@ -505,8 +500,22 @@ pub fn available_update() -> Option<String> {
     newer(&tag, env!("CARGO_PKG_VERSION")).then(|| tag.trim_start_matches('v').to_string())
 }
 
-pub fn open_path(p: &std::path::Path) {
-    let _ = Command::new("/usr/bin/open").arg(p).spawn();
+/// `open` with these arguments (a path, a URL, `-R <path>`, ...). Errors are ignored: nothing to do about them.
+pub fn open<S: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = S>) {
+    let _ = Command::new("/usr/bin/open").args(args).status();
+}
+
+/// Gnomac.app, when running from it.
+pub fn bundle_path() -> Option<PathBuf> {
+    std::env::current_exe().ok()?.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(PathBuf::from)
+}
+
+/// One line in ~/Library/Logs/gnomac.log.
+pub fn log(line: &str) {
+    use std::io::Write;
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_path()) {
+        let _ = writeln!(f, "{line}");
+    }
 }
 
 #[cfg(test)]

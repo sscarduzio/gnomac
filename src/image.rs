@@ -50,14 +50,7 @@ fn docker(o: &Orb) -> PathBuf {
     o.bin.parent().and_then(|p| p.parent()).map(|p| p.join("xbin/docker")).unwrap_or_else(|| "docker".into())
 }
 
-fn sh(cmd: &mut Command, what: &str) -> Result<String, String> {
-    let out = cmd.output().map_err(|e| format!("{what}: {e}"))?;
-    if !out.status.success() {
-        let err = String::from_utf8_lossy(&out.stderr);
-        return Err(format!("{what} failed: {}", err.lines().last().unwrap_or("").trim()));
-    }
-    Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-}
+use crate::orb::run_cmd as sh;
 
 fn ulid_like() -> String {
     let mut b = [0u8; 26];

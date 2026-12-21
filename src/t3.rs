@@ -229,12 +229,7 @@ type Json = serde_json::Map<String, serde_json::Value>;
 
 /// The T3 keys in one LevelDB folder (key -> text), and when that folder last changed.
 fn read_db(dir: &Path) -> Result<Option<(std::time::SystemTime, Kv)>, String> {
-    let rd = match std::fs::read_dir(dir) {
-        Ok(r) => r,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => return Err(crate::chrome::BLOCKED.into()),
-        Err(e) => return Err(e.to_string()),
-    };
+    let Some(rd) = crate::chrome::mac_read(std::fs::read_dir(dir))? else { return Ok(None) };
     let (mut best, mut newest) = (Hit::new(), std::time::UNIX_EPOCH);
     for e in rd.flatten() {
         let p = e.path();

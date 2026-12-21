@@ -10,7 +10,6 @@ mod provision;
 mod t3;
 
 use app::Config;
-use std::io::Write;
 
 const USAGE: &str = "gnomac: a GNOME desktop on your Mac, run by OrbStack.
 
@@ -44,17 +43,11 @@ fn main() {
     }
 }
 
-fn log_line(line: &str) {
-    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(app::log_path()) {
-        let _ = writeln!(f, "{line}");
-    }
-}
-
 fn cli(args: &[String]) -> Result<(), String> {
     let mut cfg = Config::load();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
     let st = || app::status(&cfg, true);
-    let orb = || app::require(orb::detect_orb());
+    let orb = || orb::require();
     match a.as_slice() {
         ["status"] => {
             let s = st();
@@ -81,16 +74,16 @@ fn cli(args: &[String]) -> Result<(), String> {
                 cfg.save()?;
             }
             let t0 = std::time::Instant::now();
-            log_line(&format!("== setup '{}' extras={:?}", cfg.machine, cfg.extras));
+            app::log(&format!("== setup '{}' extras={:?}", cfg.machine, cfg.extras));
             let r = app::setup(&orb()?, &cfg, &mut |ev| match ev {
                 provision::Event::Step { index, total, title, skipped } => {
                     let msg = format!("[{:>4.0}s] {}/{} {}{}", t0.elapsed().as_secs_f64(), index + 1, total, title, if skipped { " (done)" } else { "" });
                     println!("{msg}");
-                    log_line(&msg);
+                    app::log(&msg);
                 }
-                provision::Event::Line(l) => log_line(l),
+                provision::Event::Line(l) => app::log(l),
             });
-            log_line(&format!("== setup result: {r:?}"));
+            app::log(&format!("== setup result: {r:?}"));
             r?;
             println!("[{:>4.0}s] setup complete", t0.elapsed().as_secs_f64());
         }
