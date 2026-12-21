@@ -1,29 +1,34 @@
-# End-to-end test, 2026-12-20
+# End-to-end test, 2026-12-21 (Gnomac 0.1.5+, after the honest-harness change)
 
 Host: M1 Max, macOS 27, OrbStack 2.3.0. Machine `gnomac-e2e`, created from zero by the run.
 Reproduce: `./scripts/bundle.sh && scripts/e2e.sh gnomac-e2e` (it **deletes** the named machine first).
 Only the in-machine checks, on an existing machine (nothing deleted): `orbctl run -m <machine> bash -c "GNOMAC_REPO=$PWD bash scripts/e2e-verify.sh"`.
 `GNOMAC_REPO` is required: without it the GPU and RPM-install checks can't find their helpers and report false FAILs.
-Full log: [e2e/gnomac-e2e-run.txt](e2e/gnomac-e2e-run.txt).
+Full log: [e2e/gnomac-e2e-run.txt](e2e/gnomac-e2e-run.txt). `scripts/e2e.sh` writes to `target/e2e/` and exits
+non-zero on any failed step or check; curated results are copied here by hand. The machine is deleted afterwards.
 
-## Timings (release-candidate run from zero, 12:34, on the current code)
+## Timings (run from zero, 18:28, Fedora 45, extras Chrome and T3 Code)
 | Step | Time |
 |---|---|
-| Delete old machine, create Fedora 44 machine | ~5 s |
-| Install GNOME desktop packages (dnf) | 115 s (network-bound: 286–508 s in earlier runs) |
-| Install build tools | 24 s |
+| Create the Fedora 45 machine | 5 s |
+| Install GNOME desktop packages (dnf) | 114 s (network-bound) |
+| Install build tools | 30 s |
 | Copy assets, build Vulkan layer | 1 s |
-| Build patched viewer from Fedora's mutter SRPM | 23 s |
+| Build patched viewer from Fedora's mutter SRPM | 15 s |
 | All other steps | 2 s |
-| **Setup total** | **168 s** |
+| Optional extras: Google Chrome, T3 Code | 36 s + 42 s |
+| **Setup total** | **245 s** |
 | Setup again (idempotent: every step "(done)") | 1 s |
-| Open GNOME (window up and in front) | 4 s |
-| Close, then reopen | 0 s + 4 s (window really gone in between) |
+| Open GNOME; close, then reopen | 1 s; 0 s + 1 s (window really gone in between) |
 | GNOME back after `orbctl restart` (autostart) | 12 s |
-| Snapshot | 0.05 s |
-| Optional extras: Google Chrome, T3 Code | see below |
 
-## Checks inside the machine: all PASS
+## Checks inside the machine: all PASS (28 checks, plus the run's own steps: 29 passed, 0 failed)
+GPU index draws (`scripts/idx8.c`): 0 failing with the uint8 layer, 2 failing without it (UNSIGNED_BYTE from a
+buffer and from a client array), so OrbStack's bug is still there and the layer still needed. The earlier log here
+showed "6 failing draws" both ways: `grep -c FAIL` also counted the "SOME FAILED" summary line, and 5 failing
+draws means the control draw (no index buffer) failed too, i.e. no working GL in that environment, which the
+harness reported as a count. It now reports that as an error (and a missing binary or failed compile too); not
+reproduced on this run.
 GPU text (Shell on renderD128, uint8 layer mapped, patched viewer for the installed mutter), sound (OrbStack card
 default sink, volume 1.00, quantum 2048, a tone plays), trust (polkit yes for dnf and timezone, passwordless
 login keyring that stores and returns a secret, lockdown), Software (GNetworkMonitor full, NetworkManager off,
