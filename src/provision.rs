@@ -239,11 +239,11 @@ pub fn run(orb: &Orb, machine: &str, mac_home: &str, extras: &[String], on: &mut
         }
         orb.script(machine, &record_script(s.id, &want), &mut |_| {})?;
     }
+    // which Gnomac last set the machine up: the app offers a setup upgrade only when this differs from itself
+    orb.script(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")), &mut |_| {})?;
     Ok(())
 }
 
-/// Steps whose recorded version is current (no checks run: cheap enough for the status display), plus the
-/// installed GNOME Shell version (one round trip for both).
 /// Shell test: the patched viewer was built for the installed mutter (a dnf upgrade moves mutter, not the viewer).
 pub fn viewer_current() -> String {
     format!(
@@ -251,8 +251,18 @@ pub fn viewer_current() -> String {
     )
 }
 
-/// (steps done, steps total, GNOME version, viewer behind mutter)
-pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usize, usize, Option<String>, bool), String> {
+/// What the machine recorded (no checks run: cheap enough for the status display), in one round trip.
+pub struct Recorded {
+    pub done: usize,
+    pub total: usize,
+    pub gnome: Option<String>,
+    /// mutter is newer than the viewer built for it
+    pub viewer_stale: bool,
+    /// the Gnomac version whose setup last finished on the machine
+    pub by: Option<String>,
+}
+
+pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<Recorded, String> {
     let out = orb.script(
         machine,
         &format!(
@@ -265,7 +275,7 @@ pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usi
     let state = parse_state(&out);
     let steps = selected(extras);
     let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s))).count();
-    Ok((done, steps.len(), gnome, out.lines().any(|l| l == "VIEWER_STALE")))
+    Ok(Recorded { done, total: steps.len(), gnome, viewer_stale: out.lines().any(|l| l == "VIEWER_STALE"), by: state.get("gnomac").cloned() })
 }
 
 /// `bash -n` on a script: syntax only, nothing runs (tests of the scripts the app pipes into machines).
@@ -343,6 +353,13 @@ mod tests {
         for (id, _) in EXTRAS {
             assert!(STEPS.iter().any(|s| s.id == *id && s.extra));
         }
+        // the extension loads only on listed Shell versions: (Fedora, its GNOME) for every Fedora tested, incl. the
+        // canary's (.github/workflows/canary.yml) and the image's
+        let meta = ASSETS.iter().find(|(p, _)| *p == "gnome-ext/gnomac@gnomac/metadata.json").unwrap().1;
+        for (fedora, gnome) in [("44", "50"), ("45", "51")] {
+            assert!(meta.contains(&format!("\"{gnome}\"")), "extension's shell-version lacks GNOME {gnome} (Fedora {fedora})");
+        }
+        assert!(["44", "45"].contains(&crate::image::FEDORA), "add the image's Fedora to the list above");
     }
 
     #[test]

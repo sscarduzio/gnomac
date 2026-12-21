@@ -1,0 +1,32 @@
+# Weekly: does the guest side still build against Fedora's current packages? Builds the patched mutter-devkit
+# viewer from mutter's SRPM (patches apply, sources compile) and the uint8 Vulkan layer, in the Fedora releases
+# Gnomac supports. A red run means a user's next Repair would fail too: fix the patches before they hit it.
+name: Fedora canary
+on:
+  schedule: [{ cron: "17 5 * * 1" }]
+  workflow_dispatch:
+  pull_request:
+    paths: [guest/mdk/**, guest/layer/**, .github/workflows/canary.yml]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    strategy:
+      fail-fast: false
+      matrix:
+        fedora: ["44", "45"]
+    container: fedora:${{ matrix.fedora }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Install what setup installs to build
+        run: |
+          # shellcheck disable=SC1091 # steps.sh only defines functions and package lists at the top level
+          . guest/steps.sh
+          # shellcheck disable=SC2086
+          dnf install -y -q $BUILD_PKGS mutter-devkit gnome-shell
+          rpm -q mutter-devkit gnome-shell
+      - name: Build the patched viewer (guest/mdk/build.sh, as setup does)
+        run: bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
+      - name: Build the uint8 layer (guest/layer/install.sh)
+        run: bash guest/layer/install.sh && test -f ~/.local/lib/orb-uint8-layer/liborb_uint8_layer.so

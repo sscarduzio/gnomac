@@ -27,6 +27,8 @@ pub struct Config {
     /// Bridges the user turned on: resumed whenever GNOME opens (after a logout, reboot or machine stop)
     pub camera: bool,
     pub mic: bool,
+    /// once a day, ask GitHub whether a newer Gnomac exists
+    pub update_check: bool,
 }
 
 impl Default for Config {
@@ -43,6 +45,7 @@ impl Default for Config {
             launch_on_open: false,
             camera: false,
             mic: false,
+            update_check: true,
         }
     }
 }
@@ -65,6 +68,7 @@ impl Config {
                 "launch_on_open" => c.launch_on_open = b,
                 "camera" => c.camera = b,
                 "mic" => c.mic = b,
+                "update_check" => c.update_check = b,
                 _ => {}
             }
         }
@@ -73,7 +77,7 @@ impl Config {
     pub fn to_text(&self) -> String {
         let b = |x: bool| if x { "1" } else { "0" };
         format!(
-            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ncmd_capture={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\ncamera={}\nmic={}\n",
+            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ncmd_capture={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\ncamera={}\nmic={}\nupdate_check={}\n",
             self.machine,
             self.extras.join(","),
             b(self.immersive),
@@ -84,7 +88,8 @@ impl Config {
             b(self.autostart),
             b(self.launch_on_open),
             b(self.camera),
-            b(self.mic)
+            b(self.mic),
+            b(self.update_check)
         )
     }
     fn path() -> PathBuf {
@@ -219,6 +224,8 @@ pub struct Status {
     pub gnome_version: Option<String>,
     /// mutter was updated after the viewer was built: GNOME won't open until Repair rebuilds it
     pub viewer_stale: bool,
+    /// Gnomac version that last finished setting the machine up (None: before 0.1.7, or never)
+    pub setup_by: Option<String>,
     /// The Mac's keyboard layout name, e.g. "Finnish"
     pub mac_layout: Option<String>,
     pub login_item: bool,
@@ -268,10 +275,10 @@ pub fn status(cfg: &Config, probe: bool) -> Status {
     if s.running() {
         if probe
             && o.machine(&cfg.machine).ok().flatten().is_some_and(|m| m.state == "running")
-            && let Ok((done, total, gnome, stale)) = provision::recorded_done(&o, &cfg.machine, &cfg.extras)
+            && let Ok(r) = provision::recorded_done(&o, &cfg.machine, &cfg.extras)
         {
-            s.setup = Some((done, total));
-            (s.gnome_version, s.viewer_stale) = (gnome, stale);
+            s.setup = Some((r.done, r.total));
+            (s.gnome_version, s.viewer_stale, s.setup_by) = (r.gnome, r.viewer_stale, r.by);
         }
         s.window = find_window(&o, &cfg.machine).is_some();
     }
@@ -465,12 +472,50 @@ pub fn delete(o: &Orb, machine: &str) -> Result<(), String> {
     o.run(&["delete", "-f", machine]).map(drop)
 }
 
+pub const RELEASES: &str = "https://github.com/sscarduzio/gnomac/releases/latest";
+
+/// "0.1.10" > "0.1.9"; a leading "v" is ignored; anything unparsable compares as 0.
+pub fn newer(latest: &str, current: &str) -> bool {
+    let v = |s: &str| s.trim_start_matches('v').split('.').map(|p| p.parse::<u64>().unwrap_or(0)).collect::<Vec<_>>();
+    v(latest) > v(current)
+}
+
+/// The newest release's version if it is newer than this app. Asks GitHub at most once a day (an anonymous GET of
+/// the public releases API, nothing about the user sent); the answer is cached in the support dir.
+pub fn available_update() -> Option<String> {
+    let cache = bridge::support_dir().join("latest-release");
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
+    let cached = std::fs::read_to_string(&cache).unwrap_or_default();
+    let (at, tag) = cached.split_once(' ').map(|(a, t)| (a.parse::<u64>().unwrap_or(0), t.trim().to_string())).unwrap_or_default();
+    let tag = if now.saturating_sub(at) < 86_400 {
+        tag
+    } else {
+        let out = crate::orb::output_within(
+            Command::new("/usr/bin/curl").args(["-fsS", "--max-time", "15", "https://api.github.com/repos/sscarduzio/gnomac/releases/latest"]),
+            Duration::from_secs(20),
+        )
+        .ok()
+        .filter(|o| o.status.success())?;
+        let json = String::from_utf8_lossy(&out.stdout);
+        let t = json.split("\"tag_name\"").nth(1)?.split('"').nth(1)?.to_string();
+        let _ = std::fs::write(&cache, format!("{now} {t}\n"));
+        t
+    };
+    newer(&tag, env!("CARGO_PKG_VERSION")).then(|| tag.trim_start_matches('v').to_string())
+}
+
 pub fn open_path(p: &std::path::Path) {
     let _ = Command::new("/usr/bin/open").arg(p).spawn();
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn release_versions_compare() {
+        assert!(super::newer("v0.1.10", "0.1.9") && super::newer("0.2.0", "0.1.99") && super::newer("v1.0", "0.9.9"));
+        assert!(!super::newer("v0.1.7", "0.1.7") && !super::newer("v0.1.6", "0.1.7") && !super::newer("garbage", "0.1.7"));
+    }
+
     use super::*;
 
     #[test]

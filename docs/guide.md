@@ -85,18 +85,24 @@ setup: only steps that are out of date or broken run), and Delete. **Setup** sho
 Open Gnomac at login, launch GNOME when Gnomac opens, and GNOME starting with the machine (it comes back by itself
 after OrbStack or the Mac restarts).
 
+**Check for New Versions** (on by default): once a day Gnomac asks GitHub's public API for its latest release, an
+anonymous request that sends nothing about you or your Mac. When a newer Gnomac exists, the **Version** row says so
+(and Home's detail line points here); **Download** opens the release page. Turn the switch off and Gnomac makes no
+such request.
+
 ## After updating Gnomac
 
 ![Update the GNOME machine prompt](screenshots/setup-upgrade-prompt.png)
 
 A new Gnomac version can change how the machine is set up (new fixes inside Linux). When Gnomac opens and the running
-machine was set up by an older version, it asks once per launch:
+machine was last set up by another version (the machine records which), it asks once per launch:
 - **Update Now** runs only the changed steps (usually seconds), then restarts GNOME if it was open. Save work in open
   Linux apps first.
 - **Later** changes nothing; Gnomac asks again next time it opens, or use **Repair** on the Machine page.
 
 **Update System** (menu-bar item, or `gnomac update`) also brings setup up to date after updating Linux packages.
-A machine that was never set up isn't asked about: it shows **Set Up GNOME** instead.
+A machine that was never set up isn't asked about: it shows **Set Up GNOME** instead. Drift on the same Gnomac
+version (Fedora updated mutter, say) doesn't prompt: Home says "Repair to rebuild the viewer" instead.
 
 ## Inside GNOME: shortcuts, autostart, clipboard
 

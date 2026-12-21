@@ -199,13 +199,19 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
   plus a "Mac Home" bookmark.
 
 ### After updating Gnomac
-A new Gnomac version may change setup. When Gnomac opens and the running machine was set up by an older version, it
+A new Gnomac version may change setup. When Gnomac opens and the running machine was last set up by another version
+(recorded in the machine), it
 asks once per launch whether to update it: **Update Now** runs only the steps that changed (each step records a
 version plus a hash of the files it uses), usually in seconds, then restarts GNOME if it was open; **Later** leaves the
 machine as it is. Settings → Machine shows "*n* of *m* setup steps current"; **Repair** (or `gnomac setup`) and
 **Update System** bring it up to date any time (after `gnomac setup`, close and reopen GNOME).
 
 <img src="docs/screenshots/setup-upgrade-prompt.png" alt="Update the GNOME machine prompt" width="260">
+
+### New versions
+Once a day Gnomac asks GitHub's public releases API whether a newer version exists (anonymous; nothing about you is
+sent) and shows "Gnomac X is available" with a Download button in Settings → Startup. Turn off **Check for New
+Versions** there to stop the request.
 
 ## Build
 ```bash

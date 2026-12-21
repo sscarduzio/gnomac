@@ -20,13 +20,15 @@ use std::time::Duration;
 // ---------- shared state between worker threads and the UI ----------
 
 struct Shared {
+    /// a newer Gnomac release (from the daily check)
+    update: Option<String>,
     status: Option<Status>,
     busy: Option<String>,
     progress: Option<f64>,
     message: String,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { status: None, busy: None, progress: None, message: String::new() });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new() });
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Gnomac's window is on screen (set by the UI tick): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -87,9 +89,11 @@ fn poller() {
             let moving = prev.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped");
             let every = if VISIBLE.load(Ordering::SeqCst) || busy || moving { 12 } else { 120 };
             if REFRESH.swap(false, Ordering::SeqCst) || ticks >= every {
+                let update = if cfg().update_check { app::available_update() } else { None }; // cached: one request a day
+                shared(|s| s.update = update);
                 let mut st = app::status(&cfg(), !busy);
                 if busy && let Some(p) = prev {
-                    (st.setup, st.gnome_version, st.viewer_stale) = (p.setup, p.gnome_version, p.viewer_stale); // not probed while an action runs
+                    (st.setup, st.gnome_version, st.viewer_stale, st.setup_by) = (p.setup, p.gnome_version, p.viewer_stale, p.setup_by); // not probed while an action runs
                 }
                 app::reconcile_bridges(st.running()); // the saved setting (GUI or CLI) decides what is captured
                 (st.camera, st.mic) = (crate::bridge::running(Kind::Camera), crate::bridge::running(Kind::Mic));
@@ -158,6 +162,8 @@ mod act {
     pub const T3_IMPORT: isize = 28;
     pub const SSH_IMPORT: isize = 29;
     pub const GH_IMPORT: isize = 30;
+    pub const UPDATE_CHECK: isize = 31;
+    pub const DOWNLOAD: isize = 32;
     pub const SHOW_WINDOW: isize = 23;
     pub const EXTRA: isize = 100; // + index into EXTRAS
 }
@@ -174,6 +180,7 @@ mod lbl {
     pub const IP: isize = 9;
     pub const LINUX_FILES: isize = 10;
     pub const CMD: isize = 11;
+    pub const NEW_VERSION: isize = 12;
 }
 
 /// (title, SF Symbol, tile color)
@@ -344,6 +351,7 @@ fn toggle(c: &mut Config, tag: isize) {
         act::LARGE_TEXT => c.large_text ^= true,
         act::AUTOSTART => c.autostart ^= true,
         act::LAUNCH_ON_OPEN => c.launch_on_open ^= true,
+        act::UPDATE_CHECK => c.update_check ^= true,
         _ => {}
     }
 }
@@ -398,7 +406,8 @@ impl Controller {
         let (st, busy) = shared(|s| (s.status.clone(), s.busy.is_some()));
         let Some(st) = st else { return };
         let Some((done, total)) = st.setup else { return };
-        if busy || !st.running() || done == 0 || done == total {
+        // only after an app update: drift on the same version (a mutter update) shows in the status instead
+        if busy || !st.running() || done == 0 || done == total || st.setup_by.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
             return;
         }
         UPGRADE_ASKED.store(true, Ordering::SeqCst);
@@ -552,6 +561,9 @@ impl Controller {
                 }
             }
             act::FINDER => app::open_path(&orb::mac_dir_of(&m)),
+            act::DOWNLOAD => {
+                let _ = std::process::Command::new("/usr/bin/open").arg(app::RELEASES).spawn();
+            }
             act::LOG => {
                 let _ = std::process::Command::new("/usr/bin/open").args(["-a", "Console"]).arg(app::log_path()).spawn();
             }
@@ -585,7 +597,7 @@ impl Controller {
                     Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
                 })
             }
-            act::IMMERSIVE | act::KEYBOARD | act::CMD_CAPTURE | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
+            act::IMMERSIVE | act::KEYBOARD | act::CMD_CAPTURE | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN | act::UPDATE_CHECK => {
                 toggle(&mut c, tag);
                 if let Err(e) = c.save() {
                     shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
@@ -593,7 +605,9 @@ impl Controller {
                 if tag == act::CMD_CAPTURE && c.cmd_capture && !keys::tap::trusted() {
                     keys::tap::ask_permission();
                 }
-                if tag != act::LAUNCH_ON_OPEN && tag != act::CMD_CAPTURE && st.running() {
+                if tag == act::UPDATE_CHECK {
+                    REFRESH.store(true, Ordering::SeqCst);
+                } else if tag != act::LAUNCH_ON_OPEN && tag != act::CMD_CAPTURE && st.running() {
                     with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
                 }
             }
@@ -670,7 +684,8 @@ impl Controller {
 
     fn redraw(&self) {
         let ui = self.ivars().borrow();
-        let (st, busy, progress, message, c) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), Config::load()));
+        let (st, busy, progress, message, update) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), s.update.clone()));
+        let c = Config::load();
         let st = st.unwrap_or_default();
         let ready = st.orb().is_some();
         let exists = st.machine.is_some();
@@ -696,10 +711,11 @@ impl Controller {
         };
         let detail = match (&st.orb, &st.machine) {
             (Some(Detect::Ready { version, .. }), Some(mm)) => format!(
-                "{}Fedora {} · machine '{}' · OrbStack {version}",
+                "{}Fedora {} · machine '{}' · OrbStack {version}{}",
                 st.gnome_version.as_ref().map(|v| format!("GNOME {v} · ")).unwrap_or_default(),
                 mm.version,
-                mm.name
+                mm.name,
+                update.as_ref().map(|v| format!(" · Gnomac {v} is available: Settings → Startup")).unwrap_or_default()
             ),
             (Some(Detect::Ready { version, .. }), None) => format!("GNOME on Fedora · OrbStack {version}"),
             _ => "GNOME on Fedora, run by OrbStack".into(),
@@ -744,6 +760,11 @@ impl Controller {
                 lbl::IP => ip.as_str(),
                 lbl::RESOURCES => &resources_text(st.resources),
                 lbl::LINUX_FILES => &format!("~/OrbStack/{} on the Mac", c.machine),
+                lbl::NEW_VERSION => &match (&update, c.update_check) {
+                    (Some(v), _) => format!("Gnomac {v} is available (you have {}).", env!("CARGO_PKG_VERSION")),
+                    (None, true) => format!("Gnomac {} is the latest version.", env!("CARGO_PKG_VERSION")),
+                    (None, false) => format!("Gnomac {}. Checking is off.", env!("CARGO_PKG_VERSION")),
+                },
                 _ => continue,
             };
             if l.stringValue().to_string() != t {
@@ -773,6 +794,7 @@ impl Controller {
             act::LARGE_TEXT => c.large_text,
             act::AUTOSTART => c.autostart,
             act::LAUNCH_ON_OPEN => c.launch_on_open,
+            act::UPDATE_CHECK => c.update_check,
             act::LOGIN => st.login_item,
             act::CAMERA => st.camera,
             act::MIC => st.mic,
@@ -781,7 +803,7 @@ impl Controller {
         for (k, sw) in &ui.switches {
             sw.setState(if on(*k) { NSControlStateValueOn } else { NSControlStateValueOff });
             let bridge = *k == act::CAMERA || *k == act::MIC;
-            sw.setEnabled(idle && (*k == act::LOGIN || *k == act::LAUNCH_ON_OPEN || ready) && (!bridge || (running && set_up)));
+            sw.setEnabled(idle && (*k == act::LOGIN || *k == act::LAUNCH_ON_OPEN || *k == act::UPDATE_CHECK || ready) && (!bridge || (running && set_up)));
         }
         for (k, b) in &ui.buttons {
             let en = match *k {
@@ -793,6 +815,7 @@ impl Controller {
                 act::RESTORE => ready && idle && !st.snapshots.is_empty(),
                 act::CLOSE => ready && idle && st.window,
                 act::REPAIR => ready && idle,
+                act::DOWNLOAD => update.is_some(),
                 _ => ready && idle && exists,
             };
             b.setEnabled(en);
@@ -1250,6 +1273,21 @@ pub fn run() {
         {
             let s = b.switch(act::LAUNCH_ON_OPEN);
             b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch GNOME When Gnomac Opens", "Skip the Launch click.", None, Some(s))
+        },
+        {
+            let s = b.switch(act::UPDATE_CHECK);
+            b.row(
+                "arrow.down.circle.fill",
+                NSColor::systemTealColor(),
+                "Check for New Versions",
+                "Once a day Gnomac asks GitHub (api.github.com) for its latest release. Nothing about you or your Mac is sent.",
+                None,
+                Some(s),
+            )
+        },
+        {
+            let d = b.button("Download", act::DOWNLOAD);
+            b.row("shippingbox.fill", NSColor::systemIndigoColor(), "Version", "", Some(lbl::NEW_VERSION), Some(view(&d)))
         },
         {
             let s = b.switch(act::AUTOSTART);

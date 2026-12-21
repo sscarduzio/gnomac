@@ -18,6 +18,11 @@
 4. Screenshots in `docs/screenshots/` (used by README and docs/guide.md): retake them when a page changes.
    `GNOMAC_PAGE=<n> dist/Gnomac.app/Contents/MacOS/Gnomac` opens on page n; capture with `screencapture -o -l<window id>`.
 
+`.github/workflows/canary.yml` runs weekly (and on PRs touching `guest/mdk` or `guest/layer`): in `fedora:44` and
+`fedora:45` containers on arm64 it installs setup's build packages, builds the patched viewer from mutter's current
+SRPM with `guest/mdk/build.sh`, and builds the uint8 layer. Red means the next Repair on that Fedora would fail:
+refresh the patches. When adding a Fedora, add it there and to `steps_well_formed` (the extension's shell-version).
+
 CI runs `cargo clippy -- -D warnings` on the newest stable Rust; run `rustup update` before pushing, since a newer
 clippy adds lints (a 1.97 → 1.100 gap broke CI once).
 
