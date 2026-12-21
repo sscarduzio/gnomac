@@ -1,4 +1,4 @@
-# End-to-end test, 2026-12-21 (Gnomac 0.1.5+, after the honest-harness change)
+# End-to-end test, 2026-12-21 (Gnomac 0.1.6 release candidate: all six hardening phases)
 
 Host: M1 Max, macOS 27, OrbStack 2.3.0. Machine `gnomac-e2e`, created from zero by the run.
 Reproduce: `./scripts/bundle.sh && scripts/e2e.sh gnomac-e2e` (it **deletes** the named machine first).
@@ -7,20 +7,23 @@ Only the in-machine checks, on an existing machine (nothing deleted): `orbctl ru
 Full log: [e2e/gnomac-e2e-run.txt](e2e/gnomac-e2e-run.txt). `scripts/e2e.sh` writes to `target/e2e/` and exits
 non-zero on any failed step or check; curated results are copied here by hand. The machine is deleted afterwards.
 
-## Timings (run from zero, 18:28, Fedora 45, extras Chrome and T3 Code)
+## Timings (run from zero, 19:05, Fedora 45, extras Chrome and T3 Code)
 | Step | Time |
 |---|---|
 | Create the Fedora 45 machine | 5 s |
-| Install GNOME desktop packages (dnf) | 114 s (network-bound) |
-| Install build tools | 30 s |
+| Install GNOME desktop packages (dnf) | 83 s (network-bound) |
+| Install build tools | 19 s |
 | Copy assets, build Vulkan layer | 1 s |
-| Build patched viewer from Fedora's mutter SRPM | 15 s |
+| Build patched viewer from Fedora's mutter SRPM | 13 s |
 | All other steps | 2 s |
-| Optional extras: Google Chrome, T3 Code | 36 s + 42 s |
-| **Setup total** | **245 s** |
+| Optional extras: Google Chrome, T3 Code | 26 s + 24 s |
+| **Setup total** | **173 s** |
 | Setup again (idempotent: every step "(done)") | 1 s |
-| Open GNOME; close, then reopen | 1 s; 0 s + 1 s (window really gone in between) |
+| Open GNOME; close, then reopen | under 1 s each (window really gone in between) |
 | GNOME back after `orbctl restart` (autostart) | 12 s |
+
+Also on this code: the weekly Fedora canary (`canary.yml`) passed for Fedora 44 and 45, and an existing machine
+upgraded from 0.1.5 reran all 14 steps in 41 s (step versions now hash each step's own code).
 
 ## Checks inside the machine: all PASS (28 checks, plus the run's own steps: 29 passed, 0 failed)
 GPU index draws (`scripts/idx8.c`): 0 failing with the uint8 layer, 2 failing without it (UNSIGNED_BYTE from a
