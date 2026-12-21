@@ -446,10 +446,10 @@ impl Controller {
             }
             act::T3_IMPORT => {
                 let mtm = MainThreadMarker::from(self);
-                if let Err(e) = crate::chrome::profiles() {
-                    if e == crate::chrome::BLOCKED {
-                        return guide_full_disk_access(mtm, act::T3_IMPORT);
-                    }
+                if let Err(e) = crate::chrome::profiles()
+                    && e == crate::chrome::BLOCKED
+                {
+                    return guide_full_disk_access(mtm, act::T3_IMPORT);
                 }
                 if confirm(mtm, "Import from Mac T3", "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
                     sidebar, fonts and more, into T3 Code in GNOME. Quit T3 Code in GNOME first. The old settings stay as \

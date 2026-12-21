@@ -189,8 +189,11 @@ fn text(v: &[u8]) -> Option<String> {
     }
 }
 
+type Kv = Vec<(String, String)>;
+type Json = serde_json::Map<String, serde_json::Value>;
+
 /// The T3 keys in one LevelDB folder (key -> text), and when that folder last changed.
-fn read_db(dir: &Path) -> Result<Option<(std::time::SystemTime, Vec<(String, String)>)>, String> {
+fn read_db(dir: &Path) -> Result<Option<(std::time::SystemTime, Kv)>, String> {
     let rd = match std::fs::read_dir(dir) {
         Ok(r) => r,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -213,13 +216,13 @@ fn read_db(dir: &Path) -> Result<Option<(std::time::SystemTime, Vec<(String, Str
 }
 
 /// From the Mac Chrome profile used for T3 most recently: the settings object, and the other keys worth keeping.
-pub fn find() -> Result<(serde_json::Map<String, serde_json::Value>, serde_json::Map<String, serde_json::Value>), String> {
+pub fn find() -> Result<(Json, Json), String> {
     let mut found = None;
     for (dir, _) in crate::chrome::profiles()? {
-        if let Some((t, kv)) = read_db(&crate::chrome::profile_dir(&dir).join("Local Storage/leveldb"))? {
-            if found.as_ref().is_none_or(|(ft, _)| t > *ft) {
-                found = Some((t, kv));
-            }
+        if let Some((t, kv)) = read_db(&crate::chrome::profile_dir(&dir).join("Local Storage/leveldb"))?
+            && found.as_ref().is_none_or(|(ft, _)| t > *ft)
+        {
+            found = Some((t, kv));
         }
     }
     let (_, kv) = found.ok_or("no T3 settings in Mac Chrome: open app.t3.codes there once")?;
