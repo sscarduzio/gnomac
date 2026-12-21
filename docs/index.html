@@ -96,7 +96,7 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 <body>
 <nav><div>
   <a class="brand" href="#"><img src="logo.svg" alt="">Gnomac</a>
-  <a href="#why">Why it's different</a><a href="#features">Features</a><a href="#how">How it works</a>
+  <a href="#why">Why it's different</a><a href="#features">Features</a><a href="#how">How it works</a><a href="#credits">Credits</a>
   <a class="gh" href="https://github.com/sscarduzio/gnomac">GitHub</a>
 </div></nav>
 <main>
@@ -187,6 +187,21 @@ working Power Off, and a native settings app.</p>
 Limits are listed in the <a href="https://github.com/sscarduzio/gnomac#known-limits-orbstack">README</a>;
 the full design is in <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p>
 
+</section>
+<section id="credits">
+<span class="eyebrow">Credits</span>
+<h2>Built on open source</h2>
+<p>Gnomac is glue. The real work is in these projects:</p>
+<div class="grid">
+  <a class="card" href="https://gitlab.gnome.org/GNOME/mutter" style="text-decoration:none"><b style="color:var(--fg)">GNOME Shell and mutter</b><span>The desktop itself; Gnomac patches mutter's devkit viewer.</span></a>
+  <a class="card" href="https://www.mesa3d.org" style="text-decoration:none"><b style="color:var(--fg)">Mesa</b><span>Zink (OpenGL on Vulkan) and the Venus virtio-gpu Vulkan driver.</span></a>
+  <a class="card" href="https://fedoraproject.org" style="text-decoration:none"><b style="color:var(--fg)">Fedora</b><span>The Linux distribution in the machine.</span></a>
+  <a class="card" href="https://pipewire.org" style="text-decoration:none"><b style="color:var(--fg)">PipeWire</b><span>Sound, and the Mac camera and mic as Linux devices.</span></a>
+  <a class="card" href="https://gstreamer.freedesktop.org" style="text-decoration:none"><b style="color:var(--fg)">GStreamer</b><span>Decodes the camera frames.</span></a>
+  <a class="card" href="https://flathub.org" style="text-decoration:none"><b style="color:var(--fg)">Flatpak and Flathub</b><span>Apps.</span></a>
+  <a class="card" href="https://github.com/madsmtm/objc2" style="text-decoration:none"><b style="color:var(--fg)">objc2</b><span>Rust bindings to AppKit for the Mac app.</span></a>
+</div>
+<p style="margin-top:1.4em">The idea of a small Mac app that sets up and opens a whole Linux desktop in one click comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>, which does it for Omarchy in a QEMU VM. Gnomac runs on <a href="https://orbstack.dev">OrbStack</a>, which is not open source.</p>
 </section>
 <div class="final"><h2>Try GNOME without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac">Star on GitHub</a></div></div>
 <footer>Gnomac is free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or OrbStack.</footer>

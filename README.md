@@ -225,5 +225,19 @@ the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [docs/e2e.md](docs/e2e.md).
 
+## Credits
+Gnomac is glue around these open-source projects:
+- [GNOME Shell and mutter](https://gitlab.gnome.org/GNOME/mutter): the desktop itself; Gnomac patches mutter's devkit viewer
+- [Mesa](https://www.mesa3d.org): zink (OpenGL on Vulkan) and the Venus virtio-gpu Vulkan driver
+- [Fedora](https://fedoraproject.org): the Linux distribution in the machine
+- [PipeWire](https://pipewire.org): sound, and the Mac camera and mic as Linux devices
+- [GStreamer](https://gstreamer.freedesktop.org): decodes the camera frames
+- [Flatpak and Flathub](https://flathub.org): apps
+- [objc2](https://github.com/madsmtm/objc2): Rust bindings to AppKit for the Mac app
+
+The idea of a small Mac app that sets up and opens a whole Linux desktop in one click comes from
+[Try Omarchy](https://github.com/omacom/try-omarchy), which does it for Omarchy in a QEMU VM.
+[OrbStack](https://orbstack.dev), the backend, is not open source.
+
 ## License
 GPL-2.0-or-later (see [LICENSE](LICENSE)), matching mutter, whose patched viewer source is part of this repo.
