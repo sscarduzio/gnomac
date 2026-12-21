@@ -113,12 +113,36 @@ pub fn assets_hash(prefixes: Option<&[&str]>) -> u64 {
     h
 }
 
-/// The version recorded for a step: its own number plus the hash of what it consumes.
+/// The text of `check_<id>` and `apply_<id>` in steps.sh. A function is a one-liner ending in `}` or runs to a
+/// line that is just `}`. ponytail: helpers they call (`same`, `session_env`, ...) aren't included: bump the
+/// step's version when changing one.
+pub fn step_fns(id: &str) -> Option<String> {
+    let steps = ASSETS.iter().find(|(p, _)| *p == "steps.sh")?.1;
+    let mut out = String::new();
+    for f in [format!("check_{id}() {{"), format!("apply_{id}() {{")] {
+        let mut lines = steps.lines().skip_while(|l| !l.starts_with(&f));
+        let first = lines.next()?;
+        out += first;
+        if !first.trim_end().ends_with('}') {
+            for l in lines.by_ref() {
+                out += l;
+                if l == "}" {
+                    break;
+                }
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The version recorded for a step: its own number plus the hash of its own functions and of what it consumes,
+/// so editing a step reruns it.
 pub fn step_version(s: &Step) -> String {
+    let fns = || fnv(step_fns(s.id).unwrap_or_default().bytes(), 0xcbf29ce484222325);
     match (s.id, s.deps) {
         ("assets", _) => format!("{}.{:016x}", s.version, assets_hash(None)),
-        (_, []) => s.version.to_string(),
-        (_, deps) => format!("{}.{:016x}", s.version, assets_hash(Some(deps))),
+        (_, []) => format!("{}.{:016x}", s.version, fns()),
+        (_, deps) => format!("{}.{:016x}", s.version, assets_hash(Some(deps)) ^ fns()),
     }
 }
 
@@ -220,17 +244,28 @@ pub fn run(orb: &Orb, machine: &str, mac_home: &str, extras: &[String], on: &mut
 
 /// Steps whose recorded version is current (no checks run: cheap enough for the status display), plus the
 /// installed GNOME Shell version (one round trip for both).
-pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usize, usize, Option<String>), String> {
+/// Shell test: the patched viewer was built for the installed mutter (a dnf upgrade moves mutter, not the viewer).
+pub fn viewer_current() -> String {
+    format!(
+        "[ -x {GUEST_DIR}/mdk/mutter-devkit ] && [ \"$(cat {GUEST_DIR}/mdk/mutter-devkit.version 2>/dev/null)\" = \"$(rpm -q --qf '%{{VERSION}}-%{{RELEASE}}' mutter-devkit)\" ]"
+    )
+}
+
+/// (steps done, steps total, GNOME version, viewer behind mutter)
+pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usize, usize, Option<String>, bool), String> {
     let out = orb.script(
         machine,
-        &format!("cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' gnome-shell 2>/dev/null || true"),
+        &format!(
+            "cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' gnome-shell 2>/dev/null || true; {} || echo VIEWER_STALE",
+            viewer_current()
+        ),
         &mut |_| {},
     )?;
     let gnome = out.lines().find_map(|l| l.strip_prefix("GNOME=")).map(String::from);
     let state = parse_state(&out);
     let steps = selected(extras);
     let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s))).count();
-    Ok((done, steps.len(), gnome))
+    Ok((done, steps.len(), gnome, out.lines().any(|l| l == "VIEWER_STALE")))
 }
 
 /// `bash -n` on a script: syntax only, nothing runs (tests of the scripts the app pipes into machines).
@@ -249,6 +284,7 @@ mod tests {
     #[test]
     fn piped_scripts_parse() {
         assert!(bash_syntax_ok(&assets_script()));
+        assert!(bash_syntax_ok(&viewer_current()));
         for s in STEPS.iter().filter(|s| s.id != "assets") {
             for f in ["check", "apply"] {
                 assert!(bash_syntax_ok(&step_script(&format!("{f}_{}", s.id), "/Users/a b")), "{f}_{}", s.id);
@@ -293,6 +329,9 @@ mod tests {
             if s.id != "assets" {
                 assert!(steps_sh.contains(&format!("check_{}() {{", s.id)), "no check_{}", s.id);
                 assert!(steps_sh.contains(&format!("apply_{}() {{", s.id)), "no apply_{}", s.id);
+                // both functions extracted whole: each ends in `}` and the text parses on its own
+                let f = step_fns(s.id).unwrap_or_else(|| panic!("can't extract {}'s functions", s.id));
+                assert!(f.contains(&format!("apply_{}() {{", s.id)) && f.trim_end().ends_with('}'), "{}: {f}", s.id);
             }
             for d in s.deps {
                 assert!(ASSETS.iter().any(|(p, _)| p.starts_with(d)), "{} depends on missing {d}", s.id);
@@ -318,10 +357,11 @@ mod tests {
     fn versions_follow_assets() {
         let layer = STEPS.iter().find(|s| s.id == "layer").unwrap();
         let net = STEPS.iter().find(|s| s.id == "network").unwrap();
-        assert_eq!(step_version(net), "1");
+        let own = |id| fnv(step_fns(id).unwrap().bytes(), 0xcbf29ce484222325);
+        assert_eq!(step_version(net), format!("1.{:016x}", own("network"))); // no deps: its own functions only
         assert!(step_version(layer).starts_with("1."));
         assert_ne!(assets_hash(Some(&["layer/"])), assets_hash(Some(&["mdk/"])));
-        assert_eq!(step_version(layer), format!("1.{:016x}", assets_hash(Some(&["layer/"])))); // its own deps only
+        assert_eq!(step_version(layer), format!("1.{:016x}", assets_hash(Some(&["layer/"])) ^ own("layer"))); // its own deps only
         // pinned FNV-1a test vector, so a hash change is deliberate
         assert_eq!(fnv(*b"a", 0xcbf29ce484222325), 0xaf63dc4c8601ec8c);
     }

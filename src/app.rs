@@ -98,9 +98,16 @@ impl Config {
         }
         c
     }
+    /// Atomic (temp file + rename: the app's poller reads it every few seconds). A GNOMAC_MACHINE override is never
+    /// written: the saved machine stays what it was.
     pub fn save(&self) -> Result<(), String> {
         std::fs::create_dir_all(bridge::support_dir()).map_err(|e| e.to_string())?;
-        std::fs::write(Self::path(), self.to_text()).map_err(|e| e.to_string())
+        let mut c = self.clone();
+        if std::env::var("GNOMAC_MACHINE").ok().is_some_and(|m| valid_machine_name(&m)) {
+            c.machine = Config::parse(&std::fs::read_to_string(Self::path()).unwrap_or_default()).machine;
+        }
+        let tmp = Self::path().with_extension("tmp");
+        std::fs::write(&tmp, c.to_text()).and_then(|_| std::fs::rename(&tmp, Self::path())).map_err(|e| e.to_string())
     }
 }
 
@@ -210,6 +217,8 @@ pub struct Status {
     pub mic: bool,
     pub resources: Option<orb::Resources>,
     pub gnome_version: Option<String>,
+    /// mutter was updated after the viewer was built: GNOME won't open until Repair rebuilds it
+    pub viewer_stale: bool,
     /// The Mac's keyboard layout name, e.g. "Finnish"
     pub mac_layout: Option<String>,
     pub login_item: bool,
@@ -227,12 +236,13 @@ impl Status {
         self.machine.as_ref().is_some_and(|m| m.state == "running")
     }
     pub fn set_up(&self) -> bool {
-        self.setup.is_some_and(|(d, t)| d == t)
+        self.setup.is_some_and(|(d, t)| d == t) && !self.viewer_stale // stale viewer: the main button offers Repair
     }
 }
 
-/// Gather everything shown in the window. Never starts a stopped machine (`orb -m` would).
-pub fn status(cfg: &Config) -> Status {
+/// Gather everything shown in the window. Never starts a stopped machine (`orb -m` would). `probe`: also look
+/// inside a running machine (setup steps, GNOME version); off while an action runs.
+pub fn status(cfg: &Config, probe: bool) -> Status {
     let mut s = Status {
         orb: Some(orb::detect()),
         camera: bridge::running(Kind::Camera),
@@ -254,10 +264,14 @@ pub fn status(cfg: &Config) -> Status {
     }
     s.snapshots = o.snapshots(&cfg.machine).unwrap_or_default();
     s.resources = o.resources(&cfg.machine).ok();
+    // Checked again right before going in: a machine stopped since the listing above would be booted by `orbctl run`.
     if s.running() {
-        if let Ok((done, total, gnome)) = provision::recorded_done(&o, &cfg.machine, &cfg.extras) {
+        if probe
+            && o.machine(&cfg.machine).ok().flatten().is_some_and(|m| m.state == "running")
+            && let Ok((done, total, gnome, stale)) = provision::recorded_done(&o, &cfg.machine, &cfg.extras)
+        {
             s.setup = Some((done, total));
-            s.gnome_version = gnome;
+            (s.gnome_version, s.viewer_stale) = (gnome, stale);
         }
         s.window = find_window(&o, &cfg.machine).is_some();
     }
@@ -303,8 +317,12 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
 }
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
+/// A stopped machine is left stopped (`orbctl run` would boot it): the setting is saved and its unit follows at the
+/// next open_window.
 pub fn set_bridge(o: &Orb, cfg: &mut Config, kind: Kind, on: bool) -> Result<(), String> {
-    bridge::guest(o, &cfg.machine, kind, on)?;
+    if o.machine(&cfg.machine)?.is_some_and(|m| m.state == "running") {
+        bridge::guest(o, &cfg.machine, kind, on)?;
+    }
     match kind {
         Kind::Camera => cfg.camera = on,
         Kind::Mic => cfg.mic = on,
@@ -333,12 +351,22 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     if !o.machine(machine)?.is_some_and(|m| m.state == "running") {
         o.run(&["start", machine])?;
     }
-    o.script(machine, "systemctl --user start gnomac-session", &mut |_| {})?;
+    let cfg = Config { machine: machine.into(), ..Config::load() };
+    let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {}\n", if on { "enable" } else { "disable" }, k.unit());
+    let start = format!(
+        "{} || {{ echo VIEWER_STALE; exit 0; }}\nuserbus\nsystemctl --user is-active -q gnomac-session || session_env\n{}{}systemctl --user start gnomac-session",
+        provision::viewer_current(),
+        unit(cfg.camera, Kind::Camera), // bridges set while the machine was stopped
+        unit(cfg.mic, Kind::Mic)
+    );
+    let out = o.script(machine, &provision::step_script(&start, &mac_home()), &mut |_| {})?;
+    if out.contains("VIEWER_STALE") {
+        return Err("Fedora updated mutter since GNOME's window viewer was built: click Set up / Repair to rebuild it (about 20 s).".into());
+    }
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
         if let Some(id) = find_window(o, machine) {
             o.run(&["apps", "show", &id.to_string()])?;
-            let cfg = Config { machine: machine.into(), ..Config::load() };
             // Immersive: the viewer opens maximized; real full screen when Gnomac may do it
             if cfg.immersive && crate::keys::tap::trusted() {
                 std::thread::sleep(Duration::from_millis(500));
@@ -377,7 +405,9 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
     }
     on(provision::Event::Line(&format!("snapshot {name}")));
     let out = o.script(&cfg.machine, UPDATE_SCRIPT, &mut |l| on(provision::Event::Line(l)))?;
-    setup(o, cfg, on)?;
+    setup(o, cfg, on).map_err(|e| {
+        format!("{e}\nThe machine was saved as snapshot '{name}' before the update: if GNOME no longer opens, restore it (Machine > Snapshots, or `gnomac restore {name}`).")
+    })?;
     Ok(if out.contains("GNOMAC_SHELL_CHANGED") && find_window(o, &cfg.machine).is_some() {
         "Updated. GNOME, mutter or Mesa changed: close and reopen GNOME to use them.".into()
     } else {

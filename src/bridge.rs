@@ -29,7 +29,7 @@ impl Kind {
             Kind::Mic => 5601,
         }
     }
-    fn unit(self) -> &'static str {
+    pub fn unit(self) -> &'static str {
         match self {
             Kind::Camera => "mac-camera",
             Kind::Mic => "mac-mic",

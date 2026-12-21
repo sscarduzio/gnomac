@@ -22,8 +22,11 @@
 - A step is skipped only if the machine recorded its **current version** and its **check passes**. So:
   a failed run resumes at the failed step; a new app version redoes only changed steps; drift (a mutter update
   that outdates the patched viewer, a Mesa update that outdates the Flatpak driver copy) is repaired by "Repair".
-- A step's version is its number plus a hash (FNV-1a) of the assets it consumes, so editing `guest/mdk/*.patch`
-  rebuilds the viewer on every machine without anyone bumping a number.
+  A viewer older than the installed mutter shows in the status ("Repair to rebuild the viewer"), and opening GNOME
+  then stops at once with that message instead of waiting 90 s for a window that can't come.
+- A step's version is its number plus a hash (FNV-1a) of the assets it consumes and of its own `check_`/`apply_`
+  text in `steps.sh`, so editing `guest/mdk/*.patch` or a step rebuilds it on every machine without anyone bumping a
+  number. Helpers a step calls aren't hashed: bump the step's number when changing one.
 - Guest binaries are never shipped: the layer and the viewer are compiled in the machine from embedded sources
   and Fedora's own source RPM, so they always match the installed mutter/Mesa and are reproducible.
 - `apply_` runs as the default user; root parts use `sudo -n` (OrbStack machines have passwordless sudo).
@@ -52,7 +55,13 @@ Immersive Mode is the viewer patch `MDK_FULLSCREEN=1` → `gtk_window_fullscreen
 (`gnomac fullscreen`, Control-Option-Command-F as a Carbon hot key, no permission) sends SIGUSR1 to the viewer
 (patch 0003); Gnomac first checks the running viewer has that handler, since SIGUSR1 kills an older one.
 Work runs on threads that write to one `Mutex`; a 0.5 s main-thread timer redraws from it, and a poller refreshes
-status every 3 s (never starting a stopped machine, since `orbctl run` would).
+status every 3 s while the window is on screen or something is changing, every 30 s otherwise. It never starts a
+stopped machine (`orbctl run` would): it checks the state again right before looking inside, and doesn't look
+inside while an action runs. Its `orbctl` queries are killed after 20 s. A panicking action ends as an error
+instead of leaving the app busy. Settings are read from disk for every change (`gnomac set` in a terminal changes
+them too) and written atomically; a `GNOMAC_MACHINE` override is never saved. Turning a bridge on or off while the
+machine is stopped only saves the setting: opening GNOME brings the units in line, and refreshes the saved GUI
+environment (`session.env`) from OrbStack's current one.
 
 ## Finding the GNOME window
 OrbStack's `apps list` gives titles but not machines. The viewer patch sets the title from `MDK_WINDOW_TITLE`

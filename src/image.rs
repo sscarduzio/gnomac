@@ -189,16 +189,22 @@ fn create(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> 
                 .arg("_orbstack"),
             "writing the machine config",
         )?;
-        let export = Command::new(&d).args(["export", &ctr]).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
-        sh(
+        let mut export = Command::new(&d).args(["export", &ctr]).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+        let repack = sh(
             Command::new("/usr/bin/tar")
                 .env("COPYFILE_DISABLE", "1")
                 .args(["-r", "-f"])
                 .arg(&tar)
                 .args(["--exclude", ".dockerenv", "-s", ",^,rootfs/,S", "@-"])
-                .stdin(export.stdout.unwrap()),
+                .stdin(export.stdout.take().unwrap()),
             "repacking the image",
-        )?;
+        );
+        // a short export makes a valid but truncated tar: its own exit status is the only sign
+        let exported = export.wait().map_err(|e| e.to_string())?;
+        repack?;
+        if !exported.success() {
+            return Err(format!("docker export failed ({exported})"));
+        }
         // orbctl import reads .tar.zst only, and macOS has no zstd: the Fedora image does.
         let zst = tmp.join("machine.tar.zst");
         sh(

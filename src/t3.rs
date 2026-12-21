@@ -74,7 +74,7 @@ fn varint(b: &[u8], i: &mut usize) -> Option<u64> {
 fn snappy(b: &[u8]) -> Option<Vec<u8>> {
     let mut i = 0;
     let n = varint(b, &mut i)? as usize;
-    let mut out = Vec::with_capacity(n);
+    let mut out = Vec::with_capacity(n.min(b.len() * 8)); // n comes from the file: never trust it for an allocation
     let le = |b: &[u8], i: usize, k: usize| -> Option<usize> { Some(b.get(i..i + k)?.iter().rev().fold(0, |a, &x| a << 8 | x as usize)) };
     while i < b.len() {
         let t = b[i];

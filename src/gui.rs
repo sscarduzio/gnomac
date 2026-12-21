@@ -20,15 +20,16 @@ use std::time::Duration;
 // ---------- shared state between worker threads and the UI ----------
 
 struct Shared {
-    cfg: Option<Config>,
     status: Option<Status>,
     busy: Option<String>,
     progress: Option<f64>,
     message: String,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { cfg: None, status: None, busy: None, progress: None, message: String::new() });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { status: None, busy: None, progress: None, message: String::new() });
 static REFRESH: AtomicBool = AtomicBool::new(true);
+/// Gnomac's window is on screen (set by the UI tick): the poller refreshes every 3 s then, else every 30 s.
+static VISIBLE: AtomicBool = AtomicBool::new(true);
 /// Asked this run whether to bring an older machine's setup up to date (once per launch; Repair stays available).
 static UPGRADE_ASKED: AtomicBool = AtomicBool::new(false);
 /// Set once Full Disk Access shows up after the guided flow: the tick reopens that import.
@@ -39,7 +40,7 @@ fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
 }
 
 fn cfg() -> Config {
-    shared(|s| s.cfg.clone()).unwrap_or_else(Config::load)
+    Config::load() // always from disk: `gnomac set` in a terminal changes it too
 }
 
 fn log(line: &str) {
@@ -51,7 +52,8 @@ fn log(line: &str) {
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
 fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
     let started = shared(|s| {
-        if s.busy.is_some() {
+        if let Some(b) = &s.busy {
+            s.message = format!("Still busy: {b}. Try again when it finishes."); // the click is dropped, say why
             return false;
         }
         s.busy = Some(what.to_string());
@@ -63,7 +65,8 @@ fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static)
     }
     log(&format!("== {what}"));
     std::thread::spawn(move || {
-        let r = f();
+        // a panic must not leave the app busy forever
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("internal error (details in the log)".into()));
         log(&format!("== result: {r:?}"));
         shared(|s| {
             s.busy = None;
@@ -78,8 +81,16 @@ fn poller() {
     std::thread::spawn(|| {
         let mut ticks = 0;
         loop {
-            if REFRESH.swap(false, Ordering::SeqCst) || ticks >= 12 {
-                let mut st = app::status(&cfg());
+            // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
+            // processes (and a shell in the machine).
+            let (busy, prev) = shared(|s| (s.busy.is_some(), s.status.clone()));
+            let moving = prev.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped");
+            let every = if VISIBLE.load(Ordering::SeqCst) || busy || moving { 12 } else { 120 };
+            if REFRESH.swap(false, Ordering::SeqCst) || ticks >= every {
+                let mut st = app::status(&cfg(), !busy);
+                if busy && let Some(p) = prev {
+                    (st.setup, st.gnome_version, st.viewer_stale) = (p.setup, p.gnome_version, p.viewer_stale); // not probed while an action runs
+                }
                 app::reconcile_bridges(st.running()); // the saved setting (GUI or CLI) decides what is captured
                 (st.camera, st.mic) = (crate::bridge::running(Kind::Camera), crate::bridge::running(Kind::Mic));
                 shared(|s| s.status = Some(st));
@@ -227,6 +238,8 @@ define_class!(
 
         #[unsafe(method(tick:))]
         fn tick(&self, _t: &NSTimer) {
+            let visible = self.ivars().borrow().window.as_ref().is_some_and(|w| w.isVisible() && !w.isMiniaturized());
+            VISIBLE.store(visible, Ordering::SeqCst);
             keys::tap::tick(&cfg(), log);
             let tag = ACCESS_READY.swap(0, Ordering::SeqCst);
             if tag != 0 {
@@ -569,14 +582,14 @@ impl Controller {
                 with_orb!(if on { "Turning the bridge off" } else { "Turning the bridge on" }, |o, _m| {
                     let mut c = cfg();
                     app::set_bridge(&o, &mut c, k, !on)?;
-                    shared(|s| s.cfg = Some(c));
                     Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
                 })
             }
             act::IMMERSIVE | act::KEYBOARD | act::CMD_CAPTURE | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN => {
                 toggle(&mut c, tag);
-                let _ = c.save();
-                shared(|s| s.cfg = Some(c.clone()));
+                if let Err(e) = c.save() {
+                    shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
+                }
                 if tag == act::CMD_CAPTURE && c.cmd_capture && !keys::tap::trusted() {
                     keys::tap::ask_permission();
                 }
@@ -600,8 +613,9 @@ impl Controller {
                 } else {
                     c.extras.retain(|e| e != id)
                 }
-                let _ = c.save();
-                shared(|s| s.cfg = Some(c));
+                if let Err(e) = c.save() {
+                    shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
+                }
                 if adding && st.machine.is_some() {
                     work("Installing", || setup_then(false));
                 }
@@ -656,7 +670,7 @@ impl Controller {
 
     fn redraw(&self) {
         let ui = self.ivars().borrow();
-        let (st, busy, progress, message, c) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), s.cfg.clone().unwrap_or_default()));
+        let (st, busy, progress, message, c) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), Config::load()));
         let st = st.unwrap_or_default();
         let ready = st.orb().is_some();
         let exists = st.machine.is_some();
@@ -675,6 +689,7 @@ impl Controller {
                 Some(Detect::NoCli) => "OrbStack's command-line tool is missing: reinstall OrbStack.".into(),
                 Some(Detect::Ready { .. }) if st.window => "GNOME is open".into(),
                 Some(Detect::Ready { .. }) if !exists => "Not set up yet: one click installs GNOME (about 5–10 minutes)".into(),
+                Some(Detect::Ready { .. }) if running && st.viewer_stale => "Fedora updated GNOME's window system: Repair to rebuild the viewer".into(),
                 Some(Detect::Ready { .. }) if running && !set_up => "Setup incomplete or outdated: click to finish it".into(),
                 Some(Detect::Ready { .. }) => "Ready to launch".into(),
             }
@@ -965,7 +980,6 @@ fn view<T: AsRef<NSView>>(v: &T) -> Retained<NSView> {
 
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
-    shared(|s| s.cfg = Some(Config::load()));
     let c = cfg();
     let ns_app = NSApplication::sharedApplication(mtm);
     ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);

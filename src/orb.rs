@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::time::Duration;
 
 /// 2.3.0 added GPU (Venus) and GUI (Wayland) support for machines.
 pub const MIN_VERSION: (u32, u32, u32) = (2, 3, 0);
@@ -174,6 +175,40 @@ pub struct Orb {
     pub bin: PathBuf,
 }
 
+/// Read-only queries: answered in well under a second normally.
+fn query_deadline(args: &[&str]) -> Option<Duration> {
+    let quick =
+        matches!(args, ["list", ..] | ["snapshot", "list", ..] | ["config", "show", ..] | ["apps", "list", ..] | ["create", "--list"] | ["version", ..]);
+    quick.then_some(Duration::from_secs(20))
+}
+
+/// Like `Command::output`, but the child is killed after `limit`.
+pub fn output_within(cmd: &mut Command, limit: Duration) -> Result<Output, String> {
+    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
+    let read = |mut r: Box<dyn std::io::Read + Send>| {
+        std::thread::spawn(move || {
+            let mut v = vec![];
+            let _ = r.read_to_end(&mut v);
+            v
+        })
+    };
+    let (o, e) = (read(Box::new(out)), read(Box::new(err)));
+    let end = std::time::Instant::now() + limit;
+    let status = loop {
+        if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
+            break s;
+        }
+        if std::time::Instant::now() > end {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(format!("no answer within {} s", limit.as_secs()));
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    };
+    Ok(Output { status, stdout: o.join().unwrap_or_default(), stderr: e.join().unwrap_or_default() })
+}
+
 fn ok(out: Output, what: &str) -> Result<String, String> {
     if out.status.success() {
         Ok(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -204,9 +239,15 @@ impl Orb {
         Ok(o)
     }
 
+    /// orbctl with no stdin. Queries the poller makes every few seconds get a deadline (a wedged OrbStack must not
+    /// pile up processes); long operations (start, export, snapshot restore, ...) have none.
     pub fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = Command::new(&self.bin).args(args).stdin(Stdio::null()).output().map_err(|e| format!("orbctl: {e}"))?;
-        ok(out, &format!("orbctl {}", args.first().unwrap_or(&"")))
+        let what = format!("orbctl {}", args.first().unwrap_or(&""));
+        let out = match query_deadline(args) {
+            Some(d) => output_within(Command::new(&self.bin).args(args), d).map_err(|e| format!("{what}: {e}"))?,
+            None => Command::new(&self.bin).args(args).stdin(Stdio::null()).output().map_err(|e| format!("orbctl: {e}"))?,
+        };
+        ok(out, &what)
     }
 
     pub fn machines(&self) -> Result<Vec<Machine>, String> {
@@ -283,6 +324,19 @@ pub fn mac_dir_of(machine: &str) -> PathBuf {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn output_within_kills_a_hung_child() {
+        let t = Instant::now();
+        assert!(super::output_within(Command::new("sleep").arg("5"), Duration::from_millis(200)).is_err());
+        assert!(t.elapsed() < Duration::from_secs(2));
+        let o = super::output_within(Command::new("echo").arg("hi"), Duration::from_secs(5)).unwrap();
+        assert_eq!(o.stdout, b"hi\n");
+        assert!(super::query_deadline(&["list", "--format", "json"]).is_some() && super::query_deadline(&["export", "m", "f"]).is_none());
+    }
+
     use super::*;
 
     #[test]

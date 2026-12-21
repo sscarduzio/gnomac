@@ -53,7 +53,7 @@ fn log_line(line: &str) {
 fn cli(args: &[String]) -> Result<(), String> {
     let mut cfg = Config::load();
     let a: Vec<&str> = args.iter().map(String::as_str).collect();
-    let st = || app::status(&cfg);
+    let st = || app::status(&cfg, true);
     let orb = || app::require(orb::detect_orb());
     match a.as_slice() {
         ["status"] => {
@@ -65,6 +65,9 @@ fn cli(args: &[String]) -> Result<(), String> {
             }
             if let Some((d, t)) = s.setup {
                 println!("setup: {d}/{t} steps current");
+            }
+            if s.viewer_stale {
+                println!("viewer: built for an older mutter: run `gnomac setup` to rebuild it");
             }
             println!("window: {}\ncamera bridge: {}\nmic bridge: {} (setting; the Gnomac app does the capture)", s.window, cfg.camera, cfg.mic);
             s.snapshots.iter().for_each(|x| println!("snapshot: {} ({})", x.name, x.created));

@@ -151,12 +151,19 @@ check_session() {
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
+# The user manager lacks part of OrbStack's GUI env (Mesa/Vulkan/GSK settings): snapshot it from this orb shell.
+# Also run on every open (OrbStack's env can change with its updates). Values with a quote are left out: no
+# quoting that both systemd's EnvironmentFile and bash read the same way.
+session_env() {
+  mkdir -p ~/.config/gnomac
+  env | grep -E '^(MESA_|VK_|GSK_|LIBVA_|GST_VAAPI|ANGLE_|QSG_|ELECTRON_|MOZ_|SDL_|CHROMIUM_|WEBKIT_|BROWSER=|NO_AT_BRIDGE=|WAYLAND_DISPLAY=)' \
+    | grep -v "['\"\\\\]" | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env.tmp &&
+    mv ~/.config/gnomac/session.env.tmp ~/.config/gnomac/session.env
+}
 apply_session() {
   userbus; mkdir -p $UNITS ~/.config/gnomac
   install -m 644 $D/units/*.service $UNITS/
-  # The user manager lacks part of OrbStack's GUI env (Mesa/Vulkan/GSK settings): snapshot it from this orb shell.
-  env | grep -E '^(MESA_|VK_|GSK_|LIBVA_|GST_VAAPI|ANGLE_|QSG_|ELECTRON_|MOZ_|SDL_|CHROMIUM_|WEBKIT_|BROWSER=|NO_AT_BRIDGE=|WAYLAND_DISPLAY=)' \
-    | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env
+  session_env
   systemctl --user daemon-reload
   systemctl --user enable gnomac-session.service
   # Cmd capture listener: idle until Gnomac connects with the bridge token (see sinkauth.py)

@@ -104,7 +104,8 @@ overview. Keys without Cmd keep going through OrbStack.
 
 **Updates** go through **Update System** in the menu-bar item (or `gnomac update`): it takes a `pre-update-…` snapshot
 (the last two are kept), runs `dnf upgrade` and `flatpak update` in the machine, then rechecks setup, which rebuilds
-the viewer for a new mutter. GNOME Software installs apps but shows no updates: its "Restart & Update" needs a
+the viewer for a new mutter. If that recheck fails, the error names the snapshot to restore. A mutter updated some
+other way shows as "Repair to rebuild the viewer" in the status. GNOME Software installs apps but shows no updates: its "Restart & Update" needs a
 reboot that GNOME's devkit mode can't do, and its Fedora upgrade offer isn't tested with Gnomac yet (`dnf upgrade`
 stays on the same Fedora release).
 
