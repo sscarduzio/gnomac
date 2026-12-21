@@ -136,7 +136,7 @@ up blind.
 
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:
-- GNOME Shell 50 in `--devkit` mode, shown on the Mac by OrbStack as one window; a systemd user unit with linger
+- GNOME Shell in `--devkit` mode, shown on the Mac by OrbStack as one window; a systemd user unit with linger
   starts it at boot. It stops Fedora's own PipeWire while GNOME runs and uses its own.
 - A Vulkan layer that hides 8-bit index buffers on OrbStack's GPU, which draws nothing with them
   ([orbstack/orbstack#2851](https://github.com/orbstack/orbstack/issues/2851)); without it GNOME Shell shows no text.
@@ -154,8 +154,20 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 - Flatpak with Flathub, plus the machine's Venus Vulkan driver for Flatpak apps (Flathub's arm64 runtime has none).
 - Overlay key on Option.
 - PipeWire quantum 2048 (OrbStack's sound card crackles below that) and new outputs at 100% volume.
+- The startup work gnome-session would do (GNOME runs without it): gnome-settings-daemon's plugins, so custom
+  keyboard shortcuts, media and volume keys work; the accessibility registry; and apps in `~/.config/autostart` (and
+  `/etc/xdg/autostart`) start at login. `gdm` (installed with GNOME Shell) is turned off: GNOME is not started
+  from a login screen here.
+- `wl-clipboard` (`wl-copy`/`wl-paste`), so terminal apps reach the clipboard.
 - Files: Downloads and Documents are the Mac's `~/Downloads` and `~/Documents` (browsers save where you expect),
   plus a "Mac Home" bookmark.
+
+### After updating Gnomac
+A new Gnomac version may change setup. Existing machines are **not** changed automatically: Settings → Machine shows
+"*n* of *m* setup steps current" when something is pending. **Repair** (or `gnomac setup`) brings the machine up to
+date, and **Update System** does it too after updating packages. Only the steps that changed run (each step records
+a version plus a hash of the files it uses), usually in seconds; then close and reopen GNOME (or Log Out) so the
+session picks up the change.
 
 ## Build
 ```bash

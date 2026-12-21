@@ -108,3 +108,31 @@ machine stops on poweroff), `reboot`, or stops `gnomac-session`. The dialog need
 sets `XDG_SESSION_ID` to the user's linger session. No inhibitors: apps get SIGTERM from systemd's clean stop.
 The `gnomac@gnomac` extension adds the Quick Settings button; it and `gnomac-settings.desktop` run OrbStack's
 `mac open gnomac://settings`, handled by `application:openURLs:` in `src/gui.rs` (scheme in Info.plist).
+
+## Session startup (what gnome-session would do)
+
+`session-manager.py` also does gnome-session's startup work, once `org.gnome.Shell` appears on the private bus:
+- **gnome-settings-daemon plugins**: `gsd-media-keys` (custom shortcuts, volume and media keys), `keyboard`,
+  `a11y-settings`, `housekeeping`, `sharing`, `power`, `color`, `datetime`, `sound`. Fedora ships them only as
+  systemd user units bound to `gnome-session.target`, which never starts here, and they must be on the Shell's
+  private bus anyway. `gsd-xsettings` is left out (`--no-x11`). A plugin that exits is restarted after 2 s; after 5
+  exits within 10 s of starting, it is given up (logged).
+- **AT-SPI registry** (`at-spi2-registryd`), same supervision. Without it GTK apps log *Could not activate remote
+  peer 'org.a11y.atspi.Registry': unit failed*: the accessibility bus is a `dbus-broker`, which activates services
+  only through systemd, and it asks systemd over the private session bus, where there is none.
+- **XDG autostart**: `.desktop` files in `/etc/xdg/autostart` and `~/.config/autostart` (a user file overrides a
+  system one of the same name), honoring `OnlyShowIn`/`NotShowIn` (`XDG_CURRENT_DESKTOP=GNOME`), `Hidden`,
+  `X-GNOME-Autostart-enabled=false` and `AutostartCondition=GSettings <schema> <key>`. Skipped: other conditions
+  (`unless-exists`, ...) and `X-GNOME-HiddenUnderSystemd=true` entries, which systemd user units already run (e.g.
+  localsearch; a second copy would fight over its database).
+
+Everything started here inherits `WAYLAND_DISPLAY=gnome-wl` and lives in `gnomac-session.service`'s cgroup, so it
+ends with the session. Its output goes to `$XDG_RUNTIME_DIR/gnomac-session.log` (`session-manager: ...` lines).
+Known harmless warnings: gsd plugins log *No such method RegisterClient* (the stand-in has no client registration)
+and gsd-media-keys *Could not create transient scope* (no systemd on the private bus; launched commands stay in the
+session's cgroup).
+
+`gdm` comes with the `gnome-shell` package. Setup masks it: GNOME here starts as `gnomac-session`, not from a display
+manager, and while gdm is on the system bus the Shell creates its screen shield (whose unlock needs gdm's greeter)
+and deletes `~/.local/share/gnome-shell/lock-warning-shown` at every start, bringing back the "Screen Lock disabled"
+notice.

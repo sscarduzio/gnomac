@@ -4,6 +4,12 @@
 2. `.github/workflows/release.yml` tests, builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
    `.sha256`, and publishes a GitHub Release with generated notes.
 
+3. Release notes: say when users should press **Repair** (Settings → Machine) or **Update System**: changes under
+   `guest/` (setup, session) reach existing machines only then (see README, "After updating Gnomac").
+
+CI runs `cargo clippy -- -D warnings` on the newest stable Rust; run `rustup update` before pushing, since a newer
+clippy adds lints (a 1.97 → 1.100 gap broke CI once).
+
 ## Optional secrets (Settings → Secrets and variables → Actions)
 Each step is skipped when its secrets are missing.
 

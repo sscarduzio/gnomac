@@ -2,6 +2,8 @@
 
 Host: M1 Max, macOS 27, OrbStack 2.3.0. Machine `gnomac-e2e`, created from zero by the run.
 Reproduce: `./scripts/bundle.sh && scripts/e2e.sh gnomac-e2e` (it **deletes** the named machine first).
+Only the in-machine checks, on an existing machine (nothing deleted): `orbctl run -m <machine> bash -c "GNOMAC_REPO=$PWD bash scripts/e2e-verify.sh"`.
+`GNOMAC_REPO` is required: without it the GPU and RPM-install checks can't find their helpers and report false FAILs.
 Full log: [e2e/gnomac-e2e-run.txt](e2e/gnomac-e2e-run.txt).
 
 ## Timings (release-candidate run from zero, 12:34, on the current code)
