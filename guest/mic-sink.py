@@ -4,9 +4,10 @@
 # On demand: Gnomac keeps the Mac mic (and its indicator) off until an app here records from "Mac Microphone";
 # this script tells it over the same connection, "1" in use / "0" idle.
 # (Tried and dropped: GStreamer pipewiresink mode=provide loses ~90% of audio; module-pipe-source slipped a byte.)
-# Usage: mic-sink.py [port]
-import atexit, signal, socket, subprocess, sys, threading, time
-port = int(sys.argv[1]) if len(sys.argv) > 1 else 5601
+# Authenticated by sinkauth.py. Usage: mic-sink.py <port>
+import atexit, signal, subprocess, sys, threading, time
+import sinkauth
+port = int(sys.argv[1])
 pa = lambda *a: subprocess.run(['pactl', *a], capture_output=True, text=True).stdout
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))  # so atexit runs on `systemctl stop`
 def ensure_source():  # (re)create it on every connection: a restarted PipeWire (GNOME restart) loses the module
@@ -31,22 +32,23 @@ def tell_demand(conn):  # until the connection ends
             except OSError: return
             print('mic-sink:', 'in use' if d else 'idle', flush=True); last = d
         time.sleep(0.5)
-srv = socket.create_server(('0.0.0.0', port), reuse_port=True)
-while True:
-    conn, _ = srv.accept()
-    ensure_source()
-    conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    # autoconnect off + explicit link: WirePlumber won't target a virtual source and would send this to the speakers
-    cat = subprocess.Popen(['pw-cat', '--playback', '--raw', '--format', 's16', '--rate', '48000', '--channels', '1',
-                            '--channel-map', 'mono', '--latency', '20ms', '-P',
-                            '{ node.autoconnect = false node.name = mac-mic-feed media.role = Communication }', '-'],
-                           stdin=subprocess.PIPE)
-    atexit.register(cat.kill)
-    for _ in range(50):
-        if subprocess.run(['pw-link', 'mac-mic-feed:output_MONO', 'mac-mic:input_MONO'], capture_output=True).returncode == 0: break
-        time.sleep(0.1)
-    threading.Thread(target=tell_demand, args=(conn,), daemon=True).start()
-    try:
-        while (d := conn.recv(4096)): cat.stdin.write(d); cat.stdin.flush()
-    except OSError: pass  # broken pipe, or reset when Gnomac quits
-    conn.close(); cat.kill(); cat.wait()  # Mac side stopped or reconnecting: wait for the next connection
+one = threading.Lock()  # one feed at a time: a replacing client waits for the old one to clean up
+def serve(conn):
+    with one:
+        ensure_source()
+        # autoconnect off + explicit link: WirePlumber won't target a virtual source and would send this to the speakers
+        cat = subprocess.Popen(['pw-cat', '--playback', '--raw', '--format', 's16', '--rate', '48000', '--channels', '1',
+                                '--channel-map', 'mono', '--latency', '20ms', '-P',
+                                '{ node.autoconnect = false node.name = mac-mic-feed media.role = Communication }', '-'],
+                               stdin=subprocess.PIPE)
+        atexit.register(cat.kill)
+        for _ in range(50):
+            if subprocess.run(['pw-link', 'mac-mic-feed:output_MONO', 'mac-mic:input_MONO'], capture_output=True).returncode == 0: break
+            time.sleep(0.1)
+        sinkauth.ack(conn)
+        threading.Thread(target=tell_demand, args=(conn,), daemon=True).start()
+        try:
+            while (d := conn.recv(4096)): cat.stdin.write(d); cat.stdin.flush()
+        except OSError: pass  # broken pipe, reset when Gnomac quits, or replaced by a new connection
+        cat.kill(); cat.wait()  # Mac side stopped or reconnecting: wait for the next connection
+sinkauth.serve(port, 'mic-sink', serve)

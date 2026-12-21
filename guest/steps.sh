@@ -159,8 +159,10 @@ apply_session() {
     | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env
   systemctl --user daemon-reload
   systemctl --user enable gnomac-session.service
-  # Cmd capture listener: idle until Gnomac connects with the token it writes (see key-sink.py)
+  # Cmd capture listener: idle until Gnomac connects with the bridge token (see sinkauth.py)
   systemctl --user enable mac-keys.service && systemctl --user restart mac-keys.service
+  # Camera/mic bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
+  for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }

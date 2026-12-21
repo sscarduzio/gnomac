@@ -26,6 +26,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "mic-sink.py",
     "key-sink.py",
     "session-manager.py",
+    "sinkauth.py",
     "gnomac-settings.desktop",
     "49-gnomac.rules",
     "10-orbsnd-quantum.conf",
@@ -85,7 +86,7 @@ pub const STEPS: &[Step] = &[
     step(
         "session",
         "Installing the GNOME autostart unit",
-        &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "session-manager.py", "gnome-session.sh"],
+        &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
     ),
     Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
     Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },

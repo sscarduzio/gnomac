@@ -66,6 +66,13 @@ runs, so the CLI only changes the setting. **On demand:** Gnomac stays connected
 the Mac device runs, and its light/indicator is on, only while a Linux app uses it. A black frame at start makes the
 camera visible to apps before any Mac frame arrives.
 
+**Authentication** (`guest/sinkauth.py`, shared by `key-sink`, `cam-sink`, `mic-sink`): the ports are reachable from
+every OrbStack machine and container, so each connection first sends the token from `~/.config/gnomac/bridge.token`
+(0600, made once; Gnomac reads it with `orbctl run`), as one line within 5 s. The service answers `ok` once it can take
+input (the key helper only after its RemoteDesktop session is up); Gnomac counts a connection as live only after
+that, and stops taking Cmd from macOS the moment a write fails. A newly authenticated client replaces the current
+one, so a stale connection can't hold a bridge. `scripts/test_sinkauth.py` checks the handshake in CI.
+
 ## Releases, signing and notarization
 `scripts/bundle.sh` → `scripts/sign.sh app` → `scripts/dmg.sh` → `scripts/sign.sh dmg`, driven by
 `.github/workflows/release.yml` on a `v*` tag. Signing (hardened runtime; the helper gets the camera and audio-input

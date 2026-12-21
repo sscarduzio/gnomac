@@ -23,6 +23,7 @@ jobs:
         run: |
           python3 -m py_compile guest/*.py scripts/*.py
           ruff check --select F,E9 guest scripts
+          python3 scripts/test_sinkauth.py
       - name: Bundle (app + DMG)
         run: |
           scripts/bundle.sh

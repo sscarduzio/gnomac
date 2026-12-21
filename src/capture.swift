@@ -12,17 +12,20 @@ func say(_ s: String) { FileHandle.standardError.write(("capture: " + s + "\n").
 
 /// TCP link to the machine: reconnects every second until stopped; drops data while not connected.
 class Link: NSObject {
-    let q = DispatchQueue(label: "gnomac.capture"); let host: String, port: NWEndpoint.Port
+    let q = DispatchQueue(label: "gnomac.capture"); let host: String, port: NWEndpoint.Port, token: String
     var conn: NWConnection?; var ready = false; var inflight = 0; var stopped = false
     let session = AVCaptureSession()
-    init(host: String, port: UInt16) { self.host = host; self.port = NWEndpoint.Port(rawValue: port)! }
+    init(host: String, port: UInt16, token: String) { self.host = host; self.port = NWEndpoint.Port(rawValue: port)!; self.token = token }
     func connect() {
         let p = NWProtocolTCP.Options(); p.noDelay = true
         let c = NWConnection(host: NWEndpoint.Host(host), port: port, using: NWParameters(tls: nil, tcp: p))
         c.stateUpdateHandler = { [weak self] st in
             guard let self else { return }
             switch st {
-            case .ready: self.ready = true; self.inflight = 0; say("connected to \(self.host):\(self.port)"); self.listen(c)
+            case .ready:  // token first (guest/sinkauth.py); data flows only after the machine's "ok"
+                self.ready = false; self.inflight = 0
+                c.send(content: (self.token + "\n").data(using: .utf8), completion: .contentProcessed { _ in })
+                self.listen(c)
             case .failed, .waiting, .cancelled:
                 self.ready = false; c.cancel(); self.want(false)
                 if self.conn === c && !self.stopped { self.conn = nil; self.q.asyncAfter(deadline: .now() + 1) { if !self.stopped { self.connect() } } }
@@ -34,7 +37,10 @@ class Link: NSObject {
     func listen(_ c: NWConnection) {
         c.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] d, _, done, err in
             guard let self, self.conn === c else { return }
-            if let last = d?.last { self.want(last == UInt8(ascii: "1")) }
+            if !self.ready, let d, d.starts(with: Array("ok\n".utf8)) {
+                self.ready = true; say("connected to \(self.host):\(self.port)")
+            }
+            if self.ready, let last = d?.last, last != UInt8(ascii: "\n") { self.want(last == UInt8(ascii: "1")) }
             if done || err != nil { c.cancel() } else { self.listen(c) }  // closed by the machine: .cancelled reconnects
         }
     }
@@ -118,11 +124,11 @@ let ctl = DispatchQueue(label: "gnomac.capture.ctl")
 nonisolated(unsafe) var active: [Int32: Link] = [:]
 
 @_cdecl("gnomac_capture_start")
-public func captureStart(_ kind: Int32, _ host: UnsafePointer<CChar>, _ port: UInt16) {
-    let h = String(cString: host)
+public func captureStart(_ kind: Int32, _ host: UnsafePointer<CChar>, _ port: UInt16, _ token: UnsafePointer<CChar>) {
+    let h = String(cString: host), t = String(cString: token)
     ctl.sync {
         if active[kind] != nil { return }
-        let l: Link = kind == 0 ? Camera(host: h, port: port) : Mic(host: h, port: port)
+        let l: Link = kind == 0 ? Camera(host: h, port: port, token: t) : Mic(host: h, port: port, token: t)
         active[kind] = l  // ponytail: stays "on" when macOS denies access (logged); the switch still turns it off
         AVCaptureDevice.requestAccess(for: kind == 0 ? .video : .audio) { ok in
             ctl.async {

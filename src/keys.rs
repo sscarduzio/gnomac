@@ -379,7 +379,7 @@ pub mod tap {
     }
     thread_local!(static RT: RefCell<Rt> = RefCell::new(Rt::default()));
     static CONN: Mutex<Option<TcpStream>> = Mutex::new(None);
-    static CONNECTING: Mutex<bool> = Mutex::new(false);
+    static CONNECTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// Real macOS full screen (its own Space) for the GNOME window, through Accessibility: OrbStack's own
     /// full screen leaves a see-through title strip. `on` None toggles. Needs `trusted()`.
@@ -505,22 +505,23 @@ pub mod tap {
     }
 
     fn connect(machine: String, log: fn(&str)) {
-        let mut busy = CONNECTING.lock().unwrap();
-        if *busy {
+        use std::sync::atomic::Ordering::SeqCst;
+        if CONNECTING.swap(true, SeqCst) {
             return;
         }
-        *busy = true;
         std::thread::spawn(move || {
             let r = (|| -> Result<TcpStream, String> {
                 let o = app::require(orb::detect_orb())?;
-                let token = o.script(&machine, "cat ~/.config/gnomac/keys.token", &mut |_| {})?;
+                let token = crate::bridge::token(&o, &machine)?;
                 let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), PORT))
                     .map_err(|e| e.to_string())?
                     .next()
                     .ok_or("no address")?;
                 let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
                 s.set_nodelay(true).ok();
-                writeln!(s, "{}", token.trim()).map_err(|e| e.to_string())?;
+                writeln!(s, "{token}").map_err(|e| e.to_string())?;
+                // Connected only once the helper says GNOME can take keys: until then Cmd stays with macOS
+                crate::bridge::await_ack(&mut s)?;
                 Ok(s)
             })();
             match r {
@@ -531,7 +532,7 @@ pub mod tap {
                 Err(e) => log(&format!("cmd capture: key helper not reachable ({e}); run Set up / Repair if this stays")),
             }
             std::thread::sleep(Duration::from_secs(2)); // no tighter retry loop than this
-            *CONNECTING.lock().unwrap() = false;
+            CONNECTING.store(false, SeqCst);
         });
     }
 
@@ -544,6 +545,8 @@ pub mod tap {
             let msg: String = keys.iter().map(|(k, d)| format!("{k} {}\n", u8::from(*d))).collect();
             if s.write_all(msg.as_bytes()).is_err() {
                 *c = None; // the next tick reconnects
+                drop(c);
+                RT.with(|r| r.borrow_mut().active = false); // Cmd goes back to macOS, not into a dead socket
             }
         }
     }
