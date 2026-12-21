@@ -108,7 +108,7 @@ impl Controller {
             }),
             act::CHROME_IMPORT => {
                 if let Some(p) = chrome_profile_picker(MainThreadMarker::from(self)) {
-                    with_orb!("Importing from Mac Chrome", |o, m| crate::chrome::import(&o, &m, &p).map(|s| format!("Imported {s}. Open Chrome in GNOME.")))
+                    with_orb!("Importing from Mac Chrome", |o, m| crate::chrome::import(&o, &m, &p).map(|s| format!("Imported {s}. Open Chrome in Linux.")))
                 }
             }
             act::SSH_IMPORT => with_orb!("Linking SSH keys", |o, m| crate::dotfiles::ssh(&o, &m).map(|s| format!("Imported {s}."))),
@@ -135,11 +135,11 @@ impl Controller {
                     mtm,
                     "Import from Mac T3",
                     "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
-                    sidebar, fonts and more, into T3 Code in GNOME. Quit T3 Code in GNOME first. The old settings stay as \
+                    sidebar, fonts and more, into T3 Code in Linux. Quit T3 Code in Linux first. The old settings stay as \
                     client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.",
                     "Import",
                 ) {
-                    with_orb!("Importing T3 settings", |o, m| crate::t3::import(&o, &m).map(|s| format!("Imported {s}. Open T3 Code in GNOME.")))
+                    with_orb!("Importing T3 settings", |o, m| crate::t3::import(&o, &m).map(|s| format!("Imported {s}. Open T3 Code in Linux.")))
                 }
             }
             act::FULLSCREEN if !ax::trusted() => {
@@ -222,7 +222,10 @@ impl Controller {
                 if let Err(e) = c.save() {
                     shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
                 }
-                shared(|s| s.message = format!("{}: machine '{}'.", d.name(), c.machine));
+                shared(|s| {
+                    s.status = None; // the other machine's: "Launch" must not show until the new one is known
+                    s.message = format!("{}: machine '{}'.", d.name(), c.machine);
+                });
                 REFRESH.store(true, Ordering::SeqCst);
             }
             act::LOGIN => {
@@ -492,7 +495,7 @@ fn chrome_profile_picker(mtm: MainThreadMarker) -> Option<String> {
         }
     };
     a.setInformativeText(&ns("Copies the profile's cookies (your signed-in sessions), saved passwords, bookmarks and history into Chrome \
-        in GNOME, replacing what is there (kept as \"…before-import\" files). Quit Chrome in GNOME first; Mac Chrome can stay open.\n\n\
+        in Linux, replacing what is there (kept as \"…before-import\" files). Quit Chrome in Linux first; Mac Chrome can stay open.\n\n\
         macOS asks whether Gnomac may use Chrome's key from your Keychain: allow it. In Linux, the imported passwords and \
         cookies are protected only by the machine's file permissions (Linux Chrome's built-in key), not by a keyring.\n\n\
         Some sites tie a sign-in to the device (Google's device-bound sessions, banks) and will still ask you to sign in."));

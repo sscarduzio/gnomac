@@ -219,7 +219,7 @@ pub fn run() {
                 "arrow.up.left.and.arrow.down.right",
                 NSColor::blackColor(),
                 "Immersive Mode",
-                "GNOME opens filling the screen. Takes effect the next time it opens.",
+                "The desktop opens filling the screen. Takes effect the next time it opens.",
                 None,
                 Some(s),
             )
@@ -327,7 +327,7 @@ pub fn run() {
         "bag.fill",
         NSColor::systemBlueColor(),
         "Everything else",
-        "Install from Software inside GNOME (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.",
+        "Install from Software or Discover inside Linux (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.",
         None,
         None,
     ));
@@ -377,7 +377,7 @@ pub fn run() {
             "doc.on.clipboard",
             NSColor::systemIndigoColor(),
             "Share Clipboard",
-            "KDE Plasma: text and images copied on the Mac paste in Linux, and back. Passwords copied from a password manager stay on the Mac. GNOME shares the clipboard by itself.",
+            "Copy and paste text and images between the Mac and KDE Plasma. GNOME always does.",
             None,
             Some(clip),
         ),
@@ -453,7 +453,7 @@ pub fn run() {
         },
         {
             let s = b.switch(pref("launch_on_open"));
-            b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch GNOME When Gnomac Opens", "Skip the Launch click.", None, Some(s))
+            b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch the Desktop When Gnomac Opens", "Skip the Launch click.", None, Some(s))
         },
         {
             let s = b.switch(pref("update_check"));
@@ -475,8 +475,8 @@ pub fn run() {
             b.row(
                 "power",
                 NSColor::systemGrayColor(),
-                "GNOME Starts with the Machine",
-                "GNOME comes back by itself after OrbStack or the Mac restarts.",
+                "Desktop Starts with the Machine",
+                "It comes back by itself after OrbStack or the Mac restarts.",
                 None,
                 Some(s),
             )
