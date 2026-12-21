@@ -10,60 +10,125 @@
 <meta property="og:image" content="https://sscarduzio.github.io/gnomac/screenshots/gnome-desktop.png">
 <link rel="icon" href="logo.svg">
 <style>
-:root{--bg:#0b0f1e;--card:#131a30;--line:#243056;--fg:#e9edf8;--dim:#9aa6c7;--blue:#4d8dff;--good:#7ee2a8}
+:root{--bg:#070a16;--card:#0f1530;--card2:#131b3d;--line:#232d57;--fg:#eef1fb;--dim:#98a3c7;--blue:#5b93ff;--violet:#9b7bff;--good:#7ee2a8;--bad:#ff8f8f}
 *{box-sizing:border-box}
-body{margin:0;background:radial-gradient(1200px 600px at 50% -10%,#1b3a8f55,transparent),var(--bg);color:var(--fg);
- font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Cantarell,sans-serif}
-main{max-width:1040px;margin:0 auto;padding:0 24px 80px}
+html{scroll-behavior:smooth}
+body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Cantarell,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+main{max-width:1080px;margin:0 auto;padding:0 24px 80px}
 a{color:var(--blue)}
-header{text-align:center;padding:72px 0 40px}
-header img{width:96px;height:96px}
-h1{font-size:clamp(2.2rem,6vw,3.8rem);line-height:1.08;margin:.4em 0 .3em;letter-spacing:-.02em;text-wrap:balance}
-h1 em{font-style:normal;color:var(--blue)}
-h2{font-size:1.9rem;letter-spacing:-.01em;margin:2.6em 0 .6em;text-wrap:balance}
-.lead{font-size:1.25rem;color:var(--dim);max-width:720px;margin:0 auto 1.6em;text-wrap:pretty}
+/* nav */
+nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);background:#070a16b8;border-bottom:1px solid #ffffff10}
+nav div{max-width:1080px;margin:0 auto;padding:10px 24px;display:flex;align-items:center;gap:22px}
+nav a{color:var(--dim);text-decoration:none;font-size:.92rem}
+nav a:hover{color:var(--fg)}
+nav .brand{display:flex;align-items:center;gap:9px;color:var(--fg);font-weight:700;font-size:1.02rem;margin-right:auto}
+nav .brand img{width:26px;height:26px}
+nav .gh{border:1px solid var(--line);border-radius:8px;padding:5px 12px;color:var(--fg)}
+/* hero */
+.hero{position:relative;text-align:center;padding:84px 0 0}
+.hero::before{content:"";position:absolute;inset:-140px -50vw 0;z-index:-2;
+ background:radial-gradient(620px 380px at 50% 8%,#2b6bea66,transparent 70%),radial-gradient(520px 340px at 72% 30%,#7b4dff3d,transparent 70%),radial-gradient(520px 340px at 26% 34%,#1fb6ff26,transparent 70%)}
+.hero::after{content:"";position:absolute;inset:-140px -50vw 0;z-index:-1;
+ background-image:linear-gradient(#ffffff0b 1px,transparent 1px),linear-gradient(90deg,#ffffff0b 1px,transparent 1px);background-size:56px 56px;
+ -webkit-mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000 20%,transparent 75%);mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000 20%,transparent 75%)}
+.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid #ffffff22;background:#ffffff0d;border-radius:99px;padding:5px 14px 5px 8px;font-size:.86rem;color:var(--dim);text-decoration:none}
+.pill b{background:linear-gradient(90deg,var(--blue),var(--violet));color:#fff;border-radius:99px;padding:1px 9px;font-size:.78rem}
+h1{font-size:clamp(2.5rem,7vw,4.6rem);line-height:1.02;margin:.45em auto .35em;letter-spacing:-.035em;font-weight:800;text-wrap:balance;max-width:14em}
+h1 em{font-style:normal;display:block;background:linear-gradient(92deg,#7fb0ff 10%,#b59bff 55%,#ff9bd8 100%);-webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:.08em}
+.lead{font-size:clamp(1.08rem,2vw,1.3rem);color:var(--dim);max-width:680px;margin:0 auto 1.7em;text-wrap:pretty}
+.lead b{color:var(--fg);font-weight:600}
 .cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
-.btn{padding:12px 22px;border-radius:10px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--fg)}
-.btn.primary{background:var(--blue);border-color:var(--blue);color:#061028}
+.btn{padding:13px 24px;border-radius:12px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--fg);background:#ffffff08;transition:transform .15s,box-shadow .15s,background .15s}
+.btn:hover{transform:translateY(-1px);background:#ffffff12}
+.btn.primary{background:linear-gradient(180deg,#6ea0ff,#3f76f0);border-color:#7fa9ff;color:#fff;box-shadow:0 8px 30px #3f76f066,inset 0 1px 0 #ffffff55}
+.btn.primary:hover{box-shadow:0 12px 40px #3f76f099,inset 0 1px 0 #ffffff55}
 code,pre{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-pre{background:#070a15;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto}
-.brew{display:inline-block;margin-top:18px}
-.shot{width:100%;height:auto;border-radius:14px;border:1px solid var(--line);box-shadow:0 30px 80px #0009;display:block}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px}
-.card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px 20px}
-.card b{display:block;margin-bottom:4px}
+pre{background:#04060f;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto}
+.brew{display:inline-flex;align-items:center;gap:12px;margin-top:20px;background:#04060fcc;border:1px solid var(--line);border-radius:10px;padding:8px 8px 8px 16px;font:14px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c8d2f2}
+.brew i{color:var(--good);font-style:normal}
+.brew button{font:inherit;font-size:12px;color:var(--dim);background:#ffffff10;border:1px solid var(--line);border-radius:7px;padding:4px 10px;cursor:pointer}
+.brew button:hover{color:var(--fg)}
+/* stage */
+.stage{position:relative;margin:64px auto 0;perspective:1800px}
+.stage::before{content:"";position:absolute;left:8%;right:8%;top:12%;bottom:-4%;z-index:-1;background:linear-gradient(90deg,#2b6bea,#8a5bff,#e25bd0);filter:blur(90px);opacity:.5}
+.stage img{transform:rotateX(9deg) scale(.97);transform-origin:50% 0;transition:transform .9s cubic-bezier(.2,.7,.2,1);animation:settle 1.2s cubic-bezier(.2,.7,.2,1) both}
+.stage:hover img{transform:none}
+@keyframes settle{from{transform:rotateX(22deg) scale(.9) translateY(40px);opacity:0}}
+.tag{position:absolute;background:#0b1026e6;border:1px solid #ffffff26;border-radius:10px;padding:7px 12px;font-size:.84rem;font-weight:600;box-shadow:0 10px 30px #0008;white-space:nowrap;backdrop-filter:blur(8px)}
+.tag::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:8px;box-shadow:0 0 10px var(--good)}
+.tag.a{left:-18px;top:22%}.tag.b{right:-18px;top:44%}.tag.c{left:6%;bottom:9%}
+.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-top:56px}
+.stats div{background:var(--bg);padding:20px 14px;text-align:center}
+.stats b{display:block;font-size:1.9rem;letter-spacing:-.03em;line-height:1.1;background:linear-gradient(180deg,#fff,#9db4ff);-webkit-background-clip:text;background-clip:text;color:transparent}
+.stats span{color:var(--dim);font-size:.86rem}
+/* sections */
+.eyebrow{display:block;color:var(--blue);font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:5.2em 0 .5em}
+h2{font-size:clamp(1.7rem,3.6vw,2.5rem);letter-spacing:-.025em;line-height:1.12;margin:0 0 .6em;text-wrap:balance;max-width:20em}
+section>p{color:#c5cde6;max-width:760px}
+.shot{width:100%;height:auto;border-radius:14px;border:1px solid #ffffff22;box-shadow:0 40px 100px #000a;display:block}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
+.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:22px;transition:border-color .2s,transform .2s}
+.card:hover{border-color:#4a61b8;transform:translateY(-2px)}
+.card u{text-decoration:none;display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:#5b93ff22;border:1px solid #5b93ff44;font-size:1.15rem;margin-bottom:12px}
+.card b{display:block;margin-bottom:4px;font-size:1.05rem}
 .card span{color:var(--dim);font-size:.95rem}
-.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:14px}
-table{border-collapse:collapse;width:100%;min-width:720px;font-size:.95rem}
-th,td{padding:12px 14px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
+.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
+table{border-collapse:collapse;width:100%;min-width:760px;font-size:.94rem}
+th,td{padding:13px 16px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
-th{color:var(--dim);font-weight:600;background:var(--card)}
-td:first-child{color:var(--dim);white-space:nowrap}
-td:last-child,th:last-child{background:#16264d;color:var(--fg);font-weight:600}
+th{color:var(--dim);font-weight:600;font-size:.84rem;letter-spacing:.04em;text-transform:uppercase}
+td:first-child{color:var(--fg);font-weight:600;white-space:nowrap}
+td:nth-child(2),td:nth-child(3){color:var(--dim)}
+td:last-child,th:last-child{background:linear-gradient(90deg,#1b2c63,#1a2456);color:var(--fg);font-weight:600;border-left:1px solid #4a61b8}
 th:last-child{color:var(--good)}
-.path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:1em 0}
-.path span{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:6px 12px;font-size:.95rem}
-.path i{color:var(--dim);font-style:normal}
-footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:70px}
+.path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:1.4em 0 1.8em}
+.path span{background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:7px 15px;font-size:.92rem;font-weight:600}
+.path span:last-child{border-color:var(--good);color:var(--good)}
+.path i{color:var(--blue);font-style:normal}
+.final{text-align:center;margin-top:90px;padding:56px 24px;border:1px solid var(--line);border-radius:24px;background:radial-gradient(500px 240px at 50% 0,#2b6bea44,transparent),var(--card)}
+.final h2{margin:0 auto .7em}
+footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
+@media(max-width:760px){.tag{display:none}nav a:not(.brand):not(.gh){display:none}.hero{padding-top:56px}}
+@media(prefers-reduced-motion:reduce){.stage img{animation:none;transition:none}}
 </style>
+
 </head>
 <body>
+<nav><div>
+  <a class="brand" href="#"><img src="logo.svg" alt="">Gnomac</a>
+  <a href="#why">Why it's different</a><a href="#features">Features</a><a href="#how">How it works</a>
+  <a class="gh" href="https://github.com/sscarduzio/gnomac">GitHub</a>
+</div></nav>
 <main>
-<header>
-  <img src="logo.svg" alt="Gnomac logo">
-  <h1>GNOME on your Mac.<br><em>Not a remote desktop. Not a VM window.</em></h1>
-  <p class="lead">A full GNOME desktop in a native macOS window, drawn by your Mac's GPU over Wayland.
-  No video stream, no emulated monitor, no compression.</p>
+<header class="hero">
+  <a class="pill" href="https://github.com/sscarduzio/gnomac/releases/latest"><b>New</b> Fedora 45 · GNOME 51 · Apple Silicon</a>
+  <h1>GNOME on your Mac.<em>Not a remote desktop. Not a VM window.</em></h1>
+  <p class="lead">A full Linux desktop in a <b>native macOS window</b>, drawn by <b>your Mac's GPU</b> over Wayland.
+  No video stream. No emulated monitor. No compression.</p>
   <div class="cta">
-    <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download the DMG</a>
-    <a class="btn" href="https://github.com/sscarduzio/gnomac">Source on GitHub</a>
-    <a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">User guide</a>
+    <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
+    <a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Read the guide</a>
   </div>
-  <pre class="brew">brew install --cask sscarduzio/tap/gnomac</pre>
+  <div class="brew"><span><i>$</i> brew install --cask sscarduzio/tap/gnomac</span><button onclick="navigator.clipboard.writeText('brew install --cask sscarduzio/tap/gnomac');this.textContent='Copied'">Copy</button></div>
+
+  <div class="stage">
+    <img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME Shell running in a native window on macOS" width="1400" height="878">
+    <span class="tag a">Native macOS window</span>
+    <span class="tag b">Rendered on the Mac GPU</span>
+    <span class="tag c">Wayland, end to end</span>
+  </div>
+
+  <div class="stats">
+    <div><b>0</b><span>video codecs in the display path</span></div>
+    <div><b>60 Hz</b><span>GPU-accelerated shell</span></div>
+    <div><b>2×</b><span>Retina, pixel-exact</span></div>
+    <div><b>Seconds</b><span>to start, no boot</span></div>
+    <div><b>0.7 MB</b><span>native Rust + AppKit app</span></div>
+  </div>
 </header>
 
-<img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME Shell running in a native window on macOS" width="1400" height="878">
-
+<section id="why">
+<span class="eyebrow">Why it's different</span>
 <h2>Every other Linux desktop on a Mac is a video of a screen</h2>
 <p>A VM draws into an emulated display. RDP, VNC and SPICE compress frames and stream them to a client.
 Gnomac does neither: GNOME's output is a <b>Wayland surface, shown by a native macOS window, drawn by the Mac's GPU</b>.
@@ -88,20 +153,29 @@ No pixels are encoded, streamed or decoded between GNOME Shell and your display.
 </table>
 </div>
 
-<h2>What you get</h2>
+</section>
+<section id="features">
+<span class="eyebrow">Features</span>
+<h2>A desktop you can actually live in</h2>
 <div class="grid">
-  <div class="card"><b>60 Hz, GPU-accelerated</b><span>GNOME Shell and GTK 4 apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
-  <div class="card"><b>Real macOS full screen</b><span>GNOME in its own Space at the display's full Retina resolution. Cmd works as Super there.</span></div>
-  <div class="card"><b>Your files, where you expect</b><span>Downloads and Documents are the Mac's. The Mac home is at the same path inside Linux.</span></div>
-  <div class="card"><b>One click to set up</b><span>Gnomac creates a Fedora 45 machine, installs GNOME and applies the fixes. Then it starts in seconds.</span></div>
-  <div class="card"><b>Camera, mic and sound without the lag</b><span>Sound and the Mac microphone are uncompressed 48 kHz PCM. The Mac camera arrives as 720p30 frames, hardware-encoded one by one and dropped rather than queued, so it never falls behind.</span></div>
-  <div class="card"><b>Tiny and native</b><span>A ~0.7 MB Rust + AppKit app. Snapshots, backups, updates and resources from one window or the CLI.</span></div>
+  <div class="card"><u>⚡</u><b>60 Hz, GPU-accelerated</b><span>GNOME Shell and GTK 4 apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
+  <div class="card"><u>⛶</u><b>Real macOS full screen</b><span>GNOME in its own Space at the display's full Retina resolution. Cmd works as Super there.</span></div>
+  <div class="card"><u>📁</u><b>Your files, where you expect</b><span>Downloads and Documents are the Mac's. The Mac home is at the same path inside Linux.</span></div>
+  <div class="card"><u>✨</u><b>One click to set up</b><span>Gnomac creates a Fedora 45 machine, installs GNOME and applies the fixes. Then it starts in seconds.</span></div>
+  <div class="card"><u>🎥</u><b>Camera, mic and sound without the lag</b><span>Sound and the Mac microphone are uncompressed 48 kHz PCM. The Mac camera arrives as 720p30 frames, hardware-encoded one by one and dropped rather than queued, so it never falls behind.</span></div>
+  <div class="card"><u>🪶</u><b>Tiny and native</b><span>A ~0.7 MB Rust + AppKit app. Snapshots, backups, updates and resources from one window or the CLI.</span></div>
 </div>
 
+</section>
+<section>
+<span class="eyebrow">Check</span>
 <h2>Prove it to yourself</h2>
 <p>In a GNOME terminal, this prints the GPU driver GNOME Shell has loaded:</p>
 <pre>grep -om1 libvulkan_virtio.so /proc/$(pgrep -ox gnome-shell)/maps</pre>
 
+</section>
+<section id="how">
+<span class="eyebrow">How it works</span>
 <h2>How it's put together</h2>
 <p><a href="https://orbstack.dev">OrbStack</a> 2.3 provides the GPU and shows Linux GUI apps as Mac windows; it is the only backend
 and Gnomac never installs it for you. GNOME Shell runs in its devkit mode. Gnomac adds what was missing: a Vulkan
@@ -113,6 +187,8 @@ working Power Off, and a native settings app.</p>
 Limits are listed in the <a href="https://github.com/sscarduzio/gnomac#known-limits-orbstack">README</a>;
 the full design is in <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p>
 
+</section>
+<div class="final"><h2>Try GNOME without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac">Star on GitHub</a></div></div>
 <footer>Gnomac is free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or OrbStack.</footer>
 </main>
 </body>
