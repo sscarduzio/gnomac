@@ -13,6 +13,7 @@ r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/
 r "uint8 text fix loaded in the shell" "grep -q liborb_uint8_layer /proc/$SH/maps" "liborb_uint8_layer.so mapped"
 r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/gnomac/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
 r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "grep -aq 'emblem-system-symbolic' /opt/gnomac/mdk/mutter-devkit && grep -aq 'background-color: #1d1d20' /opt/gnomac/mdk/mutter-devkit" "0004 patch: Gnomac buttons + opaque title bar"
+r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu \"\$(id -u)\" gsd-media-keys && pgrep -xu \"\$(id -u)\" at-spi2-registr" "started by session-manager.py"
 # The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
 # session's GPU environment, with and without the layer. "bug still there" means the layer is still needed.
 cc -O1 -o /tmp/og-idx8 "$GNOMAC_REPO/scripts/idx8.c" -lEGL -lGLESv2 2>/dev/null
