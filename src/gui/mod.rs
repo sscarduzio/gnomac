@@ -1,0 +1,352 @@
+//! The app window (sidebar + pages of cards, in the style of macOS settings apps) and the menu-bar item.
+//! objc2 + AppKit, no UI toolkit. Work runs on background threads that write into `SHARED`; a 0.5 s timer on
+//! the main thread redraws from it, and a poller refreshes the status every 3 s.
+use crate::app::{self, Config, Status};
+use crate::bridge::Kind;
+use crate::orb::{self, Detect, Resources};
+use crate::provision::{self, EXTRAS};
+use crate::{ax, keys};
+use objc2::rc::Retained;
+use objc2::runtime::{AnyObject, ProtocolObject};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
+use objc2_app_kit::*;
+use objc2_foundation::*;
+use std::cell::RefCell;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::time::Duration;
+
+mod actions;
+mod hotkey;
+mod pages;
+pub use pages::run;
+use pages::*;
+
+// ---------- shared state between worker threads and the UI ----------
+
+struct Shared {
+    /// a newer Gnomac release (from the daily check)
+    update: Option<String>,
+    status: Option<Status>,
+    busy: Option<String>,
+    progress: Option<f64>,
+    message: String,
+}
+
+static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new() });
+static REFRESH: AtomicBool = AtomicBool::new(true);
+/// Gnomac's window is on screen (set by the UI tick): the poller refreshes every 3 s then, else every 30 s.
+static VISIBLE: AtomicBool = AtomicBool::new(true);
+/// Asked this run whether to bring an older machine's setup up to date (once per launch; Repair stays available).
+static UPGRADE_ASKED: AtomicBool = AtomicBool::new(false);
+/// Set once Full Disk Access shows up after the guided flow: the tick reopens that import.
+static ACCESS_READY: AtomicIsize = AtomicIsize::new(0); // the import (act tag) to reopen
+
+fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
+    f(&mut SHARED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+fn cfg() -> Config {
+    Config::load() // always from disk: `gnomac set` in a terminal changes it too
+}
+
+use app::log;
+
+/// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
+fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    let started = shared(|s| {
+        if let Some(b) = &s.busy {
+            s.message = format!("Still busy: {b}. Try again when it finishes."); // the click is dropped, say why
+            return false;
+        }
+        s.busy = Some(what.to_string());
+        s.message = format!("{what}…");
+        true
+    });
+    if !started {
+        return;
+    }
+    log(&format!("== {what}"));
+    std::thread::spawn(move || {
+        // a panic must not leave the app busy forever
+        let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(f)).unwrap_or_else(|_| Err("internal error (details in the log)".into()));
+        log(&format!("== result: {r:?}"));
+        shared(|s| {
+            s.busy = None;
+            s.progress = None;
+            s.message = r.unwrap_or_else(|e| format!("⚠️ {e}"));
+        });
+        REFRESH.store(true, Ordering::SeqCst);
+    });
+}
+
+fn poller() {
+    std::thread::spawn(|| {
+        let mut ticks = 0;
+        loop {
+            // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
+            // processes (and a shell in the machine).
+            let (busy, prev) = shared(|s| (s.busy.is_some(), s.status.clone()));
+            let moving = prev.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped");
+            let every = if VISIBLE.load(Ordering::SeqCst) || busy || moving { 12 } else { 120 };
+            if REFRESH.swap(false, Ordering::SeqCst) || ticks >= every {
+                let update = if cfg().update_check { app::available_update() } else { None }; // cached: one request a day
+                shared(|s| s.update = update);
+                let mut st = app::status(&cfg(), !busy);
+                if busy && let Some(p) = prev {
+                    (st.setup, st.gnome_version, st.viewer_stale, st.setup_by) = (p.setup, p.gnome_version, p.viewer_stale, p.setup_by); // not probed while an action runs
+                }
+                app::reconcile_bridges(st.running()); // the saved setting (GUI or CLI) decides what is captured
+                (st.camera, st.mic) = (crate::bridge::running(Kind::Camera), crate::bridge::running(Kind::Mic));
+                shared(|s| s.status = Some(st));
+                ticks = 0;
+            }
+            ticks += 1;
+            std::thread::sleep(Duration::from_millis(250));
+        }
+    });
+}
+
+/// Setup with progress shown in the hero card.
+fn setup_then(open: bool) -> Result<String, String> {
+    let o = orb::require()?;
+    let c = cfg();
+    app::setup(&o, &c, &mut |ev| match ev {
+        provision::Event::Step { index, total, title, skipped } => {
+            let p = (index as f64 + if skipped { 1.0 } else { 0.0 }) / total as f64;
+            shared(|s| {
+                s.progress = Some(p);
+                s.message = format!("Setting up, step {} of {total}: {title}{}", index + 1, if skipped { "" } else { "…" });
+            });
+            log(&format!("step {}/{total} {title} skipped={skipped}", index + 1));
+        }
+        provision::Event::Line(l) => log(l),
+    })?;
+    if !open {
+        return Ok("Setup complete.".into());
+    }
+    shared(|s| {
+        s.progress = None;
+        s.message = "Opening GNOME…".into();
+    });
+    app::open_window(&o, &c.machine)?;
+    Ok(String::new())
+}
+
+// ---------- actions and labels ----------
+
+mod act {
+    pub const LAUNCH: isize = 1;
+    pub const CLOSE: isize = 2;
+    pub const START_STOP: isize = 3;
+    pub const DELETE: isize = 5;
+    pub const FINDER: isize = 6;
+    pub const LOG: isize = 7;
+    pub const SNAPSHOT: isize = 9;
+    pub const RESTORE: isize = 10;
+    pub const EXPORT: isize = 11;
+    pub const CAMERA: isize = 12;
+    pub const MIC: isize = 13;
+    pub const LOGIN: isize = 19;
+    pub const RESOURCES: isize = 21;
+    pub const REPAIR: isize = 22;
+    pub const FULLSCREEN: isize = 24;
+    pub const UPDATE: isize = 25;
+    pub const CHROME_IMPORT: isize = 27;
+    pub const T3_IMPORT: isize = 28;
+    pub const SSH_IMPORT: isize = 29;
+    pub const GH_IMPORT: isize = 30;
+    pub const DOWNLOAD: isize = 32;
+    pub const SHOW_WINDOW: isize = 23;
+    pub const PREF: isize = 40; // + index into app::PREFS
+    pub const EXTRA: isize = 100; // + index into EXTRAS
+}
+
+mod lbl {
+    pub const STATUS: isize = 1;
+    pub const DETAIL: isize = 2;
+    pub const KEYBOARD: isize = 3;
+    pub const RESOURCES: isize = 4;
+    pub const MACHINE: isize = 5;
+    pub const SNAPSHOTS: isize = 6;
+    pub const SETUP: isize = 7;
+    pub const HOST: isize = 8;
+    pub const IP: isize = 9;
+    pub const LINUX_FILES: isize = 10;
+    pub const CMD: isize = 11;
+    pub const NEW_VERSION: isize = 12;
+}
+
+/// (title, SF Symbol, tile color)
+type Page = (&'static str, &'static str, fn() -> Retained<NSColor>);
+const PAGES: &[Page] = &[
+    ("Home", "house.fill", NSColor::systemBlueColor),
+    ("Apps", "square.grid.2x2.fill", NSColor::systemOrangeColor),
+    ("Permissions", "hand.raised.fill", NSColor::systemBlueColor),
+    ("Sharing", "folder.fill", NSColor::systemTealColor),
+    ("Network", "network", NSColor::systemBlueColor),
+    ("Machine", "cpu.fill", NSColor::systemPurpleColor),
+    ("Startup", "power", NSColor::systemGrayColor),
+];
+
+const W: f64 = 960.0;
+const H: f64 = 680.0;
+const SIDEBAR: f64 = 240.0;
+const CARD: f64 = 640.0;
+
+#[derive(Default)]
+struct Ui {
+    window: Option<Retained<NSWindow>>,
+    pages: Vec<Retained<NSStackView>>,
+    page_title: Option<Retained<NSTextField>>,
+    sidebar: Vec<(Retained<NSStackView>, Retained<NSTextField>)>,
+    current: usize,
+    labels: Vec<(isize, Retained<NSTextField>)>,
+    switches: Vec<(isize, Retained<NSSwitch>)>,
+    buttons: Vec<(isize, Retained<NSButton>)>,
+    menu: Vec<(isize, Retained<NSMenuItem>)>,
+    launch: Option<Retained<NSButton>>,
+    bar: Option<Retained<NSProgressIndicator>>,
+    snapshots: Option<Retained<NSPopUpButton>>,
+}
+
+define_class!(
+    #[unsafe(super(NSObject))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "GnomacController"]
+    #[ivars = RefCell<Ui>]
+    struct Controller;
+
+    impl Controller {
+        #[unsafe(method(act:))]
+        fn act(&self, sender: &NSControl) {
+            self.handle(sender.tag());
+        }
+
+        #[unsafe(method(menuAct:))]
+        fn menu_act(&self, sender: &NSMenuItem) {
+            self.handle(sender.tag());
+        }
+
+        #[unsafe(method(page:))]
+        fn page(&self, g: &NSGestureRecognizer) {
+            let Some(v) = g.view() else { return };
+            let i = self.ivars().borrow().sidebar.iter().position(|(b, _)| Retained::as_ptr(b).cast::<NSView>() == Retained::as_ptr(&v));
+            if let Some(i) = i {
+                self.show_page(i);
+            }
+        }
+
+        #[unsafe(method(tick:))]
+        fn tick(&self, _t: &NSTimer) {
+            let visible = self.ivars().borrow().window.as_ref().is_some_and(|w| w.isVisible() && !w.isMiniaturized());
+            VISIBLE.store(visible, Ordering::SeqCst);
+            keys::tap::tick(&cfg(), log);
+            let tag = ACCESS_READY.swap(0, Ordering::SeqCst);
+            if tag != 0 {
+                self.show();
+                self.handle(tag);
+            }
+            self.offer_setup_upgrade();
+            self.redraw();
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Controller {}
+
+    unsafe impl NSApplicationDelegate for Controller {
+        /// gnomac://settings[/page], gnomac://fullscreen, gnomac://update (opened from GNOME with `mac open`).
+        /// Any app or web page can open these, so nothing runs without the user seeing it: update asks first.
+        #[unsafe(method(application:openURLs:))]
+        fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
+            for u in urls.iter() {
+                let u = u.absoluteString().map(|s| s.to_string()).unwrap_or_default();
+                let path = u.strip_prefix("gnomac://").unwrap_or("").trim_end_matches('/');
+                let (what, page) = path.split_once('/').unwrap_or((path, ""));
+                log(&format!("url: {what}"));
+                match what {
+                    "settings" => {
+                        self.show();
+                        let i = PAGES.iter().position(|p| p.0.eq_ignore_ascii_case(page)).unwrap_or(0);
+                        self.show_page(i);
+                    }
+                    "fullscreen" => self.handle(act::FULLSCREEN),
+                    "update" => {
+                        self.show();
+                        if confirm(MainThreadMarker::from(self), "Update the Linux system?", "Gnomac takes a snapshot, then updates Fedora and Flatpak apps.", "Update") {
+                            self.handle(act::UPDATE);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+
+        #[unsafe(method(applicationShouldHandleReopen:hasVisibleWindows:))]
+        fn reopen(&self, _app: &NSApplication, _visible: bool) -> bool {
+            self.show();
+            true
+        }
+    }
+);
+
+fn ns(s: &str) -> Retained<NSString> {
+    NSString::from_str(s)
+}
+
+fn confirm(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> bool {
+    let a = NSAlert::new(mtm);
+    a.setMessageText(&ns(title));
+    a.setInformativeText(&ns(text));
+    a.setAlertStyle(NSAlertStyle::Warning);
+    a.addButtonWithTitle(&ns(ok));
+    a.addButtonWithTitle(&ns("Cancel"));
+    a.runModal() == NSAlertFirstButtonReturn
+}
+
+/// macOS keeps Chrome's data behind Full Disk Access, and that list only takes apps added by hand. So: show Gnomac
+/// in Finder (to drag in), open the pane, and watch for the permission; the tick reopens the import when it lands.
+fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
+    if !confirm(
+        mtm,
+        "Let Gnomac read Mac Chrome's data", // T3's web settings live in Chrome too
+        "macOS protects Chrome's data with Full Disk Access. Click Open Settings, then:\n\n\
+         1. Drag Gnomac from the Finder window into the Full Disk Access list (or click + and choose Gnomac).\n\
+         2. Make sure its switch is on.\n\
+         3. If macOS offers Quit & Reopen, click it, then click Import… again.\n\n\
+         Otherwise Gnomac notices the permission and continues the import by itself.",
+        "Open Settings",
+    ) {
+        return;
+    }
+    if let Some(app) = app::bundle_path() {
+        app::open([std::ffi::OsStr::new("-R"), app.as_os_str()]);
+    }
+    app::open(["x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles"]);
+    std::thread::spawn(move || {
+        for _ in 0..600 {
+            std::thread::sleep(Duration::from_secs(1));
+            if crate::chrome::profiles().is_ok() {
+                log("full disk access granted: reopening the import");
+                return ACCESS_READY.store(then, Ordering::SeqCst);
+            }
+        } // ponytail: gives up after 10 minutes; Import… starts over
+    });
+}
+
+/// The switch tag of a setting in app::PREFS.
+fn pref(key: &str) -> isize {
+    act::PREF + app::PREFS.iter().position(|p| p.0 == key).expect("pref") as isize
+}
+
+const CPU: &[u64] = &[0, 2, 4, 6, 8];
+const MEM_GB: &[u64] = &[0, 4, 8, 12, 16];
+const DISK_GB: &[u64] = &[0, 64, 128, 256];
+
+fn resources_text(r: Option<Resources>) -> String {
+    let Some(r) = r else { return "Unknown".into() };
+    let cpu = if r.cpu == 0 { "Automatic CPU".into() } else { format!("{} processor cores", r.cpu) };
+    let mem = if r.memory_mib == 0 { "automatic memory".into() } else { format!("{} GiB memory", r.memory_mib / 1024) };
+    let disk = if r.disk_bytes == 0 { "no disk limit".into() } else { format!("{} GiB disk", r.disk_bytes >> 30) };
+    format!("{cpu} · {mem} · {disk}")
+}

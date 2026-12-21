@@ -374,9 +374,9 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
         if let Some(id) = find_window(o, machine) {
             o.run(&["apps", "show", &id.to_string()])?;
             // Immersive: the viewer opens maximized; real full screen when Gnomac may do it
-            if cfg.immersive && crate::keys::tap::trusted() {
+            if cfg.immersive && crate::ax::trusted() {
                 std::thread::sleep(Duration::from_millis(500));
-                let _ = crate::keys::tap::ax_fullscreen(&window_title(machine), Some(true));
+                let _ = crate::ax::fullscreen(&window_title(machine), Some(true));
             }
             return Ok(());
         }
@@ -426,11 +426,11 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
 /// Without the Accessibility permission the caller explains how to do it by hand.
 pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
     let id = find_window(o, machine).ok_or("GNOME is not open")?;
-    if !crate::keys::tap::trusted() {
+    if !crate::ax::trusted() {
         return Err(NEEDS_AX.into());
     }
     let title = window_title(machine);
-    if let Ok(()) = crate::keys::tap::ax_fullscreen(&title, None) {
+    if let Ok(()) = crate::ax::fullscreen(&title, None) {
         return Ok(());
     }
     // Accessibility only sees windows on the current Space: bring GNOME's Space up, then try again.
@@ -438,7 +438,7 @@ pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
     let mut r = Err(String::new());
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(300));
-        r = crate::keys::tap::ax_fullscreen(&title, None);
+        r = crate::ax::fullscreen(&title, None);
         if r.is_ok() {
             break;
         }

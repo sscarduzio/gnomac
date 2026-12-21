@@ -14,7 +14,8 @@
 | `src/provision.rs` | The ordered step list, the asset table (`include_str!`), versioning and the skip/run rule |
 | `src/app.rs` | Operations shared by GUI and CLI: status, setup, open/close window, export, delete; settings file |
 | `src/bridge.rs` | Camera/mic: in-process capture on/off + guest unit on/off |
-| `src/gui.rs` | AppKit window + menu-bar item via `objc2` |
+| `src/gui/` | AppKit window + menu-bar item via `objc2`: `mod.rs` (shared state, worker, poller, controller), `actions.rs` (what controls do, redraw), `pages.rs` (widgets, pages), `hotkey.rs` (Control-Option-Command-F) |
+| `src/ax.rs` | Accessibility: trusted check, permission request, real full screen for the GNOME window |
 | `guest/` | Everything that runs in the machine; `steps.sh` holds every step's `check_`/`apply_` |
 | `src/capture.swift` | Camera/mic capture (AVFoundation, VideoToolbox JPEG, TCP); `build.rs` links it into the binary |
 
@@ -47,7 +48,7 @@ would leave GNOME running; a sudoers drop-in sets `!pam_session` for `unshare`.
 ## GUI
 `objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a ~0.7 MB app, no web view.
 `egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.
-The cost is some `unsafe` and verbose constructors, contained in `gui.rs`. The look (sidebar of colored symbol tiles,
+The cost is some `unsafe` and verbose constructors, contained in `src/gui/`. The look (sidebar of colored symbol tiles,
 a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.
 Preferences live in the Mac-side settings file and are pushed into the machine by `guest/prefs.sh` (gsettings on
 the live GNOME session bus, `~/.config/gnomac/prefs.env` for the viewer, `systemctl --user enable/disable`).
@@ -123,7 +124,7 @@ which open the Shell's own `EndSessionDialog`; its `Confirmed*` signal runs `sud
 machine stops on poweroff), `reboot`, or stops `gnomac-session`. The dialog needs a logind session, so the launcher
 sets `XDG_SESSION_ID` to the user's linger session. No inhibitors: apps get SIGTERM from systemd's clean stop.
 The `gnomac@gnomac` extension adds the Quick Settings button; it and `gnomac-settings.desktop` run OrbStack's
-`mac open gnomac://settings`, handled by `application:openURLs:` in `src/gui.rs` (scheme in Info.plist).
+`mac open gnomac://settings`, handled by `application:openURLs:` in `src/gui/mod.rs` (scheme in Info.plist).
 
 ## Session startup (what gnome-session would do)
 
