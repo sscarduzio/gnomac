@@ -3,7 +3,8 @@
 # Vars: P_FULLSCREEN P_DARK P_XKB ("" = leave the layout alone, else "layout" or "layout+variant") P_LARGE_TEXT P_AUTOSTART
 set -uo pipefail
 mkdir -p ~/.config/gnomac
-# KWin's window: Immersive Mode starts it in macOS full screen (read by the KWin drop-in at the next open)
+# KWin's window (read by its drop-in at the next open). P_FULLSCREEN here = Immersive Mode without the Mac's
+# Accessibility permission: with it, Gnomac switches the window to real macOS full screen itself
 printf 'KWIN_ARGS=%s\n' "$([ "$P_FULLSCREEN" = 1 ] && echo "--fullscreen 1")" > ~/.config/gnomac/prefs.env
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 running() { systemctl --user is-active -q plasma-plasmashell; }

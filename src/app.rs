@@ -173,7 +173,8 @@ pub fn apply_prefs(o: &Orb, cfg: &Config) -> Result<(), String> {
     let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
     let script = format!(
         "P_FULLSCREEN={} P_DARK={} P_XKB={} P_LARGE_TEXT={} P_AUTOSTART={}\n{}",
-        b(cfg.immersive),
+        // KWin's own full screen leaves a see-through title strip: only without the permission open_window uses
+        b(cfg.immersive && !(cfg.desktop == Desktop::Kde && crate::ax::trusted())),
         b(cfg.dark),
         provision::shq(xkb),
         b(cfg.large_text),

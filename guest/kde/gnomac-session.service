@@ -13,6 +13,7 @@ ExecStart=/bin/bash -lc 'exec /opt/gnomac/kde/session.sh'
 # The rest of Plasma (user units) ends with it; Mac-window Linux apps go back to OrbStack's display once Plasma is gone
 ExecStopPost=-/usr/bin/systemctl --user stop graphical-session.target plasma-workspace.target plasma-kwin_wayland.service
 ExecStopPost=/usr/bin/systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_FULL_SESSION
+TimeoutStopSec=30
 # Log Out ends the session (exit 0): stay closed. Crashes restart.
 Restart=on-failure
 RestartSec=3

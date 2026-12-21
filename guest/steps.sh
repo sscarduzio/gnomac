@@ -201,7 +201,7 @@ check_kde() {
   same $D/kde/org.kde.Shutdown.service $KDEB && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   [ "$(kreadconfig6 --file plasma-welcomerc --group General --key LastSeenVersion)" = 999 ] &&
   [ "$(kreadconfig6 --file kwalletrc --group Wallet --key Enabled)" = false ] &&
-  [ "$(kreadconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Alt)" = "org.kde.plasmashell,/PlasmaShell,org.kde.PlasmaShell,activateLauncherMenu" ] &&
+  grep -q '^activate application launcher=.*\\tAlt,' ~/.config/kglobalshortcutsrc 2>/dev/null &&
   grep -qF "file://$GNOMAC_MAC_HOME\"" $PLACES 2>/dev/null
 }
 apply_kde() {
@@ -216,7 +216,8 @@ apply_kde() {
   # KWallet would ask for a password; apps use gnome-keyring's passwordless login keyring (trust step), as on GNOME
   kwriteconfig6 --file kwalletrc --group Wallet --key Enabled --type bool false
   # Cmd never reaches Linux by itself (OrbStack swallows it): a lone tap of Option opens the launcher, like Meta
-  kwriteconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Alt "org.kde.plasmashell,/PlasmaShell,org.kde.PlasmaShell,activateLauncherMenu"
+  kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "activate application launcher" \
+    "$(printf 'Meta\tAlt+F1\tAlt,Meta\tAlt+F1,Activate Application Launcher')"
   # "Mac Home" in Dolphin's Places (and every KDE file dialog)
   python3 - "$GNOMAC_MAC_HOME" "$PLACES" <<'PY'
 import os, sys
@@ -237,8 +238,9 @@ PY
 
 KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
 PORTAL_DROPIN=$UNITS/xdg-desktop-portal.service.d/gnomac.conf
+STOP_DROPIN=$UNITS/plasma-.service.d/gnomac.conf
 check_kdesession() {
-  same $D/kde/gnomac-session.service $UNITS/gnomac-session.service && same $D/kde/kwin.conf $KWIN_DROPIN &&
+  same $D/kde/gnomac-session.service $UNITS/gnomac-session.service && same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN &&
   same $D/kde/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ] &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
   same $D/kde/mac-keys.service $UNITS/mac-keys.service && systemctl --user is-enabled -q mac-keys &&
@@ -247,11 +249,12 @@ check_kdesession() {
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
 apply_kdesession() {
-  userbus; mkdir -p $UNITS ~/.config/gnomac "$(dirname $KWIN_DROPIN)" "$(dirname $PORTAL_DROPIN)"
+  userbus; mkdir -p $UNITS ~/.config/gnomac "$(dirname $KWIN_DROPIN)" "$(dirname $PORTAL_DROPIN)" "$(dirname $STOP_DROPIN)"
   echo kde > ~/.config/gnomac/desktop  # prefs.sh and the e2e checks branch on it
   install -m 644 $D/kde/gnomac-session.service $D/kde/mac-keys.service $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
   install -m 644 $D/kde/kwin.conf $KWIN_DROPIN
   install -m 644 $D/kde/portal.conf $PORTAL_DROPIN
+  install -m 644 $D/kde/stop.conf $STOP_DROPIN
   session_env
   systemctl --user daemon-reload
   systemctl --user add-wants graphical-session.target xdg-desktop-portal.service

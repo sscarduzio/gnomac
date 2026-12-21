@@ -68,6 +68,15 @@ r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
 r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
 if [ "$DESK" = gnome ]; then
+ov() { DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive; }
+O1=$(ov); python3 - <<'PY'
+import os, socket, time
+s = socket.create_connection(('127.0.0.1', 5602), 5)
+s.sendall(open(os.path.expanduser('~/.config/gnomac/bridge.token')).read().strip().encode() + b'\n'); assert s.recv(3) == b'ok\n'
+s.sendall(b'56 1\n'); time.sleep(.05); s.sendall(b'56 0\n'); time.sleep(.5)
+PY
+sleep 1; O2=$(ov)
+r "keys: Option sent through the bridge toggles the overview" "[ -n '$O2' ] && [ '$O1' != '$O2' ]" "OverviewActive $O1 -> $O2"
 r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
 fi
 if [ "$DESK" = gnome ]; then
