@@ -1,6 +1,6 @@
 [package]
 name = "gnomac"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2024"
 description = "A full GNOME desktop on your Mac, with OrbStack as the only backend"
 publish = false
