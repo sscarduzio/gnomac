@@ -83,6 +83,7 @@ No pixels are encoded, streamed or decoded between GNOME Shell and your display.
 <tr><td>Keyboard</td><td>Keysyms translated by a protocol</td><td>Emulated USB keyboard</td><td>Wayland key events with your Mac's layout</td></tr>
 <tr><td>Resize, full screen</td><td>Reconnect or rescale</td><td>Guest tools, mode switches</td><td>GNOME follows the Mac window, live</td></tr>
 <tr><td>Start</td><td>Boot a machine, then connect</td><td>Boot a VM</td><td>Seconds: a systemd container, no boot</td></tr>
+<tr><td>Camera, mic, sound</td><td>Redirected, re-encoded, often out of sync</td><td>USB passthrough or emulated devices</td><td>Uncompressed audio and mic; camera frames never buffered</td></tr>
 <tr><td>Files, sound, network</td><td>Redirection channels</td><td>Shared folders, guest drivers</td><td>Mac home at the same path; sound and <code>*.orb.local</code> work as is</td></tr>
 </table>
 </div>
@@ -93,7 +94,7 @@ No pixels are encoded, streamed or decoded between GNOME Shell and your display.
   <div class="card"><b>Real macOS full screen</b><span>GNOME in its own Space at the display's full Retina resolution. Cmd works as Super there.</span></div>
   <div class="card"><b>Your files, where you expect</b><span>Downloads and Documents are the Mac's. The Mac home is at the same path inside Linux.</span></div>
   <div class="card"><b>One click to set up</b><span>Gnomac creates a Fedora 45 machine, installs GNOME and applies the fixes. Then it starts in seconds.</span></div>
-  <div class="card"><b>Camera, mic, sound</b><span>Sound works as is. Optional bridges bring the Mac camera and microphone into Linux apps.</span></div>
+  <div class="card"><b>Camera, mic and sound without the lag</b><span>Sound and the Mac microphone are uncompressed 48 kHz PCM. The Mac camera arrives as 720p30 frames, hardware-encoded one by one and dropped rather than queued, so it never falls behind.</span></div>
   <div class="card"><b>Tiny and native</b><span>A ~0.7 MB Rust + AppKit app. Snapshots, backups, updates and resources from one window or the CLI.</span></div>
 </div>
 

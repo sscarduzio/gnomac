@@ -18,13 +18,13 @@
   <text x="56" y="80" class="t">Gnomac.app</text>
   <text x="56" y="97" class="s">Rust · GUI, CLI, menu-bar item</text>
   <rect x="60" y="120" width="200" height="56" rx="8" class="b" stroke-dasharray="4 3"/>
-  <text x="74" y="143" class="t">CamBridge.app</text>
-  <text x="74" y="160" class="s">Swift · camera + mic capture</text>
+  <text x="74" y="143" class="t">Camera + mic bridge</text>
+  <text x="74" y="160" class="s">in-process capture · off by default</text>
   <rect x="40" y="240" width="240" height="44" rx="9" class="b"/>
   <text x="56" y="267" class="t">Mac window</text>
 
   <rect x="340" y="20" width="440" height="300" rx="12" fill="#EAF8EE" stroke="#1F9D45"/>
-  <text x="356" y="42" class="g" fill="#1F9D45">ORBSTACK MACHINE · FEDORA 44</text>
+  <text x="356" y="42" class="g" fill="#1F9D45">ORBSTACK MACHINE · FEDORA 45</text>
   <rect x="360" y="126" width="180" height="44" rx="9" class="b"/>
   <text x="374" y="146" class="t">mac-camera, mac-mic</text>
   <text x="374" y="161" class="s">user units</text>

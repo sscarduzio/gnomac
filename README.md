@@ -26,6 +26,7 @@ encoded, streamed or decoded anywhere between GNOME Shell and your display.
 | Keyboard | Keysyms translated by a protocol | Emulated USB keyboard | **Wayland key events with your Mac's layout** |
 | Resize, full screen | Reconnect or rescale | Guest tools, mode switches | **GNOME follows the Mac window, live** |
 | Start | Boot a machine, then connect | Boot a VM (tens of seconds) | **Seconds: a systemd container, no boot** |
+| Camera, mic, sound | Redirected, re-encoded, often out of sync | USB passthrough or emulated devices | **Uncompressed 48 kHz audio and mic; camera is 720p30, each frame hardware-encoded and dropped rather than queued, so it never lags behind** |
 | Files, sound, network | Redirection channels | Shared folders, guest drivers | **Your Mac home at the same path; sound and `*.orb.local` work as is** |
 
 What that gives you: 60 Hz animations in the overview, text as sharp as any Mac app, typing with no perceptible delay,
