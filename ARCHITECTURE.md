@@ -68,6 +68,31 @@ environment (`session.env`) from OrbStack's current one.
 OrbStack's `apps list` gives titles but not machines. The viewer patch sets the title from `MDK_WINDOW_TITLE`
 ("GNOME — <machine>"), so several machines can each run a GNOME window.
 
+## Desktops
+`provision::Desktop` is the table of desktops. Steps in `STEPS` belong to one desktop or (most of them) to all; the
+machine records its own in `~/.config/gnomac/desktop`. `GNOMAC_DESKTOP` overrides the setting, like `GNOMAC_MACHINE`.
+
+| | GNOME | KDE Plasma |
+|---|---|---|
+| Steps of its own | desktop, buildtools, viewer, gnome, session | kdedesktop, kdekeys, kde, kdesession |
+| Session | `gnome-shell --devkit` on a private bus, patched viewer | `startplasma-wayland`: systemd units on the user bus, KWin nested (`kde/kwin.conf`: scale 2) |
+| Window found by | exact title "GNOME — machine" | title prefix "KDE Wayland Compositor " |
+| Keys from the Mac | mutter's RemoteDesktop API | `kde/kde-keys`, a client of KWin's fake-input protocol; its .desktop file grants access, so no dialog |
+| Preferences | `prefs.sh` (gsettings) | `kde/prefs.sh` (kwriteconfig6 `--notify`, plasma-apply-colorscheme) |
+| No lock, no sleep | locked dconf defaults | `kwin_wayland --no-lockscreen`, immutable `/etc/xdg/{kscreenlockerrc,powerdevilrc}` |
+| Power menu | `session-manager.py` | `kde/shutdown.py` replaces `org.kde.Shutdown` (Plasma's own only logs out: no seat) |
+| Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
+
+Two things exist only because Plasma runs on the user bus:
+- **Portal** (`kde/portal-name.py`): OrbStack's `settings-portal` holds `org.freedesktop.portal.Desktop` there, answers
+  only the dark-style question and can't be replaced. A placeholder takes the name before Plasma starts and hands it to
+  `xdg-desktop-portal --replace`. It also waits for OrbStack to finish resetting `WAYLAND_DISPLAY`, or apps started
+  by systemd would open outside Plasma.
+- **Stop time** (`kde/stop.conf`): plasmashell doesn't quit while the Mac's screen sleeps; it gets 3 s, not 40.
+
+Frame rate: KWin follows the Mac display's rate and apps animate at it (Chrome: 48 fps on a 48 Hz display in Low Power
+Mode). `vkcube`'s strict FIFO mode gets half of that; it is not a measure of Plasma.
+
 ## Bridges
 Capture runs inside the Gnomac process (Swift static library, C API `gnomac_capture_*`), so macOS asks camera/mic
 permission for Gnomac itself; the poller keeps it in line with the saved `camera=`/`mic=` setting while the machine

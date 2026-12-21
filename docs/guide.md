@@ -39,6 +39,10 @@ Launch or show GNOME, and the settings you change most:
 - **Cmd as Super in Full Screen**: in full screen, Cmd chords (Cmd-Tab, Cmd-Space...) reach GNOME as Super.
 - **Dark Style**, **Resources** (CPU, memory, disk limit; applied at the next machine start).
 
+**Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,
+the main button sets up or launches the chosen desktop. See
+[KDE Plasma instead of GNOME](../README.md#kde-plasma-instead-of-gnome) for what differs.
+
 ## Apps
 
 ![Apps page](screenshots/settings-apps.png)

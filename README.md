@@ -83,6 +83,20 @@ Settings apply live in the running GNOME (Immersive Mode at the next launch; res
 The same from a terminal: `gnomac set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open|update-check on|off`, and
 `gnomac help` for the rest.
 
+### KDE Plasma instead of GNOME
+Home → Quick Settings → **Desktop** switches between GNOME and KDE Plasma (`gnomac setup --desktop kde` in a terminal).
+Each desktop has its own machine (`gnome`, `gnomac-kde`), so switching never touches the other one: pick KDE Plasma,
+then click **Set Up**. The app's other features work the same: Cmd as Super, dark style, large text, the Mac's
+keyboard layout, Mac folders, camera and mic, Chrome and T3 Code, snapshots, updates, full screen, and Shut Down /
+Restart from Plasma's menu.
+
+Known limits on KDE Plasma:
+- The window's title is KWin's own ("KDE Wayland Compositor WL-0 — Press right control key to grab pointer") and
+  can't name the machine, so run one KDE machine at a time.
+- Without the Accessibility permission, Immersive Mode uses KWin's full screen, which leaves a title strip at the top.
+- Closing Plasma while the Mac's screen sleeps takes a few seconds longer: Plasma's panel waits for a frame.
+- Text copied on the Mac doesn't reach apps inside Plasma, nor the other way round.
+
 ### Cmd as Super in full screen
 
 OrbStack doesn't pass Cmd to Linux, and macOS keeps Cmd-Tab, Cmd-Space and Mission Control for itself. With
