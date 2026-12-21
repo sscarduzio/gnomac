@@ -50,47 +50,48 @@ impl Default for Config {
     }
 }
 
+/// Every on/off setting: (settings-file key, `gnomac set` name, field). GUI switch tags are `act::PREF` + index.
+pub type Pref = (&'static str, &'static str, fn(&mut Config) -> &mut bool);
+pub const PREFS: &[Pref] = &[
+    ("immersive", "immersive", |c| &mut c.immersive),
+    ("keyboard_match", "keyboard", |c| &mut c.keyboard_match),
+    ("cmd_capture", "cmd-capture", |c| &mut c.cmd_capture),
+    ("dark", "dark", |c| &mut c.dark),
+    ("large_text", "large-text", |c| &mut c.large_text),
+    ("autostart", "autostart", |c| &mut c.autostart),
+    ("launch_on_open", "launch-on-open", |c| &mut c.launch_on_open),
+    ("camera", "camera", |c| &mut c.camera),
+    ("mic", "mic", |c| &mut c.mic),
+    ("update_check", "update-check", |c| &mut c.update_check),
+];
+
 impl Config {
     pub fn parse(text: &str) -> Config {
         let mut c = Config::default();
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
             let (k, v) = (k.trim(), v.trim());
             let b = v == "1" || v == "true";
+            if let Some(p) = PREFS.iter().find(|p| p.0 == k) {
+                *(p.2)(&mut c) = b;
+            }
             match k {
                 "machine" if valid_machine_name(v) => c.machine = v.into(),
                 "extras" => c.extras = v.split(',').map(str::trim).filter(|e| provision::EXTRAS.iter().any(|(id, _)| id == e)).map(String::from).collect(),
-                "immersive" => c.immersive = b,
-                "keyboard_match" => c.keyboard_match = b,
-                "cmd_capture" => c.cmd_capture = b,
-                "dark" => c.dark = b,
-                "large_text" => c.large_text = b,
-                "autostart" => c.autostart = b,
-                "launch_on_open" => c.launch_on_open = b,
-                "camera" => c.camera = b,
-                "mic" => c.mic = b,
-                "update_check" => c.update_check = b,
                 _ => {}
             }
         }
         c
     }
     pub fn to_text(&self) -> String {
-        let b = |x: bool| if x { "1" } else { "0" };
-        format!(
-            "machine={}\nextras={}\nimmersive={}\nkeyboard_match={}\ncmd_capture={}\ndark={}\nlarge_text={}\nautostart={}\nlaunch_on_open={}\ncamera={}\nmic={}\nupdate_check={}\n",
-            self.machine,
-            self.extras.join(","),
-            b(self.immersive),
-            b(self.keyboard_match),
-            b(self.cmd_capture),
-            b(self.dark),
-            b(self.large_text),
-            b(self.autostart),
-            b(self.launch_on_open),
-            b(self.camera),
-            b(self.mic),
-            b(self.update_check)
-        )
+        let mut c = self.clone();
+        let mut t = format!("machine={}\nextras={}\n", self.machine, self.extras.join(","));
+        for p in PREFS {
+            t += &format!("{}={}\n", p.0, if *(p.2)(&mut c) { 1 } else { 0 });
+        }
+        t
+    }
+    pub fn get(&self, key: &str) -> bool {
+        PREFS.iter().find(|p| p.0 == key).is_some_and(|p| *(p.2)(&mut self.clone()))
     }
     fn path() -> PathBuf {
         bridge::support_dir().join("settings")

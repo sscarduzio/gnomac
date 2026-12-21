@@ -29,7 +29,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
   set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when GNOME opens
-  set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open on|off
+  set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open|update-check on|off
 Machine name: saved setting (default 'gnome'); GNOMAC_MACHINE overrides it.";
 
 fn main() {
@@ -129,16 +129,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["set", key, onoff @ ("on" | "off")] => {
             let mut c = cfg.clone();
             let v = *onoff == "on";
-            match *key {
-                "immersive" => c.immersive = v,
-                "keyboard" => c.keyboard_match = v,
-                "cmd-capture" => c.cmd_capture = v,
-                "dark" => c.dark = v,
-                "large-text" => c.large_text = v,
-                "autostart" => c.autostart = v,
-                "launch-on-open" => c.launch_on_open = v,
-                _ => return Err(USAGE.into()),
-            }
+            *(app::PREFS.iter().find(|p| p.1 == *key).ok_or(USAGE)?.2)(&mut c) = v;
             c.save()?;
             // prefs.sh only runs on a running machine (orbctl run would start a stopped one); setup applies them too
             let o = orb()?;

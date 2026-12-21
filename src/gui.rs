@@ -146,25 +146,18 @@ mod act {
     pub const EXPORT: isize = 11;
     pub const CAMERA: isize = 12;
     pub const MIC: isize = 13;
-    pub const IMMERSIVE: isize = 14;
-    pub const KEYBOARD: isize = 15;
-    pub const DARK: isize = 16;
-    pub const LARGE_TEXT: isize = 17;
-    pub const AUTOSTART: isize = 18;
     pub const LOGIN: isize = 19;
-    pub const LAUNCH_ON_OPEN: isize = 20;
     pub const RESOURCES: isize = 21;
     pub const REPAIR: isize = 22;
     pub const FULLSCREEN: isize = 24;
     pub const UPDATE: isize = 25;
-    pub const CMD_CAPTURE: isize = 26;
     pub const CHROME_IMPORT: isize = 27;
     pub const T3_IMPORT: isize = 28;
     pub const SSH_IMPORT: isize = 29;
     pub const GH_IMPORT: isize = 30;
-    pub const UPDATE_CHECK: isize = 31;
     pub const DOWNLOAD: isize = 32;
     pub const SHOW_WINDOW: isize = 23;
+    pub const PREF: isize = 40; // + index into app::PREFS
     pub const EXTRA: isize = 100; // + index into EXTRAS
 }
 
@@ -342,18 +335,9 @@ fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
     });
 }
 
-fn toggle(c: &mut Config, tag: isize) {
-    match tag {
-        act::IMMERSIVE => c.immersive ^= true,
-        act::KEYBOARD => c.keyboard_match ^= true,
-        act::CMD_CAPTURE => c.cmd_capture ^= true,
-        act::DARK => c.dark ^= true,
-        act::LARGE_TEXT => c.large_text ^= true,
-        act::AUTOSTART => c.autostart ^= true,
-        act::LAUNCH_ON_OPEN => c.launch_on_open ^= true,
-        act::UPDATE_CHECK => c.update_check ^= true,
-        _ => {}
-    }
+/// The switch tag of a setting in app::PREFS.
+fn pref(key: &str) -> isize {
+    act::PREF + app::PREFS.iter().position(|p| p.0 == key).expect("pref") as isize
 }
 
 const CPU: &[u64] = &[0, 2, 4, 6, 8];
@@ -597,17 +581,17 @@ impl Controller {
                     Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
                 })
             }
-            act::IMMERSIVE | act::KEYBOARD | act::CMD_CAPTURE | act::DARK | act::LARGE_TEXT | act::AUTOSTART | act::LAUNCH_ON_OPEN | act::UPDATE_CHECK => {
-                toggle(&mut c, tag);
+            t if (act::PREF..act::PREF + app::PREFS.len() as isize).contains(&t) => {
+                *(app::PREFS[(t - act::PREF) as usize].2)(&mut c) ^= true;
                 if let Err(e) = c.save() {
                     shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
                 }
-                if tag == act::CMD_CAPTURE && c.cmd_capture && !keys::tap::trusted() {
+                if tag == pref("cmd_capture") && c.cmd_capture && !keys::tap::trusted() {
                     keys::tap::ask_permission();
                 }
-                if tag == act::UPDATE_CHECK {
+                if tag == pref("update_check") {
                     REFRESH.store(true, Ordering::SeqCst);
-                } else if tag != act::LAUNCH_ON_OPEN && tag != act::CMD_CAPTURE && st.running() {
+                } else if tag != pref("launch_on_open") && tag != pref("cmd_capture") && st.running() {
                     with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
                 }
             }
@@ -787,14 +771,7 @@ impl Controller {
             bar.setDoubleValue(progress.unwrap_or(0.0) * 100.0);
         }
         let on = |k: isize| match k {
-            act::IMMERSIVE => c.immersive,
-            act::KEYBOARD => c.keyboard_match,
-            act::CMD_CAPTURE => c.cmd_capture,
-            act::DARK => c.dark,
-            act::LARGE_TEXT => c.large_text,
-            act::AUTOSTART => c.autostart,
-            act::LAUNCH_ON_OPEN => c.launch_on_open,
-            act::UPDATE_CHECK => c.update_check,
+            k if (act::PREF..act::PREF + app::PREFS.len() as isize).contains(&k) => c.get(app::PREFS[(k - act::PREF) as usize].0),
             act::LOGIN => st.login_item,
             act::CAMERA => st.camera,
             act::MIC => st.mic,
@@ -803,7 +780,7 @@ impl Controller {
         for (k, sw) in &ui.switches {
             sw.setState(if on(*k) { NSControlStateValueOn } else { NSControlStateValueOff });
             let bridge = *k == act::CAMERA || *k == act::MIC;
-            sw.setEnabled(idle && (*k == act::LOGIN || *k == act::LAUNCH_ON_OPEN || *k == act::UPDATE_CHECK || ready) && (!bridge || (running && set_up)));
+            sw.setEnabled(idle && (*k == act::LOGIN || *k == pref("launch_on_open") || *k == pref("update_check") || ready) && (!bridge || (running && set_up)));
         }
         for (k, b) in &ui.buttons {
             let en = match *k {
@@ -1062,7 +1039,7 @@ pub fn run() {
     let layout_name = app::mac_layout().unwrap_or_else(|| "the Mac's".into());
     let quick = [
         {
-            let s = b.switch(act::IMMERSIVE);
+            let s = b.switch(pref("immersive"));
             b.row(
                 "arrow.up.left.and.arrow.down.right",
                 NSColor::blackColor(),
@@ -1073,7 +1050,7 @@ pub fn run() {
             )
         },
         {
-            let s = b.switch(act::KEYBOARD);
+            let s = b.switch(pref("keyboard_match"));
             b.row(
                 "keyboard.fill",
                 NSColor::systemIndigoColor(),
@@ -1084,11 +1061,11 @@ pub fn run() {
             )
         },
         {
-            let s = b.switch(act::CMD_CAPTURE);
+            let s = b.switch(pref("cmd_capture"));
             b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s))
         },
         {
-            let s = b.switch(act::DARK);
+            let s = b.switch(pref("dark"));
             b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s))
         },
         {
@@ -1271,11 +1248,11 @@ pub fn run() {
             )
         },
         {
-            let s = b.switch(act::LAUNCH_ON_OPEN);
+            let s = b.switch(pref("launch_on_open"));
             b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch GNOME When Gnomac Opens", "Skip the Launch click.", None, Some(s))
         },
         {
-            let s = b.switch(act::UPDATE_CHECK);
+            let s = b.switch(pref("update_check"));
             b.row(
                 "arrow.down.circle.fill",
                 NSColor::systemTealColor(),
@@ -1290,7 +1267,7 @@ pub fn run() {
             b.row("shippingbox.fill", NSColor::systemIndigoColor(), "Version", "", Some(lbl::NEW_VERSION), Some(view(&d)))
         },
         {
-            let s = b.switch(act::AUTOSTART);
+            let s = b.switch(pref("autostart"));
             b.row(
                 "power",
                 NSColor::systemGrayColor(),

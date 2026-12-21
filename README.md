@@ -80,7 +80,7 @@ Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux 
 | Startup | Open Gnomac at login (a LaunchAgent written only when you turn it on), launch GNOME when Gnomac opens, GNOME starts with the machine |
 
 Settings apply live in the running GNOME (Immersive Mode at the next launch; resources at the next machine start).
-The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|autostart|launch-on-open on|off`, and
+The same from a terminal: `gnomac set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open|update-check on|off`, and
 `gnomac help` for the rest.
 
 ### Cmd as Super in full screen
