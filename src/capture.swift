@@ -63,8 +63,9 @@ class Link: NSObject {
         say("ready: \(dev.localizedName)")
     }
     func stop() {
-        session.stopRunning()
+        // stopped first: a demand ("1") arriving meanwhile must not start the session again
         q.sync { stopped = true; conn?.cancel(); conn = nil; ready = false }
+        session.stopRunning()
     }
 }
 
@@ -114,9 +115,10 @@ final class Mic: Link, AVCaptureAudioDataOutputSampleBufferDelegate {
 
 func bytes(_ sb: CMSampleBuffer) -> Data? {
     guard let bb = CMSampleBufferGetDataBuffer(sb) else { return nil }
-    var len = 0; var ptr: UnsafeMutablePointer<CChar>?
-    guard CMBlockBufferGetDataPointer(bb, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &len, dataPointerOut: &ptr) == noErr, let ptr else { return nil }
-    return Data(bytes: ptr, count: len)
+    // a block buffer can be several segments: copy them all (a data pointer covers only the first)
+    var d = Data(count: CMBlockBufferGetDataLength(bb))
+    let err = d.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(bb, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
+    return err == noErr ? d : nil
 }
 
 // C API for Rust. kind: 0 camera, 1 mic. State lives on one serial queue.

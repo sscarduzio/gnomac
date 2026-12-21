@@ -24,8 +24,13 @@ for name, size in hdr["files"]:
         c.executemany(f"UPDATE {t} SET {col} = ? WHERE rowid = ?", [(bytes.fromhex(h), r) for r, h in hdr["updates"].get(name, [])])
         c.commit()
         c.close()
+    # The first import keeps Linux Chrome's own files; later ones replace the previous import's (the backup stays).
+    first = not os.path.exists(p + ".before-import")
     for ext in ("-journal", "-wal", "-shm", ""):
         if os.path.exists(p + ext):
-            os.replace(p + ext, p + ext + ".before-import")
+            if first:
+                os.replace(p + ext, p + ext + ".before-import")
+            elif ext:
+                os.remove(p + ext)  # a journal must not outlive its database
     os.replace(tmp, p)
 print("ok")

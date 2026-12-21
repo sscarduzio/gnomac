@@ -126,11 +126,12 @@ pub fn parse_window_ids(json: &str, title: &str) -> Result<Vec<u64>, String> {
     Ok(if any.len() == 1 { any } else { vec![] })
 }
 
+/// Binary units, like the Resources page (GiB).
 pub fn human_bytes(b: u64) -> String {
-    const U: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
+    const U: [&str; 5] = ["B", "KiB", "MiB", "GiB", "TiB"];
     let (mut v, mut i) = (b as f64, 0);
-    while v >= 1000.0 && i < U.len() - 1 {
-        v /= 1000.0;
+    while v >= 1024.0 && i < U.len() - 1 {
+        v /= 1024.0;
         i += 1;
     }
     if i == 0 { format!("{b} B") } else { format!("{v:.1} {}", U[i]) }
@@ -232,10 +233,12 @@ pub fn min_version() -> String {
 impl Orb {
     /// Run a Python script in the machine with `input` on its stdin (secrets stay off the command line).
     /// Returns its stdout; an error carries its output.
-    pub fn python(&self, machine: &str, code: &str, input: &[u8]) -> Result<String, String> {
+    /// `args` become sys.argv[1..].
+    pub fn python(&self, machine: &str, code: &str, args: &[&str], input: &[u8]) -> Result<String, String> {
         use std::io::Write;
         let mut child = Command::new(&self.bin)
             .args(["run", "-m", machine, "python3", "-c", code])
+            .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
@@ -425,6 +428,6 @@ mod tests {
     #[test]
     fn bytes() {
         assert_eq!(human_bytes(512), "512 B");
-        assert_eq!(human_bytes(6787661824), "6.8 GB");
+        assert_eq!(human_bytes(6787661824), "6.3 GiB");
     }
 }

@@ -250,7 +250,7 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
 /// Header line, then each file's bytes, into the guest script's stdin.
 fn send(o: &Orb, machine: &str, header: &str, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
     let input: Vec<u8> = [header.as_bytes(), b"\n"].concat().into_iter().chain(files.iter().flat_map(|(_, d)| d.iter().copied())).collect();
-    o.python(machine, GUEST, &input).map(drop).map_err(|e| format!("import into Linux Chrome failed: {e}"))
+    o.python(machine, GUEST, &[], &input).map(drop).map_err(|e| format!("import into Linux Chrome failed: {e}"))
 }
 
 #[cfg(test)]

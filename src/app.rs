@@ -401,8 +401,7 @@ flatpak update -y --noninteractive
 /// `pre-update-*` snapshot (the last 2 are kept), then rerun setup so the viewer and Flatpak's GPU driver follow.
 /// Returns a note for the user when GNOME must restart to use the new shell, mutter or Mesa.
 pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
-    let stamp = Command::new("/bin/date").arg("+%Y%m%d-%H%M%S").output().map_err(|e| e.to_string())?;
-    let name = format!("pre-update-{}", String::from_utf8_lossy(&stamp.stdout).trim());
+    let name = format!("pre-update-{}", stamp());
     o.run(&["snapshot", "create", &cfg.machine, &name])?;
     let mut old: Vec<String> = o.snapshots(&cfg.machine)?.into_iter().map(|s| s.name).filter(|n| n.starts_with("pre-update-")).collect();
     old.sort();
@@ -460,8 +459,7 @@ pub fn backup_dir() -> PathBuf {
 pub fn export(o: &Orb, machine: &str) -> Result<PathBuf, String> {
     let dir = backup_dir();
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let stamp = Command::new("/bin/date").arg("+%Y%m%d-%H%M%S").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
-    let file = dir.join(format!("{machine}-{stamp}.tar.zst"));
+    let file = dir.join(format!("{machine}-{}.tar.zst", stamp()));
     o.run(&["export", machine, &file.to_string_lossy()])?;
     Ok(file)
 }
@@ -511,6 +509,11 @@ pub fn open<S: AsRef<std::ffi::OsStr>>(args: impl IntoIterator<Item = S>) {
 /// Gnomac.app, when running from it.
 pub fn bundle_path() -> Option<PathBuf> {
     std::env::current_exe().ok()?.ancestors().find(|p| p.extension().is_some_and(|e| e == "app")).map(PathBuf::from)
+}
+
+/// Local time as 20261221-185700, for snapshot and backup names.
+pub fn stamp() -> String {
+    Command::new("/bin/date").arg("+%Y%m%d-%H%M%S").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
 /// One line in ~/Library/Logs/gnomac.log.

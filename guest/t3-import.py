@@ -11,7 +11,8 @@ data = json.load(sys.stdin)
 d = os.path.expanduser("~/.t3/userdata"); p = os.path.join(d, "client-settings.json")
 os.makedirs(d, exist_ok=True)
 cur = json.load(open(p)) if os.path.exists(p) else {}
-if os.path.exists(p): os.replace(p, p + ".before-import")
+if os.path.exists(p) and not os.path.exists(p + ".before-import"):  # keep the pre-import file, not the last import
+    os.replace(p, p + ".before-import")
 cur.update(data["settings"])
 json.dump(cur, open(p, "w"), indent=2)
 if not data["storage"]:

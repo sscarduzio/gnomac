@@ -9,7 +9,7 @@ APP=dist/$NAME.app; C=$APP/Contents
 cargo build --release
 rm -rf "$APP"; mkdir -p "$C/MacOS" "$C/Resources"
 cp target/release/gnomac "$C/MacOS/$NAME"
-cp assets/AppIcon.icns "$C/Resources/"  # regenerate with: swift scripts/make-icon.swift
+cp assets/AppIcon.icns "$C/Resources/"  # regenerate with: scripts/make-icon.sh
 plist() { # id name exe extra-keys
   cat <<P
 <?xml version="1.0" encoding="UTF-8"?>

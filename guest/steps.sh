@@ -9,7 +9,7 @@ D=/opt/gnomac
 # gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps `orb run`'s output open (hang)
 export GIO_USE_VFS=local
 DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
-  xdg-desktop-portal-gnome xdg-user-dirs adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
+  xdg-desktop-portal-gnome adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
   gnome-settings-daemon wl-clipboard"

@@ -364,7 +364,6 @@ pub mod tap {
         cap: Capture,
         enabled: bool,
         active: bool,
-        machine: String,
         log: Option<fn(&str)>,
     }
     thread_local!(static RT: RefCell<Rt> = RefCell::new(Rt::default()));
@@ -395,7 +394,6 @@ pub mod tap {
         let changed = RT.with(|r| {
             let mut r = r.borrow_mut();
             r.log = Some(log);
-            r.machine = cfg.machine.clone();
             let changed = r.enabled != enabled;
             r.enabled = enabled;
             if enabled && r.tap.is_none() {
