@@ -27,6 +27,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "key-sink.py",
     "session-manager.py",
     "sinkauth.py",
+    "clip-sink.py",
     "gnomac-settings.desktop",
     "49-gnomac.rules",
     "10-orbsnd-quantum.conf",
@@ -56,6 +57,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/gnomac-kde-keys.desktop",
     "kde/gnomac-session.service",
     "kde/mac-keys.service",
+    "kde/mac-clip.service",
     "kde/kwin.conf",
     "kde/portal.conf",
     "kde/stop.conf",
@@ -104,13 +106,20 @@ impl Desktop {
             Desktop::Kde => "plasma-workspace",
         }
     }
+    /// What every window title of this desktop starts with, whatever the machine.
+    pub fn title_prefix(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "GNOME",
+            Desktop::Kde => "KDE Wayland Compositor ",
+        }
+    }
     /// How the desktop's Mac window is found: an exact title, or a prefix when it ends in a space.
     /// GNOME: our patched viewer names it after the machine. KDE: nested KWin's fixed "KDE Wayland Compositor WL-0
     /// — ..." (ponytail: so one KDE machine's window at a time; KWin offers no title option).
     pub fn window_rule(self, machine: &str) -> String {
         match self {
             Desktop::Gnome => format!("{}{machine}", crate::app::WINDOW_TITLE),
-            Desktop::Kde => "KDE Wayland Compositor ".into(),
+            Desktop::Kde => self.title_prefix().into(),
         }
     }
 }
@@ -180,6 +189,8 @@ pub const STEPS: &[Step] = &[
             "kde/session.sh",
             "kde/gnomac-session.service",
             "kde/mac-keys.service",
+            "kde/mac-clip.service",
+            "clip-sink.py",
             "kde/kwin.conf",
             "kde/portal.conf",
             "kde/stop.conf",

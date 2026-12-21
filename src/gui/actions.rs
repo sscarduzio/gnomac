@@ -211,7 +211,7 @@ impl Controller {
                 }
                 if tag == pref("update_check") {
                     REFRESH.store(true, Ordering::SeqCst);
-                } else if tag != pref("launch_on_open") && tag != pref("cmd_capture") && st.running() {
+                } else if tag != pref("launch_on_open") && tag != pref("cmd_capture") && tag != pref("clipboard") && st.running() {
                     with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
                 }
             }

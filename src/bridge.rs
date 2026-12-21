@@ -23,6 +23,7 @@ pub enum Kind {
 pub const CAMERA_PORT: u16 = 5600;
 pub const MIC_PORT: u16 = 5601;
 pub const KEYS_PORT: u16 = 5602;
+pub const CLIP_PORT: u16 = 5603;
 /// The bridges' shared secret in the machine, relative to the user's home (guest/sinkauth.py makes it).
 pub const TOKEN_PATH: &str = ".config/gnomac/bridge.token";
 
@@ -71,6 +72,20 @@ pub fn await_ack(s: &mut std::net::TcpStream) -> Result<(), String> {
     if &b == b"ok\n" { Ok(()) } else { Err("the machine's helper refused the connection".into()) }
 }
 
+/// Connect to a bridge service in the machine: token sent, "ok" received.
+pub fn dial(machine: &str, port: u16, token: &str) -> Result<std::net::TcpStream, String> {
+    use std::io::Write;
+    let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), port))
+        .map_err(|e| e.to_string())?
+        .next()
+        .ok_or("no address")?;
+    let mut s = std::net::TcpStream::connect_timeout(&addr, std::time::Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    s.set_nodelay(true).ok();
+    writeln!(s, "{token}").map_err(|e| e.to_string())?;
+    await_ack(&mut s)?;
+    Ok(s)
+}
+
 /// Start capturing into the machine. macOS asks for camera/mic permission the first time.
 pub fn capture(machine: &str, kind: Kind) {
     let Some(token) = crate::orb::detect_orb().and_then(|o| token(&o, machine).ok()) else {
@@ -103,6 +118,10 @@ mod tests {
         for (unit, sink, port) in [("mac-camera", "cam-sink", CAMERA_PORT), ("mac-mic", "mic-sink", MIC_PORT), ("mac-keys", "key-sink", KEYS_PORT)] {
             let u = asset(&format!("units/{unit}.service"));
             assert!(u.contains(&format!("{}/{sink}.py {port}\n", crate::provision::GUEST_DIR)), "{unit}: {u}");
+        }
+        for unit in ["mac-keys", "mac-clip"] {
+            let port = if unit == "mac-keys" { KEYS_PORT } else { CLIP_PORT };
+            assert!(asset(&format!("kde/{unit}.service")).contains(&format!("-sink.py {port}\n")), "kde/{unit}");
         }
         assert!(asset("sinkauth.py").contains(&format!("'~/{TOKEN_PATH}'")));
         assert!(asset("gnome-session.sh").contains(&format!("MDK_WINDOW_TITLE=\"{}$(hostname -s)\"", crate::app::WINDOW_TITLE)));

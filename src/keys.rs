@@ -364,6 +364,7 @@ pub mod tap {
         cap: Capture,
         enabled: bool,
         active: bool,
+        desktop: Option<crate::provision::Desktop>,
         log: Option<fn(&str)>,
     }
     thread_local!(static RT: RefCell<Rt> = RefCell::new(Rt::default()));
@@ -394,6 +395,7 @@ pub mod tap {
         let changed = RT.with(|r| {
             let mut r = r.borrow_mut();
             r.log = Some(log);
+            r.desktop = Some(cfg.desktop);
             let changed = r.enabled != enabled;
             r.enabled = enabled;
             if enabled && r.tap.is_none() {
@@ -410,7 +412,7 @@ pub mod tap {
         if changed {
             log(&format!("cmd capture: {}", if enabled { "enabled" } else { "disabled" }));
         }
-        let front = enabled && gnome_front();
+        let front = enabled && desktop_front(cfg.desktop);
         update_active(front);
         if front && CONN.lock().map(|c| c.is_none()).unwrap_or(false) {
             connect(cfg.machine.clone(), log);
@@ -440,16 +442,8 @@ pub mod tap {
             let r = (|| -> Result<TcpStream, String> {
                 let o = orb::require()?;
                 let token = crate::bridge::token(&o, &machine)?;
-                let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), PORT))
-                    .map_err(|e| e.to_string())?
-                    .next()
-                    .ok_or("no address")?;
-                let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
-                s.set_nodelay(true).ok();
-                writeln!(s, "{token}").map_err(|e| e.to_string())?;
-                // Connected only once the helper says GNOME can take keys: until then Cmd stays with macOS
-                crate::bridge::await_ack(&mut s)?;
-                Ok(s)
+                // Connected only once the helper says the desktop can take keys: until then Cmd stays with macOS
+                crate::bridge::dial(&machine, PORT, &token)
             })();
             match r {
                 Ok(s) => {
@@ -478,8 +472,8 @@ pub mod tap {
         }
     }
 
-    /// GNOME's window is the frontmost window and covers its screen (macOS full screen).
-    fn gnome_front() -> bool {
+    /// The desktop's window is the frontmost window and covers its screen (macOS full screen).
+    fn desktop_front(desktop: crate::provision::Desktop) -> bool {
         let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return false };
         if app.bundleIdentifier().map(|b| b.to_string()).as_deref() != Some(LINUX_APPS) {
             return false;
@@ -501,7 +495,7 @@ pub mod tap {
             }
             // Window titles need Screen Recording; without it the name is missing and size alone decides.
             let title = get(&d, "kCGWindowName").and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default();
-            if !title.is_empty() && !title.starts_with("GNOME") {
+            if !title.is_empty() && !title.starts_with(desktop.title_prefix()) {
                 return false;
             }
             let Some(b) = get(&d, "kCGWindowBounds").and_then(|o| o.downcast::<NSDictionary>().ok()) else { return false };
@@ -544,7 +538,7 @@ pub mod tap {
         let e = if ty == FLAGS_CHANGED { Ev::Flags { code, flags } } else { Ev::Key { code, down: ty == KEY_DOWN, flags } };
         // Cmd going down is when capture matters: check the front window then, not on every key.
         if matches!(e, Ev::Flags { code: 54 | 55, flags } if flags & CMD != 0) {
-            let front = RT.with(|r| r.borrow().enabled) && gnome_front();
+            let front = RT.with(|r| r.borrow().enabled.then_some(r.borrow().desktop)).flatten().is_some_and(desktop_front);
             update_active(front);
         }
         let (swallow, out) = RT.with(|r| {

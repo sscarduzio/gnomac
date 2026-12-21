@@ -2,6 +2,7 @@ mod app;
 mod ax;
 mod bridge;
 mod chrome;
+mod clip;
 mod dotfiles;
 mod gui;
 mod image;
@@ -31,7 +32,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
   set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when GNOME opens
-  set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open|update-check on|off
+  set immersive|keyboard|cmd-capture|dark|large-text|clipboard|autostart|launch-on-open|update-check on|off
 Machine name: saved setting (default 'gnome', KDE 'gnomac-kde'); GNOMAC_MACHINE and GNOMAC_DESKTOP override them.";
 
 fn main() {
@@ -101,6 +102,11 @@ fn cli(args: &[String]) -> Result<(), String> {
         }
         ["open"] => app::open_window(&orb()?, &cfg.machine)?,
         ["close"] => app::close_window(&orb()?, &cfg.machine)?,
+        // For the e2e tests (scripts/e2e-clip.sh): the app's clipboard bridge without the app, on a private pasteboard
+        ["clipboard"] if std::env::var("GNOMAC_PASTEBOARD").is_ok_and(|n| !n.is_empty()) => loop {
+            clip::tick(&cfg, true, |l| eprintln!("{l}"));
+            std::thread::sleep(std::time::Duration::from_millis(500));
+        },
         ["update"] => {
             let r = app::update(&orb()?, &cfg, &mut |ev| match ev {
                 provision::Event::Step { index, total, title, skipped } => {

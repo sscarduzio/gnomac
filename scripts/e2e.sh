@@ -29,6 +29,7 @@ echo "== 3. open the desktop"; t $BIN open; sleep 8
 echo "== 3b. close + reopen (session must really stop)"; t $BIN close; sleep 2; [ -n "$(title)" ] && echo "  FAIL window still open" || echo "  PASS window gone"; t $BIN open; sleep 8
 winshot "$(title)" "$OUT/shots/$M-$GNOMAC_DESKTOP.png"
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
+[ "$GNOMAC_DESKTOP" = kde ] && { echo "== 4b. clipboard, both ways"; BIN=$BIN ORB=$ORB bash scripts/e2e-clip.sh "$M"; }
 echo "== 5. machine restart: the desktop autostarts"; s=$(date +%s); $ORB restart $M
 for _ in $(seq 180); do [ -n "$(title)" ] && break; sleep 1; done; [ -n "$(title)" ] || echo "  FAIL no window after a restart"; echo "  window back after $(( $(date +%s) - s )) s"
 echo "== 6. status"; $BIN status

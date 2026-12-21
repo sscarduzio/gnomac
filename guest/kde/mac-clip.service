@@ -1,0 +1,10 @@
+[Unit]
+Description=Gnomac shared clipboard: TCP 5603 <-> KDE Plasma's clipboard
+[Service]
+ExecStart=/usr/bin/python3 /opt/gnomac/clip-sink.py 5603
+Restart=always
+RestartSec=1
+# wl-copy processes serving a copy outlive a restart of this service
+KillMode=process
+[Install]
+WantedBy=default.target

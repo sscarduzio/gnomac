@@ -30,6 +30,8 @@ pub struct Config {
     /// Bridges the user turned on: resumed whenever GNOME opens (after a logout, reboot or machine stop)
     pub camera: bool,
     pub mic: bool,
+    /// Text and images copied on the Mac paste in Linux and back (KDE Plasma)
+    pub clipboard: bool,
     /// once a day, ask GitHub whether a newer Gnomac exists
     pub update_check: bool,
 }
@@ -49,6 +51,7 @@ impl Default for Config {
             launch_on_open: false,
             camera: false,
             mic: false,
+            clipboard: true,
             update_check: true,
         }
     }
@@ -66,6 +69,7 @@ pub const PREFS: &[Pref] = &[
     ("launch_on_open", "launch-on-open", |c| &mut c.launch_on_open),
     ("camera", "camera", |c| &mut c.camera),
     ("mic", "mic", |c| &mut c.mic),
+    ("clipboard", "clipboard", |c| &mut c.clipboard),
     ("update_check", "update-check", |c| &mut c.update_check),
 ];
 

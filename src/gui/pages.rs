@@ -371,7 +371,16 @@ pub fn run() {
 
     // ----- Sharing -----
     let files_bt = b.button("Show in Finder", act::FINDER);
+    let clip = b.switch(pref("clipboard"));
     let share = [
+        b.row(
+            "doc.on.clipboard",
+            NSColor::systemIndigoColor(),
+            "Share Clipboard",
+            "KDE Plasma: text and images copied on the Mac paste in Linux, and back. Passwords copied from a password manager stay on the Mac. GNOME shares the clipboard by itself.",
+            None,
+            Some(clip),
+        ),
         b.row(
             "house.fill",
             NSColor::systemTealColor(),

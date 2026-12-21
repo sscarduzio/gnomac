@@ -95,7 +95,10 @@ Known limits on KDE Plasma:
   can't name the machine, so run one KDE machine at a time.
 - Without the Accessibility permission, Immersive Mode uses KWin's full screen, which leaves a title strip at the top.
 - Closing Plasma while the Mac's screen sleeps takes a few seconds longer: Plasma's panel waits for a frame.
-- Text copied on the Mac doesn't reach apps inside Plasma, nor the other way round.
+
+**Clipboard:** KWin doesn't pass the Mac's clipboard on, so Gnomac does while its app is running: text and PNG images up
+to 10 MB, both ways. The Mac's clipboard is read only while a Linux window is in front, and copies marked as secret by a
+password manager are not sent. Turn it off in Sharing → **Share Clipboard**.
 
 ### Cmd as Super in full screen
 
@@ -111,7 +114,7 @@ overview. Keys without Cmd keep going through OrbStack.
 - Gnomac needs the Accessibility permission for this (an event tap). It never records or logs which keys you press;
   its log only says when capture starts and stops. Turning the switch off, or removing the permission, stops it.
 - Keys reach GNOME through a small helper in the machine (`mac-keys`, TCP 5602). It, and the camera and microphone
-  helpers (TCP 5600, 5601), accept only clients presenting a token kept in the machine
+  helpers (TCP 5600, 5601) and KDE's clipboard helper (TCP 5603), accept only clients presenting a token kept in the machine
   (`~/.config/gnomac/bridge.token`, mode 600), since other machines and containers on OrbStack's network can reach
   those ports. Gnomac takes Cmd from macOS only after the helper confirms GNOME can receive keys, and gives it back
   as soon as the connection drops.

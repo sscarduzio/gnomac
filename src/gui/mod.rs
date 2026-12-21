@@ -248,7 +248,9 @@ define_class!(
         fn tick(&self, _t: &NSTimer) {
             let visible = self.ivars().borrow().window.as_ref().is_some_and(|w| w.isVisible() && !w.isMiniaturized());
             VISIBLE.store(visible, Ordering::SeqCst);
-            keys::tap::tick(&cfg(), log);
+            let c = cfg();
+            keys::tap::tick(&c, log);
+            crate::clip::tick(&c, shared(|s| s.status.as_ref().is_some_and(|s| s.window)), log);
             let tag = ACCESS_READY.swap(0, Ordering::SeqCst);
             if tag != 0 {
                 self.show();

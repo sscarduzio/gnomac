@@ -216,6 +216,8 @@ apply_kde() {
   kwriteconfig6 --file plasma-welcomerc --group General --key LastSeenVersion 999
   # KWallet would ask for a password; apps use gnome-keyring's passwordless login keyring (trust step), as on GNOME
   kwriteconfig6 --file kwalletrc --group Wallet --key Enabled --type bool false
+  # Klipper would put last session's copy back at start, over what the Mac's clipboard has by then
+  kwriteconfig6 --file klipperrc --group General --key KeepClipboardContents --type bool false
   # Cmd never reaches Linux by itself (OrbStack swallows it): a lone tap of Option opens the launcher, like Meta
   kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "activate application launcher" \
     "$(printf 'Meta\tAlt+F1\tAlt,Meta\tAlt+F1,Activate Application Launcher')"
@@ -245,6 +247,7 @@ check_kdesession() {
   same $D/kde/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ] &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
   same $D/kde/mac-keys.service $UNITS/mac-keys.service && systemctl --user is-enabled -q mac-keys &&
+  same $D/kde/mac-clip.service $UNITS/mac-clip.service && systemctl --user is-enabled -q mac-clip &&
   [ -s ~/.config/gnomac/session.env ] && [ "$(cat ~/.config/gnomac/desktop 2>/dev/null)" = kde ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
@@ -252,7 +255,7 @@ check_kdesession() {
 apply_kdesession() {
   userbus; mkdir -p $UNITS ~/.config/gnomac "$(dirname $KWIN_DROPIN)" "$(dirname $PORTAL_DROPIN)" "$(dirname $STOP_DROPIN)"
   echo kde > ~/.config/gnomac/desktop  # prefs.sh and the e2e checks branch on it
-  install -m 644 $D/kde/gnomac-session.service $D/kde/mac-keys.service $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
+  install -m 644 $D/kde/gnomac-session.service $D/kde/mac-keys.service $D/kde/mac-clip.service $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
   install -m 644 $D/kde/kwin.conf $KWIN_DROPIN
   install -m 644 $D/kde/portal.conf $PORTAL_DROPIN
   install -m 644 $D/kde/stop.conf $STOP_DROPIN
@@ -260,7 +263,7 @@ apply_kdesession() {
   systemctl --user daemon-reload
   systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
   systemctl --user enable gnomac-session.service
-  systemctl --user enable mac-keys.service && systemctl --user restart mac-keys.service
+  systemctl --user enable mac-keys.service mac-clip.service && systemctl --user restart mac-keys.service mac-clip.service
   for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
