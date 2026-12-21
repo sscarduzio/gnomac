@@ -14,8 +14,9 @@ DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-soft
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
   gnome-settings-daemon wl-clipboard"
 # KDE Plasma machines (gnomac setup --desktop kde): Plasma 6, the tools Gnomac drives it with (kwriteconfig6,
-# qdbus), and what the shared steps and the key helper build with.
+# qdbus), viewers for images, PDFs, video and archives (without them Chrome opens everything), and what the shared steps and the key helper build with.
 KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsettings plasma-discover plasma-discover-flatpak
+  gwenview okular haruna ark kcalc kf6-kimageformats kdegraphics-thumbnailers ffmpegthumbs kio-extras kde-cli-tools xdg-utils
   kate breeze-icon-theme xdg-desktop-portal-kde kf6-kconfig qt6-qttools wayland-utils spectacle xdg-user-dirs
   google-noto-sans-fonts google-noto-sans-mono-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils

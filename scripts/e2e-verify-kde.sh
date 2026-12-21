@@ -25,6 +25,11 @@ PT=$(busctl --user status org.freedesktop.portal.Desktop 2>/dev/null | sed -n 's
 r "portal: Plasma's, not OrbStack's settings-only one" "[ \"\${PT%% --replace}\" = /usr/libexec/xdg-desktop-portal ] && timeout 10 busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep -q portal.FileChooser" "$PT"
 rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1
 r "software: non-root RPM install through PackageKit (Discover's path)" "timeout 60 pkcon -y -p refresh; timeout 120 pkcon -y -p install sl; rpm -q sl" "$(id -un), no sudo"
+MT=$(for m in image/jpeg image/png image/webp application/pdf video/mp4 application/zip text/plain inode/directory; do printf '%s=%s ' $m "$(XDG_CURRENT_DESKTOP=KDE xdg-mime query default $m)"; done)
+r "files: every common type has its own app, not Chrome" "! grep -qE '= |chrome' <<<\"\$MT\"" "$MT"
+gst-launch-1.0 -q videotestsrc num-buffers=1 ! jpegenc ! filesink location=/tmp/og.jpg; KW kioclient exec /tmp/og.jpg >/dev/null 2>&1 & sleep 5
+r "files: a JPG opens in Gwenview" "pgrep -xu $(id -u) gwenview" "kioclient exec (what a double click does)"
+pkill -xu "$(id -u)" gwenview
 r "files: Mac Home in Dolphin's places" "grep -q 'Mac Home' ~/.local/share/user-places.xbel" "user-places.xbel"
 r "settings: Gnomac Settings launcher" "[ -f ~/.local/share/applications/gnomac-settings.desktop ]" "gnomac-settings.desktop"
 
