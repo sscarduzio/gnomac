@@ -11,16 +11,45 @@ const SETTINGS: &str = "t3code:client-settings:v1";
 /// Browser-storage keys worth bringing (prefixes): themes, saved prompts and drafts, layout, project memory, dismissed
 /// prompts. Never: sign-in (cloud-auth, Clerk), device ids, analytics, voice grants, crash markers.
 const KEEP: &[&str] = &[
-    "t3code:themes:", "t3code:theme", "t3code:environment-themes:", "t3code:typography-advanced", "t3code:default-theme-applied",
-    "t3code:default-appearance-applied", "t3code:prompt-stash:", "t3code:composer-drafts:", "t3code:pull-request-review-drafts:",
-    "t3code:ui-state:", "t3code:right-panel-state:", "t3code:diff-panel-state:", "t3code:sidebar:", "t3code:closed-views:",
-    "t3code:usage-page-preferences:", "t3code:thread-details-expanded:", "t3code:diff-file-tree-width", "t3code:issue-panel-width",
-    "t3code:preview-panel-width", "t3code:pull-request-panel-width", "t3code:pull-request-comment-filter:", "t3code:last-used-project:",
-    "t3code:last-editor", "t3code:worktree-repository-choices:", "t3code:last-invoked-script-by-project", "t3code:github-routing:",
-    "t3code:thread-search-history:", "t3code:last-enabled-project-grouping-mode", "t3code:github-star-prompt:",
-    "t3code:connect-onboarding-opt-out:", "t3code:connect-devices-seen-through", "t3code:dismissed-app-modal-entries",
-    "t3code:dismissed-manual-update", "t3code:version-mismatch-dismissals:", "t3code:remote-open-hint-seen",
-    "t3code:desktop-welcome-sign-in-skipped:", "t3code:host-pressure-dismissals", "t3:paste-as-text", "chat_thread_sidebar_width",
+    "t3code:themes:",
+    "t3code:theme",
+    "t3code:environment-themes:",
+    "t3code:typography-advanced",
+    "t3code:default-theme-applied",
+    "t3code:default-appearance-applied",
+    "t3code:prompt-stash:",
+    "t3code:composer-drafts:",
+    "t3code:pull-request-review-drafts:",
+    "t3code:ui-state:",
+    "t3code:right-panel-state:",
+    "t3code:diff-panel-state:",
+    "t3code:sidebar:",
+    "t3code:closed-views:",
+    "t3code:usage-page-preferences:",
+    "t3code:thread-details-expanded:",
+    "t3code:diff-file-tree-width",
+    "t3code:issue-panel-width",
+    "t3code:preview-panel-width",
+    "t3code:pull-request-panel-width",
+    "t3code:pull-request-comment-filter:",
+    "t3code:last-used-project:",
+    "t3code:last-editor",
+    "t3code:worktree-repository-choices:",
+    "t3code:last-invoked-script-by-project",
+    "t3code:github-routing:",
+    "t3code:thread-search-history:",
+    "t3code:last-enabled-project-grouping-mode",
+    "t3code:github-star-prompt:",
+    "t3code:connect-onboarding-opt-out:",
+    "t3code:connect-devices-seen-through",
+    "t3code:dismissed-app-modal-entries",
+    "t3code:dismissed-manual-update",
+    "t3code:version-mismatch-dismissals:",
+    "t3code:remote-open-hint-seen",
+    "t3code:desktop-welcome-sign-in-skipped:",
+    "t3code:host-pressure-dismissals",
+    "t3:paste-as-text",
+    "chat_thread_sidebar_width",
 ];
 
 fn wanted(k: &str) -> bool {
@@ -102,8 +131,14 @@ fn scan_log(d: &[u8], best: &mut Hit) {
         pos += 7 + len;
         match kind {
             1 => batch = frag.to_vec(),
-            2 => { batch = frag.to_vec(); continue }
-            3 => { batch.extend_from_slice(frag); continue }
+            2 => {
+                batch = frag.to_vec();
+                continue;
+            }
+            3 => {
+                batch.extend_from_slice(frag);
+                continue;
+            }
             4 => batch.extend_from_slice(frag),
             _ => continue,
         }
@@ -209,7 +244,11 @@ fn read_db(dir: &Path) -> Result<Option<(std::time::SystemTime, Kv)>, String> {
         }
         let Ok(d) = std::fs::read(&p) else { continue };
         newest = newest.max(e.metadata().and_then(|m| m.modified()).unwrap_or(newest));
-        if ext == "log" { scan_log(&d, &mut best) } else { let _ = scan_table(&d, &mut best); }
+        if ext == "log" {
+            scan_log(&d, &mut best)
+        } else {
+            let _ = scan_table(&d, &mut best);
+        }
     }
     let kv: Vec<_> = best.into_iter().filter_map(|(k, (_, v))| Some((k, text(&v?)?))).collect();
     Ok(kv.iter().any(|(k, _)| k == SETTINGS).then_some((newest, kv)))

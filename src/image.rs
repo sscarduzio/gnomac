@@ -135,7 +135,10 @@ fn self_check(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), Stri
     if ["sudo ok", "dns ok", "network ok"].iter().all(|w| got.contains(w)) && got.contains(&format!("release {FEDORA}")) {
         Ok(())
     } else {
-        Err(format!("the new machine '{name}' is not usable ({}). It is left in place for inspection; delete it from the Machine page to retry.", got.trim().replace('\n', ", ")))
+        Err(format!(
+            "the new machine '{name}' is not usable ({}). It is left in place for inspection; delete it from the Machine page to retry.",
+            got.trim().replace('\n', ", ")
+        ))
     }
 }
 
@@ -177,7 +180,13 @@ fn create(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> 
         // The config first (orbctl import looks for it at the start), then the export re-rooted under rootfs/
         // (hardlink targets too, symlink targets not).
         sh(
-            Command::new("/usr/bin/tar").env("COPYFILE_DISABLE", "1").args(["-c", "-f"]).arg(&tar).args(["--uid", "0", "--gid", "0", "--no-xattrs", "--no-mac-metadata", "-C"]).arg(&tmp).arg("_orbstack"),
+            Command::new("/usr/bin/tar")
+                .env("COPYFILE_DISABLE", "1")
+                .args(["-c", "-f"])
+                .arg(&tar)
+                .args(["--uid", "0", "--gid", "0", "--no-xattrs", "--no-mac-metadata", "-C"])
+                .arg(&tmp)
+                .arg("_orbstack"),
             "writing the machine config",
         )?;
         let export = Command::new(&d).args(["export", &ctr]).stdout(Stdio::piped()).spawn().map_err(|e| e.to_string())?;

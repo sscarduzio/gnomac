@@ -8,7 +8,7 @@ use crate::orb::{self, Detect, Resources};
 use crate::provision::{self, EXTRAS};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
-use objc2::{DefinedClass, Message, MainThreadMarker, MainThreadOnly, define_class, msg_send, sel};
+use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
 use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::RefCell;
@@ -295,7 +295,7 @@ fn confirm(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> bool {
 fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
     if !confirm(
         mtm,
-        "Let Gnomac read Mac Chrome's data",  // T3's web settings live in Chrome too
+        "Let Gnomac read Mac Chrome's data", // T3's web settings live in Chrome too
         "macOS protects Chrome's data with Full Disk Access. Click Open Settings, then:\n\n\
          1. Drag Gnomac from the Finder window into the Full Disk Access list (or click + and choose Gnomac).\n\
          2. Make sure its switch is on.\n\
@@ -305,7 +305,9 @@ fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
     ) {
         return;
     }
-    if let Some(app) = std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.to_path_buf())).filter(|p| p.extension().is_some_and(|x| x == "app")) {
+    if let Some(app) =
+        std::env::current_exe().ok().and_then(|e| e.ancestors().nth(3).map(|p| p.to_path_buf())).filter(|p| p.extension().is_some_and(|x| x == "app"))
+    {
         let _ = std::process::Command::new("/usr/bin/open").arg("-R").arg(app).status();
     }
     let _ = std::process::Command::new("/usr/bin/open").arg("x-apple.systempreferences:com.apple.preference.security?Privacy_AllFiles").status();
@@ -440,7 +442,9 @@ impl Controller {
             act::UPDATE => work("Updating the system", || {
                 let o = app::require(orb::detect_orb())?;
                 app::update(&o, &cfg(), &mut |ev| match ev {
-                    provision::Event::Step { index, total, title, .. } => shared(|s| s.message = format!("Updating, then checking setup {} of {total}: {title}", index + 1)),
+                    provision::Event::Step { index, total, title, .. } => {
+                        shared(|s| s.message = format!("Updating, then checking setup {} of {total}: {title}", index + 1))
+                    }
                     provision::Event::Line(l) => {
                         log(l);
                         shared(|s| s.message = format!("Updating: {}", l.chars().take(80).collect::<String>()));
@@ -481,9 +485,14 @@ impl Controller {
             }
             act::SSH_IMPORT => with_orb!("Linking SSH keys", |o, m| crate::dotfiles::ssh(&o, &m).map(|s| format!("Imported {s}."))),
             act::GH_IMPORT => {
-                if confirm(MainThreadMarker::from(self), "Import GitHub CLI", "Installs gh in Linux, copies your gh settings, and signs it in to github.com \
+                if confirm(
+                    MainThreadMarker::from(self),
+                    "Import GitHub CLI",
+                    "Installs gh in Linux, copies your gh settings, and signs it in to github.com \
                     with your Mac's gh login. macOS asks whether Gnomac may read that login from your Keychain: allow it. In Linux the \
-                    login is kept by gh (in the keyring, or its config file).", "Import") {
+                    login is kept by gh (in the keyring, or its config file).",
+                    "Import",
+                ) {
                     with_orb!("Importing GitHub CLI", |o, m| crate::dotfiles::gh(&o, &m).map(|s| format!("Imported {s}.")))
                 }
             }
@@ -494,9 +503,14 @@ impl Controller {
                 {
                     return guide_full_disk_access(mtm, act::T3_IMPORT);
                 }
-                if confirm(mtm, "Import from Mac T3", "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
+                if confirm(
+                    mtm,
+                    "Import from Mac T3",
+                    "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
                     sidebar, fonts and more, into T3 Code in GNOME. Quit T3 Code in GNOME first. The old settings stay as \
-                    client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.", "Import") {
+                    client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.",
+                    "Import",
+                ) {
                     with_orb!("Importing T3 settings", |o, m| crate::t3::import(&o, &m).map(|s| format!("Imported {s}. Open T3 Code in GNOME.")))
                 }
             }
@@ -518,7 +532,8 @@ impl Controller {
             act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| app::stop_machine(&o, &m).map(|_| "Machine stopped.".into())),
             act::START_STOP => with_orb!("Starting the machine", |o, m| o.run(&["start", &m]).map(|_| "Machine started.".into())),
             act::DELETE => {
-                let text = format!("Everything inside '{m}' is lost: installed apps, settings and the Linux home, and its snapshots. Your Mac files are not touched.");
+                let text =
+                    format!("Everything inside '{m}' is lost: installed apps, settings and the Linux home, and its snapshots. Your Mac files are not touched.");
                 if confirm(mtm, &format!("Delete the machine '{m}'?"), &text, "Delete") {
                     with_orb!("Deleting the machine", |o, m| app::delete(&o, &m).map(|_| "Machine deleted.".into()));
                 }
@@ -534,9 +549,13 @@ impl Controller {
                 if name.is_empty() || st.snapshots.is_empty() {
                     return;
                 }
-                let text = format!("The machine stops, and everything in it is replaced by '{name}'. Changes since then are lost (take a snapshot first to keep them).");
+                let text = format!(
+                    "The machine stops, and everything in it is replaced by '{name}'. Changes since then are lost (take a snapshot first to keep them)."
+                );
                 if confirm(mtm, &format!("Restore '{m}' from '{name}'?"), &text, "Restore") {
-                    with_orb!("Restoring the snapshot", |o, m| o.run(&["snapshot", "restore", "-f", &m, &name]).map(|_| "Restored. Launch GNOME to start it.".into()));
+                    with_orb!("Restoring the snapshot", |o, m| o
+                        .run(&["snapshot", "restore", "-f", &m, &name])
+                        .map(|_| "Restored. Launch GNOME to start it.".into()));
                 }
             }
             act::EXPORT => with_orb!("Exporting a full backup (the machine pauses meanwhile)", |o, m| {
@@ -576,7 +595,11 @@ impl Controller {
             t if (act::EXTRA..act::EXTRA + EXTRAS.len() as isize).contains(&t) => {
                 let id = EXTRAS[(t - act::EXTRA) as usize].0;
                 let adding = !c.extras.iter().any(|e| e == id);
-                if adding { c.extras.push(id.to_string()) } else { c.extras.retain(|e| e != id) }
+                if adding {
+                    c.extras.push(id.to_string())
+                } else {
+                    c.extras.retain(|e| e != id)
+                }
                 let _ = c.save();
                 shared(|s| s.cfg = Some(c));
                 if adding && st.machine.is_some() {
@@ -606,7 +629,9 @@ impl Controller {
         acc.setFrameSize(NSSize::new(380.0, 50.0));
         let a = NSAlert::new(mtm);
         a.setMessageText(&ns("Machine resources"));
-        a.setInformativeText(&ns("Limits for this Linux machine inside OrbStack. Automatic shares what OrbStack has. Changes apply when the machine restarts."));
+        a.setInformativeText(&ns(
+            "Limits for this Linux machine inside OrbStack. Automatic shares what OrbStack has. Changes apply when the machine restarts.",
+        ));
         a.setAccessoryView(Some(&acc));
         a.addButtonWithTitle(&ns(if running { "Save and Restart" } else { "Save" }));
         a.addButtonWithTitle(&ns("Cancel"));
@@ -666,7 +691,9 @@ impl Controller {
         };
         let machine_line = match &st.machine {
             None => format!("'{}' does not exist yet", c.machine),
-            Some(mm) => format!("{} · Fedora {} · {} on disk", if running { "Running" } else { mm.state.as_str() }, mm.version, orb::human_bytes(mm.disk_bytes)),
+            Some(mm) => {
+                format!("{} · Fedora {} · {} on disk", if running { "Running" } else { mm.state.as_str() }, mm.version, orb::human_bytes(mm.disk_bytes))
+            }
         };
         let keyboard = match (&st.mac_layout, c.keyboard_match) {
             (_, false) => "Off: Linux keeps its own layout".to_string(),
@@ -687,7 +714,8 @@ impl Controller {
             None => "Not set up".into(),
         };
         let host = format!("{}.orb.local: Linux services are reachable from the Mac by this name", c.machine);
-        let ip = st.machine.as_ref().map(|m| if m.ip4.is_empty() { "No address (machine stopped)".into() } else { format!("IPv4 {}", m.ip4) }).unwrap_or_default();
+        let ip =
+            st.machine.as_ref().map(|m| if m.ip4.is_empty() { "No address (machine stopped)".into() } else { format!("IPv4 {}", m.ip4) }).unwrap_or_default();
         for (k, l) in &ui.labels {
             let t = match *k {
                 lbl::STATUS => status.as_str(),
@@ -996,11 +1024,40 @@ pub fn run() {
 
     let layout_name = app::mac_layout().unwrap_or_else(|| "the Mac's".into());
     let quick = [
-        { let s = b.switch(act::IMMERSIVE); b.row("arrow.up.left.and.arrow.down.right", NSColor::blackColor(), "Immersive Mode", "GNOME opens filling the screen. Takes effect the next time it opens.", None, Some(s)) },
-        { let s = b.switch(act::KEYBOARD); b.row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", &format!("Linux uses {layout_name} layout"), Some(lbl::KEYBOARD), Some(s)) },
-        { let s = b.switch(act::CMD_CAPTURE); b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s)) },
-        { let s = b.switch(act::DARK); b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s)) },
-        { let bt = b.button("Configure…", act::RESOURCES); b.row("cpu", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&bt))) },
+        {
+            let s = b.switch(act::IMMERSIVE);
+            b.row(
+                "arrow.up.left.and.arrow.down.right",
+                NSColor::blackColor(),
+                "Immersive Mode",
+                "GNOME opens filling the screen. Takes effect the next time it opens.",
+                None,
+                Some(s),
+            )
+        },
+        {
+            let s = b.switch(act::KEYBOARD);
+            b.row(
+                "keyboard.fill",
+                NSColor::systemIndigoColor(),
+                "Mac Keyboard Layout",
+                &format!("Linux uses {layout_name} layout"),
+                Some(lbl::KEYBOARD),
+                Some(s),
+            )
+        },
+        {
+            let s = b.switch(act::CMD_CAPTURE);
+            b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s))
+        },
+        {
+            let s = b.switch(act::DARK);
+            b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s))
+        },
+        {
+            let bt = b.button("Configure…", act::RESOURCES);
+            b.row("cpu", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&bt)))
+        },
     ];
     let home = vec![view(&hero), section(mtm, "Quick Settings"), view(&card(mtm, &quick))];
 
@@ -1008,39 +1065,112 @@ pub fn run() {
     let mut app_rows = vec![];
     for (i, (id, name)) in EXTRAS.iter().enumerate() {
         let (sym, color, sub) = match *id {
-            "chrome" => ("globe", NSColor::systemOrangeColor(), "Google's official arm64 build, kept up to date by dnf. GPU-accelerated; sees the Mac camera through the bridge."),
+            "chrome" => (
+                "globe",
+                NSColor::systemOrangeColor(),
+                "Google's official arm64 build, kept up to date by dnf. GPU-accelerated; sees the Mac camera through the bridge.",
+            ),
             _ => ("chevron.left.forwardslash.chevron.right", NSColor::systemGreenColor(), "The official arm64 AppImage, checksum-verified. Updates itself."),
         };
         let s = b.switch(act::EXTRA + i as isize);
         app_rows.push(b.row(sym, color, name, sub, None, Some(s)));
         if *id == "chrome" {
             let bt = b.button("Import…", act::CHROME_IMPORT);
-            app_rows.push(b.row("key.fill", NSColor::systemYellowColor(), "Import from Mac Chrome", "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.", None, Some(view(&bt))));
+            app_rows.push(b.row(
+                "key.fill",
+                NSColor::systemYellowColor(),
+                "Import from Mac Chrome",
+                "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.",
+                None,
+                Some(view(&bt)),
+            ));
         } else if *id == "t3code" {
             let bt = b.button("Import…", act::T3_IMPORT);
-            app_rows.push(b.row("slider.horizontal.3", NSColor::systemPurpleColor(), "Import from Mac T3", "Your T3 web app preferences: labs, threads, composer, sidebar, fonts.", None, Some(view(&bt))));
+            app_rows.push(b.row(
+                "slider.horizontal.3",
+                NSColor::systemPurpleColor(),
+                "Import from Mac T3",
+                "Your T3 web app preferences: labs, threads, composer, sidebar, fonts.",
+                None,
+                Some(view(&bt)),
+            ));
         }
     }
     let bt = b.button("Import", act::SSH_IMPORT);
-    app_rows.push(b.row("key.horizontal.fill", NSColor::systemGrayColor(), "SSH keys and config", "Links your Mac's ~/.ssh into Linux: same keys and hosts, always current. Optional.", None, Some(view(&bt))));
+    app_rows.push(b.row(
+        "key.horizontal.fill",
+        NSColor::systemGrayColor(),
+        "SSH keys and config",
+        "Links your Mac's ~/.ssh into Linux: same keys and hosts, always current. Optional.",
+        None,
+        Some(view(&bt)),
+    ));
     let bt = b.button("Import…", act::GH_IMPORT);
-    app_rows.push(b.row("terminal.fill", NSColor::systemIndigoColor(), "GitHub CLI", "Installs gh in Linux with your Mac settings and github.com sign-in. Optional.", None, Some(view(&bt))));
-    app_rows.push(b.row("bag.fill", NSColor::systemBlueColor(), "Everything else", "Install from Software inside GNOME (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.", None, None));
+    app_rows.push(b.row(
+        "terminal.fill",
+        NSColor::systemIndigoColor(),
+        "GitHub CLI",
+        "Installs gh in Linux with your Mac settings and github.com sign-in. Optional.",
+        None,
+        Some(view(&bt)),
+    ));
+    app_rows.push(b.row(
+        "bag.fill",
+        NSColor::systemBlueColor(),
+        "Everything else",
+        "Install from Software inside GNOME (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.",
+        None,
+        None,
+    ));
     let apps = vec![view(&card(mtm, &app_rows))];
 
     // ----- Permissions -----
     let perm = [
-        { let s = b.switch(act::CAMERA); b.row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.", None, Some(s)) },
-        { let s = b.switch(act::MIC); b.row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", "Appears in Linux as \"Mac Microphone\" while on. OrbStack's own microphone records silence.", None, Some(s)) },
+        {
+            let s = b.switch(act::CAMERA);
+            b.row(
+                "camera.fill",
+                NSColor::systemGreenColor(),
+                "Mac Camera",
+                "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.",
+                None,
+                Some(s),
+            )
+        },
+        {
+            let s = b.switch(act::MIC);
+            b.row(
+                "mic.fill",
+                NSColor::systemRedColor(),
+                "Mac Microphone",
+                "Appears in Linux as \"Mac Microphone\" while on. OrbStack's own microphone records silence.",
+                None,
+                Some(s),
+            )
+        },
         b.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None, None),
-        b.row("lock.open.fill", NSColor::systemGrayColor(), "No Linux Passwords", "Your Mac account is the security boundary: installing software or changing settings in Linux never asks for a password.", None, None),
+        b.row(
+            "lock.open.fill",
+            NSColor::systemGrayColor(),
+            "No Linux Passwords",
+            "Your Mac account is the security boundary: installing software or changing settings in Linux never asks for a password.",
+            None,
+            None,
+        ),
     ];
     let permissions = vec![view(&card(mtm, &perm))];
 
     // ----- Sharing -----
     let files_bt = b.button("Show in Finder", act::FINDER);
     let share = [
-        b.row("house.fill", NSColor::systemTealColor(), "Mac Home in Linux", &format!("{} has the same path inside Linux, and is \"Mac Home\" in Files.", app::mac_home()), None, None),
+        b.row(
+            "house.fill",
+            NSColor::systemTealColor(),
+            "Mac Home in Linux",
+            &format!("{} has the same path inside Linux, and is \"Mac Home\" in Files.", app::mac_home()),
+            None,
+            None,
+        ),
         b.row("externaldrive.fill", NSColor::systemBlueColor(), "Linux Files on the Mac", "", Some(lbl::LINUX_FILES), Some(view(&files_bt))),
     ];
     let sharing = vec![view(&card(mtm, &share))];
@@ -1049,7 +1179,14 @@ pub fn run() {
     let net = [
         b.row("globe", NSColor::systemBlueColor(), "Hostname", "", Some(lbl::HOST), None),
         b.row("point.3.connected.trianglepath.dotted", NSColor::systemIndigoColor(), "Address", "", Some(lbl::IP), None),
-        b.row("wifi", NSColor::systemGreenColor(), "Online for Apps", "Linux uses the Mac's connection; apps always see it as online (NetworkManager is off).", None, None),
+        b.row(
+            "wifi",
+            NSColor::systemGreenColor(),
+            "Online for Apps",
+            "Linux uses the Mac's connection; apps always see it as online (NetworkManager is off).",
+            None,
+            None,
+        ),
     ];
     let network = vec![view(&card(mtm, &net))];
 
@@ -1070,7 +1207,14 @@ pub fn run() {
         b.row("cpu.fill", NSColor::systemPurpleColor(), "State", "", Some(lbl::MACHINE), Some(view(&hstack(mtm, &[&close, &start_stop], 6.0)))),
         b.row("slider.horizontal.3", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&res_bt))),
         b.row("clock.arrow.circlepath", NSColor::systemOrangeColor(), "Snapshots", "", Some(lbl::SNAPSHOTS), Some(view(&snap_controls))),
-        b.row("archivebox.fill", NSColor::systemBrownColor(), "Backup", "A full copy of the machine to ~/gnomac backups (OrbStack can import it).", None, Some(view(&export))),
+        b.row(
+            "archivebox.fill",
+            NSColor::systemBrownColor(),
+            "Backup",
+            "A full copy of the machine to ~/gnomac backups (OrbStack can import it).",
+            None,
+            Some(view(&export)),
+        ),
         b.row("wrench.and.screwdriver.fill", NSColor::systemGrayColor(), "Setup", "", Some(lbl::SETUP), Some(view(&repair))),
         b.row("trash.fill", NSColor::systemRedColor(), "Delete Machine", "Removes Linux and everything in it. Your Mac files stay.", None, Some(view(&delete))),
     ];
@@ -1078,9 +1222,32 @@ pub fn run() {
 
     // ----- Startup -----
     let start = [
-        { let s = b.switch(act::LOGIN); b.row("person.crop.circle.fill", NSColor::systemBlueColor(), "Open Gnomac at Login", "Gnomac starts with your Mac (menu bar item and window).", None, Some(s)) },
-        { let s = b.switch(act::LAUNCH_ON_OPEN); b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch GNOME When Gnomac Opens", "Skip the Launch click.", None, Some(s)) },
-        { let s = b.switch(act::AUTOSTART); b.row("power", NSColor::systemGrayColor(), "GNOME Starts with the Machine", "GNOME comes back by itself after OrbStack or the Mac restarts.", None, Some(s)) },
+        {
+            let s = b.switch(act::LOGIN);
+            b.row(
+                "person.crop.circle.fill",
+                NSColor::systemBlueColor(),
+                "Open Gnomac at Login",
+                "Gnomac starts with your Mac (menu bar item and window).",
+                None,
+                Some(s),
+            )
+        },
+        {
+            let s = b.switch(act::LAUNCH_ON_OPEN);
+            b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch GNOME When Gnomac Opens", "Skip the Launch click.", None, Some(s))
+        },
+        {
+            let s = b.switch(act::AUTOSTART);
+            b.row(
+                "power",
+                NSColor::systemGrayColor(),
+                "GNOME Starts with the Machine",
+                "GNOME comes back by itself after OrbStack or the Mac restarts.",
+                None,
+                Some(s),
+            )
+        },
     ];
     let startup = vec![view(&card(mtm, &start))];
 
@@ -1226,7 +1393,14 @@ mod hotkey {
     #[link(name = "Carbon", kind = "framework")]
     unsafe extern "C" {
         fn GetApplicationEventTarget() -> *mut c_void;
-        fn InstallEventHandler(t: *mut c_void, h: extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32, n: u32, l: *const EventTypeSpec, ud: *mut c_void, out: *mut *mut c_void) -> i32;
+        fn InstallEventHandler(
+            t: *mut c_void,
+            h: extern "C" fn(*mut c_void, *mut c_void, *mut c_void) -> i32,
+            n: u32,
+            l: *const EventTypeSpec,
+            ud: *mut c_void,
+            out: *mut *mut c_void,
+        ) -> i32;
         fn RegisterEventHotKey(code: u32, mods: u32, id: HotKeyId, t: *mut c_void, opts: u32, out: *mut *mut c_void) -> i32;
     }
     thread_local!(static ITEM: RefCell<Option<(Retained<AnyObject>, Retained<NSMenuItem>)>> = const { RefCell::new(None) });

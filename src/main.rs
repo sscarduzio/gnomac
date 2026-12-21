@@ -95,7 +95,9 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["close"] => app::close_window(&orb()?, &cfg.machine)?,
         ["update"] => {
             let r = app::update(&orb()?, &cfg, &mut |ev| match ev {
-                provision::Event::Step { index, total, title, skipped } => println!("{}/{} {}{}", index + 1, total, title, if skipped { " (done)" } else { "" }),
+                provision::Event::Step { index, total, title, skipped } => {
+                    println!("{}/{} {}{}", index + 1, total, title, if skipped { " (done)" } else { "" })
+                }
                 provision::Event::Line(l) => println!("{l}"),
             })?;
             println!("{r}");

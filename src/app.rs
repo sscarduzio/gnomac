@@ -31,7 +31,19 @@ pub struct Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config { machine: DEFAULT_MACHINE.into(), extras: vec![], immersive: false, keyboard_match: true, cmd_capture: true, dark: false, large_text: false, autostart: true, launch_on_open: false, camera: false, mic: false }
+        Config {
+            machine: DEFAULT_MACHINE.into(),
+            extras: vec![],
+            immersive: false,
+            keyboard_match: true,
+            cmd_capture: true,
+            dark: false,
+            large_text: false,
+            autostart: true,
+            launch_on_open: false,
+            camera: false,
+            mic: false,
+        }
     }
 }
 
@@ -274,7 +286,12 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
         }
         Some(m) if m.distro != "fedora" => return Err(format!("machine '{}' exists but is {} {}, not Fedora", m.name, m.distro, m.version)),
         Some(m) if !image::TESTED.contains(&m.version.as_str()) => {
-            return Err(format!("machine '{}' runs Fedora {}, which Gnomac hasn't been tested on yet (tested: {})", m.name, m.version, image::TESTED.join(", ")));
+            return Err(format!(
+                "machine '{}' runs Fedora {}, which Gnomac hasn't been tested on yet (tested: {})",
+                m.name,
+                m.version,
+                image::TESTED.join(", ")
+            ));
         }
         Some(m) if m.state != "running" => {
             o.run(&["start", &cfg.machine])?;
@@ -429,7 +446,17 @@ mod tests {
     #[test]
     fn config_roundtrip() {
         let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\nmic=1\n");
-        assert_eq!(c, Config { machine: "desk-2".into(), extras: vec!["chrome".into(), "t3code".into()], immersive: true, keyboard_match: false, mic: true, ..Config::default() });
+        assert_eq!(
+            c,
+            Config {
+                machine: "desk-2".into(),
+                extras: vec!["chrome".into(), "t3code".into()],
+                immersive: true,
+                keyboard_match: false,
+                mic: true,
+                ..Config::default()
+            }
+        );
         assert_eq!(Config::parse(&c.to_text()), c);
         assert_eq!(Config::parse("").machine, DEFAULT_MACHINE);
         assert_eq!(Config::parse("machine=rm -rf /").machine, DEFAULT_MACHINE);

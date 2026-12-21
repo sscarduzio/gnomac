@@ -15,9 +15,16 @@ const KEY_LEFTMETA: u32 = 125;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Ev {
-    Key { code: u16, down: bool, flags: u64 },
+    Key {
+        code: u16,
+        down: bool,
+        flags: u64,
+    },
     /// A modifier changed: `code` is the Mac key code of the modifier, `flags` the new modifier state.
-    Flags { code: u16, flags: u64 },
+    Flags {
+        code: u16,
+        flags: u64,
+    },
 }
 
 /// The capture decisions, without macOS: what to swallow and which evdev (code, down) to send to GNOME.
@@ -132,13 +139,80 @@ fn modifier(code: u16) -> Option<(u32, u64)> {
 /// Mac virtual key code (ANSI/ISO position) -> Linux evdev key code.
 pub fn evdev(mac: u16) -> Option<u32> {
     const T: &[(u16, u32)] = &[
-        (0, 30), (1, 31), (2, 32), (3, 33), (4, 35), (5, 34), (6, 44), (7, 45), (8, 46), (9, 47), (10, 86), (11, 48),
-        (12, 16), (13, 17), (14, 18), (15, 19), (16, 21), (17, 20), (18, 2), (19, 3), (20, 4), (21, 5), (22, 7),
-        (23, 6), (24, 13), (25, 10), (26, 8), (27, 12), (28, 9), (29, 11), (30, 27), (31, 24), (32, 22), (33, 26),
-        (34, 23), (35, 25), (36, 28), (37, 38), (38, 36), (39, 40), (40, 37), (41, 39), (42, 43), (43, 51), (44, 53),
-        (45, 49), (46, 50), (47, 52), (48, 15), (49, 57), (50, 41), (51, 14), (53, 1), (96, 63), (97, 64), (98, 65),
-        (99, 61), (100, 66), (101, 67), (103, 87), (109, 68), (111, 88), (114, 110), (115, 102), (116, 104),
-        (117, 111), (118, 62), (119, 107), (120, 60), (121, 109), (122, 59), (123, 105), (124, 106), (125, 108),
+        (0, 30),
+        (1, 31),
+        (2, 32),
+        (3, 33),
+        (4, 35),
+        (5, 34),
+        (6, 44),
+        (7, 45),
+        (8, 46),
+        (9, 47),
+        (10, 86),
+        (11, 48),
+        (12, 16),
+        (13, 17),
+        (14, 18),
+        (15, 19),
+        (16, 21),
+        (17, 20),
+        (18, 2),
+        (19, 3),
+        (20, 4),
+        (21, 5),
+        (22, 7),
+        (23, 6),
+        (24, 13),
+        (25, 10),
+        (26, 8),
+        (27, 12),
+        (28, 9),
+        (29, 11),
+        (30, 27),
+        (31, 24),
+        (32, 22),
+        (33, 26),
+        (34, 23),
+        (35, 25),
+        (36, 28),
+        (37, 38),
+        (38, 36),
+        (39, 40),
+        (40, 37),
+        (41, 39),
+        (42, 43),
+        (43, 51),
+        (44, 53),
+        (45, 49),
+        (46, 50),
+        (47, 52),
+        (48, 15),
+        (49, 57),
+        (50, 41),
+        (51, 14),
+        (53, 1),
+        (96, 63),
+        (97, 64),
+        (98, 65),
+        (99, 61),
+        (100, 66),
+        (101, 67),
+        (103, 87),
+        (109, 68),
+        (111, 88),
+        (114, 110),
+        (115, 102),
+        (116, 104),
+        (117, 111),
+        (118, 62),
+        (119, 107),
+        (120, 60),
+        (121, 109),
+        (122, 59),
+        (123, 105),
+        (124, 106),
+        (125, 108),
         (126, 103),
     ];
     T.iter().find(|(m, _)| *m == mac).map(|(_, e)| *e)
@@ -247,7 +321,7 @@ mod tests {
 /// The macOS side: a session event tap on the main run loop, created only when the setting is on and the user has
 /// granted Accessibility. It acts only while GNOME's window is frontmost and full screen.
 pub mod tap {
-    use super::{Capture, Ev, CMD};
+    use super::{CMD, Capture, Ev};
     use crate::{app, orb};
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
@@ -311,9 +385,12 @@ pub mod tap {
     /// full screen leaves a see-through title strip. `on` None toggles. Needs `trusted()`.
     pub fn ax_fullscreen(title: &str, on: Option<bool>) -> Result<(), String> {
         let ns = |s: &str| NSString::from_str(s);
-        let pid = NSWorkspace::sharedWorkspace().runningApplications().iter()
+        let pid = NSWorkspace::sharedWorkspace()
+            .runningApplications()
+            .iter()
             .find(|a| a.bundleIdentifier().map(|b| b.to_string()).as_deref() == Some(LINUX_APPS))
-            .map(|a| a.processIdentifier()).ok_or("OrbStack's Linux Apps is not running")?;
+            .map(|a| a.processIdentifier())
+            .ok_or("OrbStack's Linux Apps is not running")?;
         let (windows, title_a, fs_a) = (ns("AXWindows"), ns("AXTitle"), ns("AXFullScreen"));
         let attr = |r: &NSString| (r as *const NSString).cast::<c_void>();
         unsafe {
@@ -437,7 +514,10 @@ pub mod tap {
             let r = (|| -> Result<TcpStream, String> {
                 let o = app::require(orb::detect_orb())?;
                 let token = o.script(&machine, "cat ~/.config/gnomac/keys.token", &mut |_| {})?;
-                let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), PORT)).map_err(|e| e.to_string())?.next().ok_or("no address")?;
+                let addr = std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), PORT))
+                    .map_err(|e| e.to_string())?
+                    .next()
+                    .ok_or("no address")?;
                 let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
                 s.set_nodelay(true).ok();
                 writeln!(s, "{}", token.trim()).map_err(|e| e.to_string())?;

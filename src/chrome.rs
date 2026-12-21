@@ -34,8 +34,30 @@ unsafe extern "C" {
 }
 // CommonCrypto, part of libSystem
 unsafe extern "C" {
-    fn CCKeyDerivationPBKDF(alg: u32, pw: *const u8, pw_len: usize, salt: *const u8, salt_len: usize, prf: u32, rounds: u32, out: *mut u8, out_len: usize) -> i32;
-    fn CCCrypt(op: u32, alg: u32, opts: u32, key: *const u8, key_len: usize, iv: *const u8, data: *const u8, len: usize, out: *mut u8, avail: usize, moved: *mut usize) -> i32;
+    fn CCKeyDerivationPBKDF(
+        alg: u32,
+        pw: *const u8,
+        pw_len: usize,
+        salt: *const u8,
+        salt_len: usize,
+        prf: u32,
+        rounds: u32,
+        out: *mut u8,
+        out_len: usize,
+    ) -> i32;
+    fn CCCrypt(
+        op: u32,
+        alg: u32,
+        opts: u32,
+        key: *const u8,
+        key_len: usize,
+        iv: *const u8,
+        data: *const u8,
+        len: usize,
+        out: *mut u8,
+        avail: usize,
+        moved: *mut usize,
+    ) -> i32;
 }
 
 type Key = [u8; 16];
@@ -55,7 +77,10 @@ fn aes(decrypt: bool, key: &Key, data: &[u8]) -> Option<Vec<u8>> {
     let mut out = vec![0u8; data.len() + 16];
     let mut n = 0;
     let r = unsafe { CCCrypt(decrypt as u32, 0, 1, key.as_ptr(), 16, [b' '; 16].as_ptr(), data.as_ptr(), data.len(), out.as_mut_ptr(), out.len(), &mut n) };
-    (r == 0).then(|| { out.truncate(n); out })
+    (r == 0).then(|| {
+        out.truncate(n);
+        out
+    })
 }
 
 /// A Mac "v10" secret as Linux Chrome's "v10" (its built-in key). None if it isn't one or doesn't decrypt.
@@ -99,7 +124,8 @@ pub fn profile_dir(dir: &str) -> PathBuf {
 }
 
 fn chrome_dir() -> PathBuf {
-    std::env::var_os("GNOMAC_CHROME_DIR").map(PathBuf::from)
+    std::env::var_os("GNOMAC_CHROME_DIR")
+        .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(crate::app::mac_home()).join("Library/Application Support/Google/Chrome"))
 }
 
@@ -113,8 +139,8 @@ pub fn profiles() -> Result<Vec<(String, String)>, String> {
         Err(e) => return Err(e.to_string()),
     };
     let v: serde_json::Value = serde_json::from_str(&state).unwrap_or_default();
-    let mut p: Vec<_> = v["profile"]["info_cache"].as_object().into_iter().flatten()
-        .map(|(dir, i)| (dir.clone(), i["name"].as_str().unwrap_or(dir).to_string())).collect();
+    let mut p: Vec<_> =
+        v["profile"]["info_cache"].as_object().into_iter().flatten().map(|(dir, i)| (dir.clone(), i["name"].as_str().unwrap_or(dir).to_string())).collect();
     p.sort();
     Ok(p)
 }
@@ -152,15 +178,19 @@ fn major(version: &str) -> u32 {
 
 /// Linux Chrome must be closed and no older than Mac Chrome (an older one can't open newer databases).
 pub fn preflight(o: &Orb, machine: &str) -> Result<(), String> {
-    let out = o.script(machine, "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING", &mut |_| {})?;
+    let out =
+        o.script(machine, "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING", &mut |_| {})?;
     if out.contains("MISSING") {
         return Err("Google Chrome isn't installed in GNOME: turn it on in Apps first".into());
     }
     if out.contains("RUNNING") {
         return Err("Chrome is open in GNOME: quit it there, then import again".into());
     }
-    let mac = Command::new("/usr/bin/defaults").args(["read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString"]).output()
-        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let mac = Command::new("/usr/bin/defaults")
+        .args(["read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString"])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).into_owned())
+        .unwrap_or_default();
     if major(&mac) > major(&out) {
         return Err(format!("Linux Chrome ({}) is older than Mac Chrome ({}): run Update System first", out.trim(), mac.trim()));
     }
@@ -187,12 +217,15 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
         for &(file, table, col) in SECRET {
             let Some(data) = snapshot(&src.join(file), &tmp)? else { continue };
             let rows = sqlite(&tmp.join(file), &format!("SELECT rowid || '|' || hex({col}) FROM {table} WHERE length({col}) > 3"))?;
-            let fixed: Vec<_> = rows.lines().filter_map(|l| {
-                let (id, hex) = l.split_once('|')?;
-                let blob: Vec<u8> = (0..hex.len()).step_by(2).filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect();
-                let new = transcode(&mac, &linux, &blob)?;
-                Some(serde_json::json!([id.parse::<i64>().ok()?, new.iter().map(|b| format!("{b:02x}")).collect::<String>()]))
-            }).collect();
+            let fixed: Vec<_> = rows
+                .lines()
+                .filter_map(|l| {
+                    let (id, hex) = l.split_once('|')?;
+                    let blob: Vec<u8> = (0..hex.len()).step_by(2).filter_map(|i| u8::from_str_radix(hex.get(i..i + 2)?, 16).ok()).collect();
+                    let new = transcode(&mac, &linux, &blob)?;
+                    Some(serde_json::json!([id.parse::<i64>().ok()?, new.iter().map(|b| format!("{b:02x}")).collect::<String>()]))
+                })
+                .collect();
             counts.push(format!("{} {}", fixed.len(), if file == "Cookies" { "cookies" } else { "passwords" }));
             updates.insert(file.into(), fixed.into());
             files.push((file, data));

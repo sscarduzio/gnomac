@@ -14,7 +14,10 @@ pub enum Detect {
     TooOld(String),
     /// App present but its CLI is missing (should not happen with an intact bundle)
     NoCli,
-    Ready { orbctl: PathBuf, version: String },
+    Ready {
+        orbctl: PathBuf,
+        version: String,
+    },
 }
 
 pub fn parse_version(s: &str) -> Option<(u32, u32, u32)> {
@@ -185,8 +188,13 @@ impl Orb {
     /// Returns its stdout; an error carries its output.
     pub fn python(&self, machine: &str, code: &str, input: &[u8]) -> Result<String, String> {
         use std::io::Write;
-        let mut child = Command::new(&self.bin).args(["run", "-m", machine, "python3", "-c", code])
-            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| format!("orb: {e}"))?;
+        let mut child = Command::new(&self.bin)
+            .args(["run", "-m", machine, "python3", "-c", code])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .map_err(|e| format!("orb: {e}"))?;
         let wrote = child.stdin.take().unwrap().write_all(input);
         let out = child.wait_with_output().map_err(|e| e.to_string())?;
         let (o, e) = (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr));
@@ -208,7 +216,6 @@ impl Orb {
     pub fn machine(&self, name: &str) -> Result<Option<Machine>, String> {
         Ok(self.machines()?.into_iter().find(|m| m.name == name))
     }
-
 
     pub fn snapshots(&self, name: &str) -> Result<Vec<Snapshot>, String> {
         parse_snapshots(&self.run(&["snapshot", "list", name, "--format", "json"])?)
@@ -296,7 +303,18 @@ mod tests {
             {"name":"other","image":{"distro":"ubuntu","version":"26.04"},"config":{},"state":"stopped"}]"#;
         let m = parse_machines(j).unwrap();
         assert_eq!(m.len(), 2);
-        assert_eq!(m[0], Machine { name: "desk".into(), state: "running".into(), distro: "fedora".into(), version: "44".into(), disk_bytes: 6787661824, user: "me".into(), ip4: "192.168.139.219".into() });
+        assert_eq!(
+            m[0],
+            Machine {
+                name: "desk".into(),
+                state: "running".into(),
+                distro: "fedora".into(),
+                version: "44".into(),
+                disk_bytes: 6787661824,
+                user: "me".into(),
+                ip4: "192.168.139.219".into()
+            }
+        );
         assert_eq!((m[1].state.as_str(), m[1].disk_bytes, m[1].user.as_str()), ("stopped", 0, ""));
         assert_eq!(parse_machines("[]").unwrap(), vec![]);
         assert!(parse_machines("nope").is_err());

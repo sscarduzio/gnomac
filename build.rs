@@ -10,8 +10,21 @@ fn out(cmd: &[&str]) -> String {
 fn main() {
     println!("cargo:rerun-if-changed=src/capture.swift");
     let dir = std::env::var("OUT_DIR").unwrap();
-    out(&["xcrun", "swiftc", "-O", "-parse-as-library", "-emit-library", "-static", "-module-name", "GnomacCapture",
-        "-target", "arm64-apple-macos14.0", "src/capture.swift", "-o", &format!("{dir}/libgnomaccapture.a")]);
+    out(&[
+        "xcrun",
+        "swiftc",
+        "-O",
+        "-parse-as-library",
+        "-emit-library",
+        "-static",
+        "-module-name",
+        "GnomacCapture",
+        "-target",
+        "arm64-apple-macos14.0",
+        "src/capture.swift",
+        "-o",
+        &format!("{dir}/libgnomaccapture.a"),
+    ]);
     println!("cargo:rustc-link-search=native={dir}");
     println!("cargo:rustc-link-lib=static=gnomaccapture");
     // The Swift runtime ships with macOS (/usr/lib/swift); link against the SDK's stubs and the toolchain's shims.

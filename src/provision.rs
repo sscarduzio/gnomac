@@ -73,10 +73,20 @@ pub const STEPS: &[Step] = &[
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
-    Step { id: "gnome", title: "GNOME settings: Option key, extension, never locks or sleeps", version: 5, deps: &["gnome-ext/", "dconf/", "gnomac-settings.desktop"], extra: false },
+    Step {
+        id: "gnome",
+        title: "GNOME settings: Option key, extension, never locks or sleeps",
+        version: 5,
+        deps: &["gnome-ext/", "dconf/", "gnomac-settings.desktop"],
+        extra: false,
+    },
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Downloads, Documents and Home", &[]),
-    step("session", "Installing the GNOME autostart unit", &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "session-manager.py", "gnome-session.sh"]),
+    step(
+        "session",
+        "Installing the GNOME autostart unit",
+        &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "session-manager.py", "gnome-session.sh"],
+    ),
     Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
     Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },
 ];
@@ -117,10 +127,7 @@ pub fn selected<'a>(extras: &[String]) -> Vec<&'a Step> {
 
 /// Parse STATE_FILE: "<id> <version>" per line; later lines win.
 pub fn parse_state(text: &str) -> BTreeMap<String, String> {
-    text.lines()
-        .filter_map(|l| l.trim().split_once(' '))
-        .map(|(k, v)| (k.to_string(), v.trim().to_string()))
-        .collect()
+    text.lines().filter_map(|l| l.trim().split_once(' ')).map(|(k, v)| (k.to_string(), v.trim().to_string())).collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -167,14 +174,17 @@ fn assets_check() -> String {
 }
 
 fn record_script(id: &str, version: &str) -> String {
-    format!(
-        "f={STATE_FILE}; mkdir -p ${{f%/*}}; {{ grep -v '^{id} ' $f 2>/dev/null || true; echo '{id} {version}'; }} > $f.new && mv $f.new $f"
-    )
+    format!("f={STATE_FILE}; mkdir -p ${{f%/*}}; {{ grep -v '^{id} ' $f 2>/dev/null || true; echo '{id} {version}'; }} > $f.new && mv $f.new $f")
 }
 
 pub enum Event<'a> {
     /// Starting step `index` of `total`
-    Step { index: usize, total: usize, title: &'a str, skipped: bool },
+    Step {
+        index: usize,
+        total: usize,
+        title: &'a str,
+        skipped: bool,
+    },
     Line(&'a str),
 }
 
@@ -210,7 +220,11 @@ pub fn run(orb: &Orb, machine: &str, mac_home: &str, extras: &[String], on: &mut
 /// Steps whose recorded version is current (no checks run: cheap enough for the status display), plus the
 /// installed GNOME Shell version (one round trip for both).
 pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usize, usize, Option<String>), String> {
-    let out = orb.script(machine, &format!("cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' gnome-shell 2>/dev/null || true"), &mut |_| {})?;
+    let out = orb.script(
+        machine,
+        &format!("cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' gnome-shell 2>/dev/null || true"),
+        &mut |_| {},
+    )?;
     let gnome = out.lines().find_map(|l| l.strip_prefix("GNOME=")).map(String::from);
     let state = parse_state(&out);
     let steps = selected(extras);
@@ -320,7 +334,11 @@ mod tests {
         }
         let s = assets_script();
         assert_eq!(s.matches(&format!("<<'{EOF_MARK}'")).count(), ASSETS.len());
-        assert!(s.starts_with("set -euo pipefail\nD=/opt/gnomac\n") && s.contains("chmod 755 $D/layer/install.sh") && s.contains("chmod 644 $D/units/mac-mic.service"));
+        assert!(
+            s.starts_with("set -euo pipefail\nD=/opt/gnomac\n")
+                && s.contains("chmod 755 $D/layer/install.sh")
+                && s.contains("chmod 644 $D/units/mac-mic.service")
+        );
     }
 
     #[test]
