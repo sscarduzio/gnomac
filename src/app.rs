@@ -198,8 +198,11 @@ pub fn valid_machine_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 63 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !n.starts_with('-')
 }
 
+/// The GNOME window's title is this + the machine name (set by guest/gnome-session.sh via the patched viewer).
+pub const WINDOW_TITLE: &str = "GNOME — ";
+
 pub fn window_title(machine: &str) -> String {
-    format!("GNOME — {machine}") // set by guest/gnome-session.sh via the patched viewer
+    format!("{WINDOW_TITLE}{machine}")
 }
 
 pub fn mac_home() -> String {

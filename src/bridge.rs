@@ -19,14 +19,21 @@ pub enum Kind {
     Mic,
 }
 
+/// TCP ports of the guest's bridge services (their units pass the same number; a test checks).
+pub const CAMERA_PORT: u16 = 5600;
+pub const MIC_PORT: u16 = 5601;
+pub const KEYS_PORT: u16 = 5602;
+/// The bridges' shared secret in the machine, relative to the user's home (guest/sinkauth.py makes it).
+pub const TOKEN_PATH: &str = ".config/gnomac/bridge.token";
+
 impl Kind {
     fn id(self) -> i32 {
         self as i32
     }
     fn port(self) -> u16 {
         match self {
-            Kind::Camera => 5600,
-            Kind::Mic => 5601,
+            Kind::Camera => CAMERA_PORT,
+            Kind::Mic => MIC_PORT,
         }
     }
     pub fn unit(self) -> &'static str {
@@ -49,7 +56,7 @@ pub fn running(kind: Kind) -> bool {
 /// The machine's bridge token (guest/sinkauth.py writes it when a bridge service first starts): every bridge
 /// connection sends it first, since any OrbStack machine or container can reach the ports.
 pub fn token(o: &Orb, machine: &str) -> Result<String, String> {
-    let t = o.script(machine, "cat ~/.config/gnomac/bridge.token", &mut |_| {})?.trim().to_string();
+    let t = o.script(machine, &format!("cat ~/{TOKEN_PATH}"), &mut |_| {})?.trim().to_string();
     if t.is_empty() { Err("no bridge token in the machine yet (run Repair)".into()) } else { Ok(t) }
 }
 
@@ -83,4 +90,21 @@ pub fn pause(kind: Kind) {
 pub fn guest(orb: &Orb, machine: &str, kind: Kind, on: bool) -> Result<(), String> {
     let verb = if on { "enable" } else { "disable" };
     orb.script(machine, &format!("systemctl --user {verb} --now {}", kind.unit()), &mut |_| {}).map(drop)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The Mac side and the guest side agree on ports, the token's place, and the window title.
+    #[test]
+    fn mac_and_guest_agree() {
+        let asset = |p: &str| crate::provision::ASSETS.iter().find(|(a, _)| *a == p).unwrap().1;
+        for (unit, sink, port) in [("mac-camera", "cam-sink", CAMERA_PORT), ("mac-mic", "mic-sink", MIC_PORT), ("mac-keys", "key-sink", KEYS_PORT)] {
+            let u = asset(&format!("units/{unit}.service"));
+            assert!(u.contains(&format!("{}/{sink}.py {port}\n", crate::provision::GUEST_DIR)), "{unit}: {u}");
+        }
+        assert!(asset("sinkauth.py").contains(&format!("'~/{TOKEN_PATH}'")));
+        assert!(asset("gnome-session.sh").contains(&format!("MDK_WINDOW_TITLE=\"{}$(hostname -s)\"", crate::app::WINDOW_TITLE)));
+    }
 }

@@ -184,7 +184,7 @@ pub fn step_script(call: &str, mac_home: &str) -> String {
 /// One script that writes every asset into GUEST_DIR (in place: files built there, like the viewer, stay).
 pub fn assets_script() -> String {
     // build.sh applies every *.patch it finds: drop old ones so a renamed patch is not applied twice
-    let mut s = String::from("set -euo pipefail\nD=/opt/gnomac\nsudo -n mkdir -p $D\nsudo -n rm -f $D/mdk/*.patch\n");
+    let mut s = format!("set -euo pipefail\nD={GUEST_DIR}\nsudo -n mkdir -p $D\nsudo -n rm -f $D/mdk/*.patch\n");
     for (path, body) in ASSETS {
         let mode = if path.ends_with(".sh") || path.ends_with(".py") { 755 } else { 644 };
         let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or(".");

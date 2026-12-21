@@ -366,7 +366,7 @@ pub mod tap {
     const KEYCODE_FIELD: u32 = 9;
     const DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
     const LINUX_APPS: &str = "dev.kdrag0n.MacVirt.wayland-host"; // OrbStack's window host for Linux GUI apps
-    pub const PORT: u16 = 5602;
+    pub const PORT: u16 = crate::bridge::KEYS_PORT;
 
     #[derive(Default)]
     struct Rt {
