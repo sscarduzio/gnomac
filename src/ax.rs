@@ -50,7 +50,7 @@ pub fn fullscreen(title: &str, on: Option<bool>) -> Result<(), String> {
             if AXUIElementCopyAttributeValue(w, attr(&title_a), &mut t) != 0 || t.is_null() {
                 continue;
             }
-            let matches = (*t.cast::<NSString>()).to_string() == title;
+            let matches = crate::provision::title_matches(title, &(*t.cast::<NSString>()).to_string());
             CFRelease(t);
             if !matches {
                 continue;

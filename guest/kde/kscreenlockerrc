@@ -1,0 +1,6 @@
+# /etc/xdg/kscreenlockerrc from Gnomac: the Mac locks itself, and Plasma's lock screen would ask for a Linux
+# password the user doesn't have. [$i]: users can't turn it back on.
+[Daemon][$i]
+Autolock=false
+LockOnResume=false
+Timeout=0

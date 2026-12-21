@@ -50,6 +50,11 @@ fn cfg() -> Config {
     Config::load() // always from disk: `gnomac set` in a terminal changes it too
 }
 
+/// "GNOME" or "KDE Plasma": the chosen desktop, for labels.
+fn dname() -> &'static str {
+    cfg().desktop.name()
+}
+
 use app::log;
 
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
@@ -127,7 +132,7 @@ fn setup_then(open: bool) -> Result<String, String> {
     }
     shared(|s| {
         s.progress = None;
-        s.message = "Opening GNOME…".into();
+        s.message = format!("Opening {}…", c.desktop.name());
     });
     app::open_window(&o, &c.machine)?;
     Ok(String::new())
@@ -157,6 +162,7 @@ mod act {
     pub const SSH_IMPORT: isize = 29;
     pub const GH_IMPORT: isize = 30;
     pub const DOWNLOAD: isize = 32;
+    pub const DESKTOP: isize = 33;
     pub const SHOW_WINDOW: isize = 23;
     pub const PREF: isize = 40; // + index into app::PREFS
     pub const EXTRA: isize = 100; // + index into EXTRAS
@@ -208,6 +214,7 @@ struct Ui {
     launch: Option<Retained<NSButton>>,
     bar: Option<Retained<NSProgressIndicator>>,
     snapshots: Option<Retained<NSPopUpButton>>,
+    desktop: Option<Retained<NSPopUpButton>>,
 }
 
 define_class!(

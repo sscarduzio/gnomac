@@ -12,11 +12,13 @@ mod t3;
 
 use app::Config;
 
-const USAGE: &str = "gnomac: a GNOME desktop on your Mac, run by OrbStack.
+const USAGE: &str = "gnomac: a GNOME (or KDE Plasma) desktop on your Mac, run by OrbStack.
 
 With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
   status                    OrbStack, machine, setup and window state
-  setup [--extras a,b]      create the machine if needed and provision it (extras: chrome, t3code)
+  setup [--desktop gnome|kde] [--extras a,b]
+                            create the machine if needed and provision it (extras: chrome, t3code).
+                            --desktop switches to that desktop and its own machine (gnome / gnomac-kde)
   open | close              open / close the GNOME window
   update                    snapshot, then update Fedora packages and Flatpak apps (same Fedora release)
   fullscreen                switch the GNOME window in or out of macOS full screen (Control-Option-Command-F)
@@ -30,7 +32,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   delete                    delete the machine and all its files
   set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when GNOME opens
   set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open|update-check on|off
-Machine name: saved setting (default 'gnome'); GNOMAC_MACHINE overrides it.";
+Machine name: saved setting (default 'gnome', KDE 'gnomac-kde'); GNOMAC_MACHINE and GNOMAC_DESKTOP override them.";
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -55,7 +57,9 @@ fn cli(args: &[String]) -> Result<(), String> {
             println!("orbstack: {:?}", s.orb.as_ref().unwrap());
             match &s.machine {
                 None => println!("machine: '{}' does not exist", cfg.machine),
-                Some(m) => println!("machine: {} {} ({} {}), {} on disk", m.name, m.state, m.distro, m.version, orb::human_bytes(m.disk_bytes)),
+                Some(m) => {
+                    println!("machine: {} {} ({} {}, {}), {} on disk", m.name, m.state, m.distro, m.version, cfg.desktop.name(), orb::human_bytes(m.disk_bytes))
+                }
             }
             if let Some((d, t)) = s.setup {
                 println!("setup: {d}/{t} steps current");
@@ -70,12 +74,19 @@ fn cli(args: &[String]) -> Result<(), String> {
             }
         }
         ["setup", rest @ ..] => {
-            if let ["--extras", e] = rest {
-                cfg.extras = Config::parse(&format!("extras={e}")).extras;
+            for pair in rest.chunks(2) {
+                match pair {
+                    ["--extras", e] => cfg.extras = Config::parse(&format!("extras={e}")).extras,
+                    ["--desktop", d] => cfg.set_desktop(provision::Desktop::parse(d).ok_or("--desktop: gnome or kde")?),
+                    _ => return Err(USAGE.into()),
+                }
+            }
+            if !rest.is_empty() {
                 cfg.save()?;
+                cfg = Config { desktop: cfg.desktop, machine: cfg.machine.clone(), ..Config::load() };
             }
             let t0 = std::time::Instant::now();
-            app::log(&format!("== setup '{}' extras={:?}", cfg.machine, cfg.extras));
+            app::log(&format!("== setup '{}' desktop={} extras={:?}", cfg.machine, cfg.desktop.id(), cfg.extras));
             let r = app::setup(&orb()?, &cfg, &mut |ev| match ev {
                 provision::Event::Step { index, total, title, skipped } => {
                     let msg = format!("[{:>4.0}s] {}/{} {}{}", t0.elapsed().as_secs_f64(), index + 1, total, title, if skipped { " (done)" } else { "" });

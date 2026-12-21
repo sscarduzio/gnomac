@@ -1,0 +1,9 @@
+[Unit]
+Description=Gnomac Cmd capture: evdev keys on TCP 5602 -> KDE Plasma (KWin fake input)
+[Service]
+Environment=GNOMAC_DESKTOP=kde
+ExecStart=/usr/bin/python3 /opt/gnomac/key-sink.py 5602
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=default.target

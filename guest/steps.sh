@@ -13,6 +13,14 @@ DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-soft
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
   gnome-settings-daemon wl-clipboard"
+# KDE Plasma machines (gnomac setup --desktop kde): Plasma 6, the tools Gnomac drives it with (kwriteconfig6,
+# qdbus), and what the shared steps and the key helper build with.
+KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsettings plasma-discover plasma-discover-flatpak
+  kate breeze-icon-theme xdg-desktop-portal-kde kf6-kconfig qt6-qttools spectacle xdg-user-dirs
+  google-noto-sans-fonts google-noto-sans-mono-fonts google-noto-emoji-fonts
+  pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
+  gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak dbus-daemon wl-clipboard
+  gcc vulkan-headers vulkan-loader-devel wayland-devel plasma-wayland-protocols-devel"
 BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
   pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel"
 gs() { dbus-run-session gsettings "$@"; }
@@ -169,6 +177,82 @@ apply_session() {
   # Cmd capture listener: idle until Gnomac connects with the bridge token (see sinkauth.py)
   systemctl --user enable mac-keys.service && systemctl --user restart mac-keys.service
   # Camera/mic bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
+  for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
+  sudo -n loginctl enable-linger "$(id -un)"
+  sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
+}
+
+# ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, buildtools, viewer, gnome, session) ----------
+check_kdedesktop() { rpm -q $KDE_PKGS >/dev/null; }
+apply_kdedesktop() { sudo -n dnf install -y -q $KDE_PKGS; }
+
+# Cmd as Super: key-sink.py hands keys to kde-keys, a KWin fake-input client (KWin offers that protocol only to
+# programs a .desktop file declares, so no consent dialog).
+check_kdekeys() { [ -x $D/kde/kde-keys ] && [ $D/kde/kde-keys -nt $D/kde/kde-keys.c ] && same $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop; }
+apply_kdekeys() {
+  bash $D/kde/build-keys.sh
+  install -D -m 644 $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop
+}
+
+KDEB=~/.local/share/dbus-1/services/org.kde.Shutdown.service
+PLACES=~/.local/share/user-places.xbel
+check_kde() {
+  sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc &&
+  same $D/kde/org.kde.Shutdown.service $KDEB && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
+  grep -q "Hidden=true" ~/.config/autostart/org.kde.plasma-welcome.desktop 2>/dev/null &&
+  [ "$(kreadconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Alt)" = "org.kde.plasmashell,/PlasmaShell,org.kde.PlasmaShell,activateLauncherMenu" ] &&
+  grep -qF "file://$GNOMAC_MAC_HOME\"" $PLACES 2>/dev/null
+}
+apply_kde() {
+  # The Mac locks and sleeps itself: no Plasma lock screen (it would ask for a Linux password), no dimming,
+  # blanking or suspend. System files with [$i]: nothing in the session turns them back on.
+  sudo -n install -m 644 $D/kde/kscreenlockerrc $D/kde/powerdevilrc /etc/xdg/
+  # Shut Down and Restart stop or reboot the machine (see shutdown.py)
+  install -D -m 644 $D/kde/org.kde.Shutdown.service $KDEB
+  install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
+  # no first-run Welcome Center every time a fresh machine opens
+  mkdir -p ~/.config/autostart
+  printf '[Desktop Entry]\nHidden=true\n' > ~/.config/autostart/org.kde.plasma-welcome.desktop
+  # Cmd never reaches Linux by itself (OrbStack swallows it): a lone tap of Option opens the launcher, like Meta
+  kwriteconfig6 --file kwinrc --group ModifierOnlyShortcuts --key Alt "org.kde.plasmashell,/PlasmaShell,org.kde.PlasmaShell,activateLauncherMenu"
+  # "Mac Home" in Dolphin's Places (and every KDE file dialog)
+  python3 - "$GNOMAC_MAC_HOME" "$PLACES" <<'PY'
+import os, sys
+import xml.etree.ElementTree as ET
+home, path = sys.argv[1], sys.argv[2]
+url = "file://" + home
+if os.path.exists(path):
+    tree = ET.parse(path); root = tree.getroot()
+else:
+    root = ET.Element("xbel"); tree = ET.ElementTree(root)
+if not any(b.get("href") == url for b in root.iter("bookmark")):
+    b = ET.SubElement(root, "bookmark", href=url); ET.SubElement(b, "title").text = "Mac Home"
+    info = ET.SubElement(ET.SubElement(b, "info"), "metadata", owner="http://freedesktop.org")
+    ET.SubElement(info, "bookmark:icon", name="computer")
+os.makedirs(os.path.dirname(path), exist_ok=True)
+ET.register_namespace("bookmark", "http://www.freedesktop.org/standards/desktop-bookmarks")
+tree.write(path, encoding="utf-8", xml_declaration=True)
+PY
+}
+
+KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
+check_kdesession() {
+  same $D/kde/gnomac-session.service $UNITS/gnomac-session.service && same $D/kde/kwin.conf $KWIN_DROPIN &&
+  same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
+  same $D/kde/mac-keys.service $UNITS/mac-keys.service && systemctl --user is-enabled -q mac-keys &&
+  [ -s ~/.config/gnomac/session.env ] && [ "$(cat ~/.config/gnomac/desktop 2>/dev/null)" = kde ] &&
+  [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
+  sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
+}
+apply_kdesession() {
+  userbus; mkdir -p $UNITS ~/.config/gnomac "$(dirname $KWIN_DROPIN)"
+  echo kde > ~/.config/gnomac/desktop  # prefs.sh and the e2e checks branch on it
+  install -m 644 $D/kde/gnomac-session.service $D/kde/mac-keys.service $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
+  install -m 644 $D/kde/kwin.conf $KWIN_DROPIN
+  session_env
+  systemctl --user daemon-reload
+  systemctl --user enable gnomac-session.service
+  systemctl --user enable mac-keys.service && systemctl --user restart mac-keys.service
   for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac

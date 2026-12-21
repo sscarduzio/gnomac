@@ -240,8 +240,28 @@ pub fn run() {
             b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s))
         },
         {
+            let p = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
+            for d in crate::provision::DESKTOPS {
+                p.addItemWithTitle(&ns(d.name()));
+            }
+            unsafe {
+                p.setTarget(Some(b.target));
+                p.setAction(Some(sel!(act:)));
+            }
+            p.setTag(act::DESKTOP);
+            b.ui.desktop = Some(p.clone());
+            b.row(
+                "rectangle.stack.fill",
+                NSColor::systemIndigoColor(),
+                "Desktop",
+                "GNOME or KDE Plasma. Each has its own machine: switching keeps the other one as it is.",
+                None,
+                Some(view(&p)),
+            )
+        },
+        {
             let s = b.switch(pref("dark"));
-            b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "GNOME and its apps use the dark style.", None, Some(s))
+            b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "The desktop and its apps use the dark style.", None, Some(s))
         },
         {
             let bt = b.button("Configure…", act::RESOURCES);
@@ -574,7 +594,7 @@ pub fn run() {
     ctrl.redraw();
     ctrl.show();
     if c.launch_on_open && orb::detect_orb().is_some() {
-        work("Launching GNOME", || setup_then(true));
+        work(&format!("Launching {}", c.desktop.name()), || setup_then(true));
     }
     let _keep = (status_item, ctrl);
     ns_app.run();

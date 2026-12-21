@@ -48,7 +48,73 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "rtkit-orbstack.conf",
     "dconf/00-gnomac",
     "dconf/00-gnomac.locks",
+    "kde/session.sh",
+    "kde/prefs.sh",
+    "kde/shutdown.py",
+    "kde/kde-keys.c",
+    "kde/build-keys.sh",
+    "kde/gnomac-kde-keys.desktop",
+    "kde/gnomac-session.service",
+    "kde/mac-keys.service",
+    "kde/kwin.conf",
+    "kde/org.kde.Shutdown.service",
+    "kde/kscreenlockerrc",
+    "kde/powerdevilrc",
 ];
+
+/// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
+/// level; KDE Plasma: kde/) and in the steps marked with the desktop below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Desktop {
+    Gnome,
+    Kde,
+}
+
+pub const DESKTOPS: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
+
+impl Desktop {
+    pub fn id(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "gnome",
+            Desktop::Kde => "kde",
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "GNOME",
+            Desktop::Kde => "KDE Plasma",
+        }
+    }
+    pub fn parse(s: &str) -> Option<Desktop> {
+        DESKTOPS.iter().copied().find(|d| d.id() == s)
+    }
+    pub fn default_machine(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "gnome",
+            Desktop::Kde => "gnomac-kde",
+        }
+    }
+    /// The package whose version the app shows ("GNOME 51" / "KDE Plasma 6.8.4").
+    pub fn version_pkg(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "gnome-shell",
+            Desktop::Kde => "plasma-workspace",
+        }
+    }
+    /// How the desktop's Mac window is found: an exact title, or a prefix when it ends in a space.
+    /// GNOME: our patched viewer names it after the machine. KDE: nested KWin's fixed "KDE Wayland Compositor WL-0
+    /// — ..." (ponytail: so one KDE machine's window at a time; KWin offers no title option).
+    pub fn window_rule(self, machine: &str) -> String {
+        match self {
+            Desktop::Gnome => format!("{}{machine}", crate::app::WINDOW_TITLE),
+            Desktop::Kde => "KDE Wayland Compositor ".into(),
+        }
+    }
+}
+
+pub fn title_matches(rule: &str, title: &str) -> bool {
+    title == rule || (rule.ends_with(' ') && title.starts_with(rule))
+}
 
 pub struct Step {
     pub id: &'static str,
@@ -59,18 +125,28 @@ pub struct Step {
     pub deps: &'static [&'static str],
     /// Optional extra, only run when the user picked it.
     pub extra: bool,
+    /// Only for this desktop's machines (None: every desktop).
+    pub desktop: Option<Desktop>,
 }
 
 const fn step(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
-    Step { id, title, version: 1, deps, extra: false }
+    Step { id, title, version: 1, deps, extra: false, desktop: None }
+}
+const fn gnome(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
+    Step { desktop: Some(Desktop::Gnome), ..step(id, title, deps) }
+}
+const fn kde(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
+    Step { desktop: Some(Desktop::Kde), ..step(id, title, deps) }
 }
 
 pub const STEPS: &[Step] = &[
-    step("desktop", "Installing GNOME desktop packages", &[]),
-    step("buildtools", "Installing build tools", &[]),
+    gnome("desktop", "Installing GNOME desktop packages", &[]),
+    gnome("buildtools", "Installing build tools", &[]),
+    kde("kdedesktop", "Installing KDE Plasma desktop packages", &[]),
     step("assets", "Copying setup files into the machine", &[]),
     step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
-    step("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
+    gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
+    kde("kdekeys", "Building the key helper (Cmd as Super)", &["kde/kde-keys.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
@@ -80,16 +156,39 @@ pub const STEPS: &[Step] = &[
         version: 5,
         deps: &["gnome-ext/", "dconf/", "gnomac-settings.desktop"],
         extra: false,
+        desktop: Some(Desktop::Gnome),
     },
+    kde(
+        "kde",
+        "Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine",
+        &["kde/kscreenlockerrc", "kde/powerdevilrc", "kde/org.kde.Shutdown.service", "kde/shutdown.py", "gnomac-settings.desktop"],
+    ),
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Downloads, Documents and Home", &[]),
-    step(
+    gnome(
         "session",
         "Installing the GNOME autostart unit",
         &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
     ),
-    Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
-    Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },
+    kde(
+        "kdesession",
+        "Installing the KDE Plasma autostart unit",
+        &[
+            "kde/session.sh",
+            "kde/gnomac-session.service",
+            "kde/mac-keys.service",
+            "kde/kwin.conf",
+            "units/mac-camera.service",
+            "units/mac-mic.service",
+            "gnomac.sudoers",
+            "key-sink.py",
+            "cam-sink.py",
+            "mic-sink.py",
+            "sinkauth.py",
+        ],
+    ),
+    Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true, desktop: None },
+    Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true, desktop: None },
 ];
 
 pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("t3code", "T3 Code")];
@@ -146,8 +245,8 @@ pub fn step_version(s: &Step) -> String {
     }
 }
 
-pub fn selected<'a>(extras: &[String]) -> Vec<&'a Step> {
-    STEPS.iter().filter(|s| !s.extra || extras.iter().any(|e| e == s.id)).collect()
+pub fn selected<'a>(desktop: Desktop, extras: &[String]) -> Vec<&'a Step> {
+    STEPS.iter().filter(|s| s.desktop.is_none_or(|d| d == desktop) && (!s.extra || extras.iter().any(|e| e == s.id))).collect()
 }
 
 /// Parse STATE_FILE: "<id> <version>" per line; later lines win.
@@ -214,8 +313,8 @@ pub enum Event<'a> {
 }
 
 /// Run every selected step in order. Stops at the first failure (a rerun resumes there).
-pub fn run(orb: &Orb, machine: &str, mac_home: &str, extras: &[String], on: &mut dyn FnMut(Event)) -> Result<(), String> {
-    let steps = selected(extras);
+pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &[String], on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    let steps = selected(desktop, extras);
     let state = parse_state(&orb.script(machine, &format!("cat {STATE_FILE} 2>/dev/null || true"), &mut |_| {})?);
     let total = steps.len();
     for (index, s) in steps.into_iter().enumerate() {
@@ -262,18 +361,16 @@ pub struct Recorded {
     pub by: Option<String>,
 }
 
-pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<Recorded, String> {
+pub fn recorded_done(orb: &Orb, machine: &str, desktop: Desktop, extras: &[String]) -> Result<Recorded, String> {
+    let stale = if desktop == Desktop::Gnome { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
     let out = orb.script(
         machine,
-        &format!(
-            "cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' gnome-shell 2>/dev/null || true; {} || echo VIEWER_STALE",
-            viewer_current()
-        ),
+        &format!("cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}", desktop.version_pkg()),
         &mut |_| {},
     )?;
     let gnome = out.lines().find_map(|l| l.strip_prefix("GNOME=")).map(String::from);
     let state = parse_state(&out);
-    let steps = selected(extras);
+    let steps = selected(desktop, extras);
     let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s))).count();
     Ok(Recorded { done, total: steps.len(), gnome, viewer_stale: out.lines().any(|l| l == "VIEWER_STALE"), by: state.get("gnomac").cloned() })
 }
@@ -307,7 +404,7 @@ mod tests {
     /// Every asset makes some step rerun when it changes (else an update never reaches existing machines).
     #[test]
     fn every_asset_reruns_a_step() {
-        const NOT_A_STEP: &[&str] = &["steps.sh", "prefs.sh"]; // steps.sh: the assets step; prefs.sh: run by the app
+        const NOT_A_STEP: &[&str] = &["steps.sh", "prefs.sh", "kde/prefs.sh"]; // steps.sh: the assets step; prefs.sh: run by the app
         for (path, _) in ASSETS {
             assert!(NOT_A_STEP.contains(path) || STEPS.iter().any(|s| s.deps.iter().any(|d| path.starts_with(d))), "{path}: no step depends on it");
         }
@@ -364,10 +461,22 @@ mod tests {
 
     #[test]
     fn extras_selection() {
-        let ids = |e: &[&str]| selected(&e.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|s| s.id).collect::<Vec<_>>();
+        let ids = |e: &[&str]| selected(Desktop::Gnome, &e.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|s| s.id).collect::<Vec<_>>();
         assert!(!ids(&[]).contains(&"chrome"));
         assert!(ids(&["chrome"]).contains(&"chrome") && !ids(&["chrome"]).contains(&"t3code"));
-        assert_eq!(ids(&["t3code", "chrome"]).len(), STEPS.len());
+        assert_eq!(ids(&["t3code", "chrome"]).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
+        // per desktop: each gets its own packages, settings and session; shared steps (layer, audio, ...) in both
+        let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
+        let gn = ids(&[]);
+        for id in ["kdedesktop", "kdekeys", "kde", "kdesession", "assets", "layer", "trust", "flatpak", "audio", "files"] {
+            assert!(kde.contains(&id), "kde lacks {id}");
+        }
+        for id in ["desktop", "buildtools", "viewer", "gnome", "session"] {
+            assert!(gn.contains(&id) && !kde.contains(&id), "{id}");
+        }
+        assert!(!gn.contains(&"kde") && !gn.contains(&"kdesession"));
+        assert!(title_matches("KDE Wayland Compositor ", "KDE Wayland Compositor WL-0 — Press right control key to grab pointer"));
+        assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
     }
 
     #[test]

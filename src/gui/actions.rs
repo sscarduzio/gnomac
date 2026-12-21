@@ -46,10 +46,10 @@ impl Controller {
         UPGRADE_ASKED.store(true, Ordering::SeqCst);
         self.show();
         let a = NSAlert::new(self.mtm());
-        a.setMessageText(&ns("Update the GNOME machine for this version of Gnomac?"));
+        a.setMessageText(&ns(&format!("Update the {} machine for this version of Gnomac?", dname())));
         a.setInformativeText(&ns(&format!(
             "This version of Gnomac changes how the machine \"{}\" is set up ({done} of {total} setup steps are current). \
-             Updating runs only the changed steps, usually in seconds. If GNOME is open, it then restarts: save your \
+             Updating runs only the changed steps, usually in seconds. If the desktop is open, it then restarts: save your \
              work in open apps first.\n\nLater: Gnomac asks again next time, or use Repair in Settings → Machine.",
             cfg().machine
         )));
@@ -87,8 +87,8 @@ impl Controller {
         }
         match tag {
             act::LAUNCH => match &st.orb {
-                Some(Detect::Ready { .. }) if st.set_up() => with_orb!("Opening GNOME", |o, m| app::open_window(&o, &m).map(|_| String::new())),
-                Some(Detect::Ready { .. }) => work("Setting up GNOME", || setup_then(true)),
+                Some(Detect::Ready { .. }) if st.set_up() => with_orb!(&format!("Opening {}", dname()), |o, m| app::open_window(&o, &m).map(|_| String::new())),
+                Some(Detect::Ready { .. }) => work(&format!("Setting up {}", dname()), || setup_then(true)),
                 _ => {
                     app::open([orb::DOWNLOAD_URL]);
                 }
@@ -146,17 +146,17 @@ impl Controller {
                 // Real macOS full screen needs Accessibility; without it, say how to do it by hand.
                 if confirm(
                     MainThreadMarker::from(self),
-                    "Make GNOME full screen from the Mac",
+                    &format!("Make {} full screen from the Mac", dname()),
                     "OrbStack's window has no full screen command of its own, so Gnomac switches it through Accessibility. \
                      Turn Gnomac on in System Settings → Privacy & Security → Accessibility, then try again. Immersive Mode \
-                     then also opens GNOME in full screen.",
+                     then also opens the desktop in full screen.",
                     "Allow Accessibility…",
                 ) {
                     ax::ask_permission();
                 }
             }
             act::FULLSCREEN => with_orb!("Switching full screen", |o, m| app::toggle_fullscreen(&o, &m).map(|_| String::new())),
-            act::CLOSE => with_orb!("Closing GNOME", |o, m| app::close_window(&o, &m).map(|_| "GNOME closed.".into())),
+            act::CLOSE => with_orb!(&format!("Closing {}", dname()), |o, m| app::close_window(&o, &m).map(|_| format!("{} closed.", dname()))),
             act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| app::stop_machine(&o, &m).map(|_| "Machine stopped.".into())),
             act::START_STOP => with_orb!("Starting the machine", |o, m| o.run(&["start", &m]).map(|_| "Machine started.".into())),
             act::DELETE => {
@@ -184,7 +184,7 @@ impl Controller {
                 if confirm(mtm, &format!("Restore '{m}' from '{name}'?"), &text, "Restore") {
                     with_orb!("Restoring the snapshot", |o, m| o
                         .run(&["snapshot", "restore", "-f", &m, &name])
-                        .map(|_| "Restored. Launch GNOME to start it.".into()));
+                        .map(|_| "Restored. Launch the desktop to start it.".into()));
                 }
             }
             act::EXPORT => with_orb!("Exporting a full backup (the machine pauses meanwhile)", |o, m| {
@@ -214,6 +214,16 @@ impl Controller {
                 } else if tag != pref("launch_on_open") && tag != pref("cmd_capture") && st.running() {
                     with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
                 }
+            }
+            act::DESKTOP => {
+                let i = self.ivars().borrow().desktop.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
+                let Some(d) = usize::try_from(i).ok().and_then(|i| crate::provision::DESKTOPS.get(i)) else { return };
+                c.set_desktop(*d);
+                if let Err(e) = c.save() {
+                    shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
+                }
+                shared(|s| s.message = format!("{}: machine '{}'.", d.name(), c.machine));
+                REFRESH.store(true, Ordering::SeqCst);
             }
             act::LOGIN => {
                 if let Err(e) = app::set_login_item(!st.login_item) {
@@ -308,8 +318,8 @@ impl Controller {
                     format!("OrbStack {v} is too old: {} or newer adds the GPU and Linux windows. Update it from its menu.", orb::min_version())
                 }
                 Some(Detect::NoCli) => "OrbStack's command-line tool is missing: reinstall OrbStack.".into(),
-                Some(Detect::Ready { .. }) if st.window => "GNOME is open".into(),
-                Some(Detect::Ready { .. }) if !exists => "Not set up yet: one click installs GNOME (about 5–10 minutes)".into(),
+                Some(Detect::Ready { .. }) if st.window => format!("{} is open", c.desktop.name()),
+                Some(Detect::Ready { .. }) if !exists => format!("Not set up yet: one click installs {} (about 5–10 minutes)", c.desktop.name()),
                 Some(Detect::Ready { .. }) if running && st.viewer_stale => "Fedora updated GNOME's window system: Repair to rebuild the viewer".into(),
                 Some(Detect::Ready { .. }) if running && !set_up => "Setup incomplete or outdated: click to finish it".into(),
                 Some(Detect::Ready { .. }) => "Ready to launch".into(),
@@ -318,13 +328,13 @@ impl Controller {
         let detail = match (&st.orb, &st.machine) {
             (Some(Detect::Ready { version, .. }), Some(mm)) => format!(
                 "{}Fedora {} · machine '{}' · OrbStack {version}{}",
-                st.gnome_version.as_ref().map(|v| format!("GNOME {v} · ")).unwrap_or_default(),
+                st.gnome_version.as_ref().map(|v| format!("{} {v} · ", c.desktop.name())).unwrap_or_default(),
                 mm.version,
                 mm.name,
                 update.as_ref().map(|v| format!(" · Gnomac {v} is available: Settings → Startup")).unwrap_or_default()
             ),
-            (Some(Detect::Ready { version, .. }), None) => format!("GNOME on Fedora · OrbStack {version}"),
-            _ => "GNOME on Fedora, run by OrbStack".into(),
+            (Some(Detect::Ready { version, .. }), None) => format!("{} on Fedora · OrbStack {version}", c.desktop.name()),
+            _ => format!("{} on Fedora, run by OrbStack", c.desktop.name()),
         };
         let machine_line = match &st.machine {
             None => format!("'{}' does not exist yet", c.machine),
@@ -379,12 +389,12 @@ impl Controller {
         }
         if let Some(b) = &ui.launch {
             let (title, icon) = match &st.orb {
-                Some(Detect::Ready { .. }) if st.window => ("Show GNOME", "macwindow"),
-                Some(Detect::Ready { .. }) if set_up || (exists && !running) => ("Launch GNOME", "play.fill"),
-                Some(Detect::Ready { .. }) => ("Set Up GNOME", "arrow.down.circle.fill"),
+                Some(Detect::Ready { .. }) if st.window => ("Show", "macwindow"),
+                Some(Detect::Ready { .. }) if set_up || (exists && !running) => ("Launch", "play.fill"),
+                Some(Detect::Ready { .. }) => ("Set Up", "arrow.down.circle.fill"),
                 _ => ("Get OrbStack", "arrow.up.right.square.fill"),
             };
-            b.setTitle(&ns(title));
+            b.setTitle(&ns(&if title == "Get OrbStack" { title.into() } else { format!("{title} {}", c.desktop.name()) }));
             b.setImage(symbol(icon, 14.0).as_deref());
             b.setEnabled(idle);
         }
@@ -432,6 +442,21 @@ impl Controller {
             };
             it.setEnabled(en);
             it.setState(if state { NSControlStateValueOn } else { NSControlStateValueOff });
+        }
+        // labels naming the desktop
+        for (k, it) in &ui.menu {
+            match *k {
+                act::LAUNCH => it.setTitle(&ns(&format!("Launch {}", c.desktop.name()))),
+                act::CLOSE => it.setTitle(&ns(&format!("Close {}", c.desktop.name()))),
+                _ => {}
+            }
+        }
+        for (_, b) in ui.buttons.iter().filter(|(k, _)| *k == act::CLOSE) {
+            b.setTitle(&ns(&format!("Close {}", c.desktop.name())));
+        }
+        if let Some(p) = &ui.desktop {
+            p.selectItemAtIndex(crate::provision::DESKTOPS.iter().position(|d| *d == c.desktop).unwrap_or(0) as isize);
+            p.setEnabled(idle);
         }
         if let Some(p) = &ui.snapshots {
             let mut names: Vec<String> = st.snapshots.iter().rev().map(|s| format!("{}  ({})", s.name, s.created)).collect();

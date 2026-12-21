@@ -1,0 +1,10 @@
+# /etc/xdg/powerdevilrc from Gnomac: never dim, blank or sleep (the Mac does that). [$i]: fixed.
+[AC][Display][$i]
+DimDisplayWhenIdle=false
+TurnOffDisplayWhenIdle=false
+LockBeforeTurnOffDisplay=false
+
+[AC][SuspendAndShutdown][$i]
+AutoSuspendAction=0
+LidAction=0
+PowerButtonAction=0

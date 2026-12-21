@@ -116,7 +116,7 @@ pub fn parse_window_ids(json: &str, title: &str) -> Result<Vec<u64>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("orbctl apps list: {e}"))?;
     let wins = v["windows"].as_array().map(Vec::as_slice).unwrap_or_default();
     let ids = |f: &dyn Fn(&str) -> bool| -> Vec<u64> { wins.iter().filter(|w| w["title"].as_str().is_some_and(f)).filter_map(|w| w["id"].as_u64()).collect() };
-    let exact = ids(&|t| t == title);
+    let exact = ids(&|t| crate::provision::title_matches(title, t));
     if !exact.is_empty() {
         return Ok(exact);
     }

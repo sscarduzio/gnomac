@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=Gnomac key helper
+Comment=Sends Cmd and other keys from the Mac to Plasma
+Exec=/opt/gnomac/kde/kde-keys
+NoDisplay=true
+X-KDE-Wayland-Interfaces=org_kde_kwin_fake_input
