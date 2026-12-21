@@ -40,11 +40,14 @@ unsafe extern "C" {
 
 type Key = [u8; 16];
 
-fn derive(password: &[u8], rounds: u32) -> Key {
+fn derive(password: &[u8], rounds: u32) -> Result<Key, String> {
     let mut k = [0u8; 16];
     // kCCPBKDF2 = 2, kCCPRFHmacAlgSHA1 = 1
-    unsafe { CCKeyDerivationPBKDF(2, password.as_ptr(), password.len(), b"saltysalt".as_ptr(), 9, 1, rounds, k.as_mut_ptr(), 16) };
-    k
+    let r = unsafe { CCKeyDerivationPBKDF(2, password.as_ptr(), password.len(), b"saltysalt".as_ptr(), 9, 1, rounds, k.as_mut_ptr(), 16) };
+    if r != 0 {
+        return Err(format!("key derivation failed (CommonCrypto {r})"));
+    }
+    Ok(k)
 }
 
 /// AES-128-CBC, PKCS7, IV of 16 spaces: Chrome's os_crypt on both systems.
@@ -175,7 +178,7 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
         Ok(p) => p.into_bytes(), // tests: a throwaway Chrome run with --use-mock-keychain
         Err(_) => keychain_password()?,
     };
-    let (mac, linux) = (derive(&pw, 1003), derive(b"peanuts", 1));
+    let (mac, linux) = (derive(&pw, 1003)?, derive(b"peanuts", 1)?);
     drop(pw);
     let tmp = std::env::temp_dir().join(format!("gnomac-chrome-{}", std::process::id()));
     std::fs::create_dir_all(&tmp).map_err(|e| e.to_string())?;
@@ -222,11 +225,24 @@ mod tests {
 
     #[test]
     fn transcodes_mac_secret_for_linux() {
-        let (mac, linux) = (derive(b"mock_password", 1003), derive(b"peanuts", 1));
+        let (mac, linux) = (derive(b"mock_password", 1003).unwrap(), derive(b"peanuts", 1).unwrap());
         let blob = [b"v10".as_slice(), &aes(false, &mac, b"session=abc").unwrap()].concat();
         let out = transcode(&mac, &linux, &blob).unwrap();
         assert_eq!(aes(true, &linux, &out[3..]).unwrap(), b"session=abc");
         assert!(transcode(&mac, &linux, b"plain").is_none());
         assert_eq!(major("Google Chrome 159.0.8154.112 "), 159);
+    }
+
+    /// Known answers from independent implementations: Linux Chrome's v10 key (PBKDF2-HMAC-SHA1 of "peanuts",
+    /// "saltysalt", 1 round, 16 bytes; Python hashlib), and a v10 secret made with
+    /// `printf gnomac-secret | openssl enc -aes-128-cbc -K <key> -iv 20202020202020202020202020202020`.
+    #[test]
+    fn linux_v10_known_answers() {
+        let linux = derive(b"peanuts", 1).unwrap();
+        let hex = |b: &[u8]| b.iter().map(|x| format!("{x:02x}")).collect::<String>();
+        assert_eq!(hex(&linux), "fd621fe5a2b402539dfa147ca9272778");
+        let ct = [0xfe, 0x8d, 0x2d, 0x66, 0xe2, 0x59, 0x92, 0x35, 0x41, 0xf9, 0x5b, 0x87, 0x73, 0x74, 0xf5, 0x7c];
+        assert_eq!(aes(true, &linux, &ct).unwrap(), b"gnomac-secret");
+        assert_eq!(aes(false, &linux, b"gnomac-secret").unwrap(), ct);
     }
 }

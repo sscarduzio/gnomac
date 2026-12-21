@@ -212,6 +212,13 @@ fn create(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> 
 #[cfg(test)]
 mod tests {
     #[test]
+    fn piped_scripts_parse() {
+        for s in [super::BUILD, super::CHECK, super::FIXUP] {
+            assert!(crate::provision::bash_syntax_ok(s));
+        }
+    }
+
+    #[test]
     fn config_has_what_orbstack_reads() {
         let v: serde_json::Value = serde_json::from_str(&super::config_json("m", "me", 501, 20)).unwrap();
         assert_eq!(v["version"], 1);

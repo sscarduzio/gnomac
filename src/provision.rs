@@ -76,7 +76,7 @@ pub const STEPS: &[Step] = &[
     Step { id: "gnome", title: "GNOME settings: Option key, extension, never locks or sleeps", version: 5, deps: &["gnome-ext/", "dconf/", "gnomac-settings.desktop"], extra: false },
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Downloads, Documents and Home", &[]),
-    step("session", "Installing the GNOME autostart unit", &["units/", "gnomac.sudoers", "key-sink.py", "session-manager.py", "gnome-session.sh"]),
+    step("session", "Installing the GNOME autostart unit", &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "session-manager.py", "gnome-session.sh"]),
     Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true },
     Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true },
 ];
@@ -218,9 +218,39 @@ pub fn recorded_done(orb: &Orb, machine: &str, extras: &[String]) -> Result<(usi
     Ok((done, steps.len(), gnome))
 }
 
+/// `bash -n` on a script: syntax only, nothing runs (tests of the scripts the app pipes into machines).
+#[cfg(test)]
+pub fn bash_syntax_ok(script: &str) -> bool {
+    use std::io::Write;
+    let mut c = std::process::Command::new("bash").arg("-n").stdin(std::process::Stdio::piped()).spawn().unwrap();
+    c.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    c.wait().unwrap().success()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn piped_scripts_parse() {
+        assert!(bash_syntax_ok(&assets_script()));
+        for s in STEPS.iter().filter(|s| s.id != "assets") {
+            for f in ["check", "apply"] {
+                assert!(bash_syntax_ok(&step_script(&format!("{f}_{}", s.id), "/Users/a b")), "{f}_{}", s.id);
+            }
+        }
+        assert!(bash_syntax_ok(&record_script("layer", "1.ab")));
+        assert!(!bash_syntax_ok("if then fi"), "the helper must catch errors");
+    }
+
+    /// Every asset makes some step rerun when it changes (else an update never reaches existing machines).
+    #[test]
+    fn every_asset_reruns_a_step() {
+        const NOT_A_STEP: &[&str] = &["steps.sh", "prefs.sh"]; // steps.sh: the assets step; prefs.sh: run by the app
+        for (path, _) in ASSETS {
+            assert!(NOT_A_STEP.contains(path) || STEPS.iter().any(|s| s.deps.iter().any(|d| path.starts_with(d))), "{path}: no step depends on it");
+        }
+    }
 
     #[test]
     fn decide_rules() {
@@ -276,7 +306,7 @@ mod tests {
         assert_eq!(step_version(net), "1");
         assert!(step_version(layer).starts_with("1."));
         assert_ne!(assets_hash(Some(&["layer/"])), assets_hash(Some(&["mdk/"])));
-        assert_eq!(step_version(layer), step_version(layer)); // stable
+        assert_eq!(step_version(layer), format!("1.{:016x}", assets_hash(Some(&["layer/"])))); // its own deps only
         // pinned FNV-1a test vector, so a hash change is deliberate
         assert_eq!(fnv(*b"a", 0xcbf29ce484222325), 0xaf63dc4c8601ec8c);
     }

@@ -431,7 +431,6 @@ mod tests {
         let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\nmic=1\n");
         assert_eq!(c, Config { machine: "desk-2".into(), extras: vec!["chrome".into(), "t3code".into()], immersive: true, keyboard_match: false, mic: true, ..Config::default() });
         assert_eq!(Config::parse(&c.to_text()), c);
-        assert_eq!(Config::parse(&c.to_text()), c);
         assert_eq!(Config::parse("").machine, DEFAULT_MACHINE);
         assert_eq!(Config::parse("machine=rm -rf /").machine, DEFAULT_MACHINE);
     }

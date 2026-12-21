@@ -156,6 +156,17 @@ mod tests {
     }
 
     #[test]
+    fn evdev_table_invariants() {
+        let all: Vec<(u16, u32)> = (0..=127).filter_map(|m| evdev(m).map(|e| (m, e))).collect();
+        let evs: std::collections::HashSet<u32> = all.iter().map(|&(_, e)| e).collect();
+        assert_eq!(evs.len(), all.len(), "two Mac keys map to one evdev code");
+        // no modifiers: Mac 54-63 (Cmd, Shift, Caps, Option, Control, Fn), evdev Ctrl/Shift/Alt/Meta/Caps
+        assert!(all.iter().all(|&(m, _)| !(54..=63).contains(&m)), "Mac modifier in the table");
+        assert!(evs.iter().all(|e| ![29, 42, 54, 56, 58, 97, 100, 125, 126].contains(e)), "evdev modifier in the table");
+        assert_eq!(evdev(T), Some(20));
+    }
+
+    #[test]
     fn cmd_chord_becomes_super_chord() {
         let mut c = Capture::default();
         assert_eq!(cmd(&mut c, true), (true, vec![]));
