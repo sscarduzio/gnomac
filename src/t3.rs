@@ -184,7 +184,7 @@ fn scan_table(d: &[u8], best: &mut Hit) -> Option<()> {
 fn text(v: &[u8]) -> Option<String> {
     match v.split_first()? {
         (1, r) => Some(r.iter().map(|&c| c as char).collect()),
-        (0, r) => String::from_utf16(&r.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect::<Vec<_>>()).ok(),
+        (0, r) => String::from_utf16(&r.as_chunks::<2>().0.iter().map(|&c| u16::from_le_bytes(c)).collect::<Vec<_>>()).ok(),
         _ => None,
     }
 }
