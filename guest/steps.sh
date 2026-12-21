@@ -18,7 +18,7 @@ BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2
 gs() { dbus-run-session gsettings "$@"; }
 same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots
-userbus() { for i in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
+userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
 
 check_desktop() { rpm -q $DESKTOP_PKGS >/dev/null; }
 apply_desktop() { sudo -n dnf install -y -q $DESKTOP_PKGS; }
@@ -62,7 +62,7 @@ apply_network() { U=$(nm_units); [ -z "$U" ] || sudo -n systemctl disable --now 
 # A Mesa update (dnf upgrade) makes the check fail, so running setup again refreshes it.
 FP_BRANCHES="25.08 26.08"
 check_flatpak() {
-  flatpak remotes --user --columns=name | grep -qx flathub || return 1
+  grep -qx flathub <<<"$(flatpak remotes --user --columns=name)" || return 1
   for b in $FP_BRANCHES; do
     cmp -s /usr/lib64/libvulkan_virtio.so ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/$b/lib/libvulkan_virtio.so || return 1
   done
@@ -80,7 +80,7 @@ check_gnome() {
   [ -f ~/.local/share/gnome-shell/lock-warning-shown ] &&
   ! systemctl is-enabled -q gdm 2>/dev/null &&
   [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
-  gs get org.gnome.shell enabled-extensions | grep -q "'$EXT'" &&
+  grep -q "'$EXT'" <<<"$(gs get org.gnome.shell enabled-extensions)" &&
   sudo -n cmp -s $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac &&
   sudo -n cmp -s $D/dconf/00-gnomac.locks /etc/dconf/db/local.d/locks/00-gnomac &&
   grep -qx system-db:local /etc/dconf/profile/user &&

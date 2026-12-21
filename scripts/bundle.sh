@@ -37,7 +37,7 @@ plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>pub
 # one in CI from the GNOMAC_SIGN_P12 secret): macOS ties camera/mic/Accessibility/data grants to that certificate,
 # so they survive updates and no other app can claim them. Without the key: ad-hoc, grants tied to this exact build.
 CERT=40a76beb10ef20e653551805455b9077487441f2  # SHA-1 of "Gnomac Self-Signed" (public; the key is the secret)
-if security find-identity -p codesigning | grep -qi "$CERT"; then
+if grep -qi "$CERT" <<<"$(security find-identity -p codesigning)"; then
   codesign -s "$CERT" -f --identifier "$ID.app" -r="designated => identifier \"$ID.app\" and certificate leaf = H\"$CERT\"" "$APP"
 elif [ -n "${GNOMAC_REQUIRE_CERT:-}" ]; then  # releases: an ad-hoc build would reset every user's permissions
   echo "error: Gnomac signing key not found and GNOMAC_REQUIRE_CERT is set" >&2; exit 1

@@ -6,7 +6,8 @@
 unset PIPEWIRE_RUNTIME_DIR PULSE_SERVER
 # gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps `orb run`'s output open (hang)
 export GIO_USE_VFS=local
-r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; fi; }
+FAILS=0
+r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; FAILS=$((FAILS + 1)); fi; }
 SH=$(pgrep -xu "$(id -u)" gnome-shell | head -1)
 echo "gnome-shell pid: ${SH:-none}"
 r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
@@ -16,9 +17,17 @@ r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "
 r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu \"\$(id -u)\" gsd-media-keys && pgrep -xu \"\$(id -u)\" at-spi2-registr" "started by session-manager.py"
 # The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
 # session's GPU environment, with and without the layer. "bug still there" means the layer is still needed.
-cc -O1 -o /tmp/og-idx8 "$GNOMAC_REPO/scripts/idx8.c" -lEGL -lGLESv2 2>/dev/null
-I8=$( (set -a; . ~/.config/gnomac/session.env; /tmp/og-idx8 | grep -c FAIL) )
-I8OFF=$( (set -a; . ~/.config/gnomac/session.env; ORB_FIX_UINT8_DISABLE=1 /tmp/og-idx8 | grep -c FAIL) )
+# Counts failing draws, or "error" when the test itself didn't run: no compiler/binary, no GL context, or the
+# control draw (no index buffer) failing. A missing binary must never read as "0 failing draws".
+rm -f /tmp/og-idx8
+cc -O1 -o /tmp/og-idx8 "$GNOMAC_REPO/scripts/idx8.c" -lEGL -lGLESv2 || echo "idx8: cc failed"
+# shellcheck disable=SC1090 # the session's own environment, written by setup
+idx8() { (set -a; . ~/.config/gnomac/session.env; set +a; env "$@" /tmp/og-idx8 2>&1); }
+draws() { if grep -q '^glDrawArrays .* ok ' <<<"$1"; then grep -c '^glDraw.* FAIL ' <<<"$1"; else echo error; fi; }
+O8=$(idx8); O8OFF=$(idx8 ORB_FIX_UINT8_DISABLE=1)
+I8=$(draws "$O8"); I8OFF=$(draws "$O8OFF")
+[ "$I8" = error ] && echo "idx8 with the layer:" && echo "$O8"
+[ "$I8OFF" = error ] && echo "idx8 without the layer:" && echo "$O8OFF"
 r "gpu: 8-bit index draws work with the uint8 layer" "[ '$I8' = 0 ]" "$I8 failing draws"
 r "gpu: OrbStack's uint8 bug still there (layer still needed)" "[ '$I8OFF' -gt 0 ]" "$I8OFF failing draws without the layer; 0 would mean OrbStack fixed it"
 # Power Off / Restart / Log Out answer through guest/session-manager.py on the Shell's bus (the clicks themselves stop
@@ -43,7 +52,8 @@ LK=$(dbus-run-session sh -c 'for k in "screensaver lock-enabled" "screensaver id
 r "trust: never locks, blanks or sleeps (locked system defaults)" "[ \"$LK\" = 'false/false false/false true/false uint32 0/false false/false ' ]" "$LK"
 SW=$(dbus-run-session sh -c 'for k in allow-updates download-updates; do echo "$(gsettings get org.gnome.software $k)/$(gsettings writable org.gnome.software $k)"; done' | tr '\n' ' ')
 r "updates: GNOME Software has no offline updates or upgrade banner" "[ \"$SW\" = 'false/false false/false ' ] && ! sudo -n dnf5 offline status 2>/dev/null | grep -qi 'reboot'" "$SW"
-NET=$(env $(tr '\0' '\n' < /proc/$SH/environ | grep ^GIO_USE_NETWORK_MONITOR) python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
+NM=$(tr '\0' '\n' < /proc/"$SH"/environ | grep ^GIO_USE_NETWORK_MONITOR)
+NET=$(env ${NM:+"$NM"} python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
 r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET (4 = full)"
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
 r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
@@ -55,3 +65,5 @@ r "autostart: unit enabled + linger" "systemctl --user is-enabled -q gnomac-sess
 # GNOME Software installs RPMs by calling dnf5daemon-server over D-Bus as the user; polkit decides. Same calls here.
 rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1
 r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 300 python3 \"\$GNOMAC_REPO/scripts/dnf-dbus-install.py\" sl && rpm -q sl" "package sl installed as $(id -un) via dnf5daemon, no sudo"
+echo "e2e-verify: $FAILS check(s) failed"
+exit $((FAILS > 0))

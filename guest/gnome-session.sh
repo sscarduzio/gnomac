@@ -9,9 +9,10 @@ export XDG_SESSION_TYPE=wayland XDG_CURRENT_DESKTOP=GNOME
 export GIO_USE_NETWORK_MONITOR=netlink
 # The Shell's Power Off / Restart dialog needs a logind session; started as a user service, GNOME has none of its
 # own, so borrow the user's systemd manager session (linger).
-[ -n "$XDG_SESSION_ID" ] || export XDG_SESSION_ID=$(loginctl list-sessions --no-legend | awk -v u="$(id -u)" '$2==u{print $1; exit}')
+[ -n "$XDG_SESSION_ID" ] || XDG_SESSION_ID=$(loginctl list-sessions --no-legend | awk -v u="$(id -u)" '$2==u{print $1; exit}')
+export XDG_SESSION_ID
 # Read by the patched viewer (0002 patch): the Mac app finds this machine's window by title.
-export MDK_WINDOW_TITLE="GNOME — $(hostname -s)"
+MDK_WINDOW_TITLE="GNOME — $(hostname -s)"; export MDK_WINDOW_TITLE
 # The stock viewer makes the virtual monitor 0 Hz, so GTK >= 4.24 apps get refresh = 4.29 s and lag by seconds.
 # Mutter hard-codes /usr/libexec/mutter-devkit, so run in a private mount namespace with the patched viewer
 # bind-mounted over it (the package is not modified). A mutter update falls back to stock until re-provisioned.
