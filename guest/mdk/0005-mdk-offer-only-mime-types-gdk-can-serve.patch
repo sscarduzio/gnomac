@@ -1,0 +1,18 @@
+mdk: offer only the clipboard types GDK can serve
+
+Copying in GNOME emptied the Mac's clipboard: OrbStack asks for the first text type, UTF8_STRING when an app offers it
+first (wl-copy), and GDK, which knows only names with a '/', answers with nothing.
+
+--- a/mdk/mdk-session.c
++++ b/mdk/mdk-session.c
+@@ -404,6 +404,10 @@
+   for (i = 0; mime_types[i]; i++)
+     {
+       MdkContentProvider *content;
++
++      /* GDK can't serve X11-style names such as UTF8_STRING: it would send nothing */
++      if (!strchr (mime_types[i], '/'))
++        continue;
+ 
+       content = mdk_content_provider_new (mime_types[i],
+                                           MDK_CONTENT_WRITER (session));

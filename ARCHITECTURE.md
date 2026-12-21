@@ -81,7 +81,7 @@ machine records its own in `~/.config/gnomac/desktop`. `GNOMAC_DESKTOP` override
 | Preferences | `prefs.sh` (gsettings) | `kde/prefs.sh` (kwriteconfig6 `--notify`, plasma-apply-colorscheme) |
 | No lock, no sleep | locked dconf defaults | `kwin_wayland --no-lockscreen`, immutable `/etc/xdg/{kscreenlockerrc,powerdevilrc}` |
 | Power menu | `session-manager.py` | `kde/shutdown.py` replaces `org.kde.Shutdown` (Plasma's own only logs out: no seat) |
-| Clipboard | forwarded by mutter's viewer | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
+| Clipboard | forwarded by mutter's viewer (patch 0005: it offered types it couldn't serve, so some copies emptied the Mac's clipboard) | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 
 Two things exist only because Plasma runs on the user bus:
