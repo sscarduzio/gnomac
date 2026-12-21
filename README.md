@@ -9,8 +9,36 @@ A Mac app that gives you a full GNOME desktop in one window, with [OrbStack](htt
 Download the app; if OrbStack is missing it tells you to install it, then it creates a Fedora 45 machine from Fedora's official image, sets it up,
 and opens GNOME. It also manages the machine, its files, snapshots and backups, and optional camera/mic bridges.
 
-Like "try a Linux desktop" apps that boot a QEMU VM, but GNOME runs on the Mac's GPU, starts in seconds, shares
-your Mac home, and sound works without setup.
+## Not a remote desktop. Not a VM window.
+
+Every other way to get a Linux desktop on a Mac puts a **video of a screen** in a window: a VM draws into an
+emulated display, or RDP/VNC/SPICE compresses frames and streams them to a client. Gnomac has neither.
+
+GNOME's output is a **Wayland surface, shown by a native macOS window, drawn by the Mac's GPU**. No pixels are
+encoded, streamed or decoded anywhere between GNOME Shell and your display.
+
+| | Remote desktop (RDP, VNC) | Generic VM (QEMU, UTM, Parallels…) | **Gnomac** |
+|---|---|---|---|
+| What's in the window | A decoded video stream | An emulated monitor | **A native Mac window showing a Wayland surface** |
+| Rendering | Often software, then encoded | Emulated or paravirtual GPU, own framebuffer | **Mac GPU: GNOME → zink → Vulkan (Venus) → Metal** |
+| Image | Lossy, blocky under motion | Scaled framebuffer | **Pixel-exact at Retina 2×, no compression** |
+| Latency | Encode + network + decode | Display emulation | **None added: frames go GPU to window** |
+| Keyboard | Keysyms translated by a protocol | Emulated USB keyboard | **Wayland key events with your Mac's layout** |
+| Resize, full screen | Reconnect or rescale | Guest tools, mode switches | **GNOME follows the Mac window, live** |
+| Start | Boot a machine, then connect | Boot a VM (tens of seconds) | **Seconds: a systemd container, no boot** |
+| Files, sound, network | Redirection channels | Shared folders, guest drivers | **Your Mac home at the same path; sound and `*.orb.local` work as is** |
+
+What that gives you: 60 Hz animations in the overview, text as sharp as any Mac app, typing with no perceptible delay,
+GNOME Shell and GTK 4 apps on real hardware acceleration, in a ~0.7 MB native AppKit app that only
+orchestrates. Check it yourself in a GNOME terminal (it prints the GPU driver GNOME Shell has loaded):
+
+```bash
+grep -om1 libvulkan_virtio.so /proc/$(pgrep -ox gnome-shell)/maps
+```
+
+The pieces that make it work are OrbStack 2.3's GPU and Linux GUI app support, GNOME Shell's devkit mode, and
+Gnomac's fixes on top (a Vulkan layer for a GPU bug that left GNOME without text, a patched viewer for 60 Hz and
+real full screen, Cmd as Super). [ARCHITECTURE.md](ARCHITECTURE.md) has the full path; [Known limits](#known-limits-orbstack) are listed honestly below.
 
 ## Requirements
 - Apple Silicon Mac, macOS 14 or newer
