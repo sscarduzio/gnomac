@@ -1,5 +1,8 @@
 [Unit]
 Description=KDE Plasma shown on the Mac (gnomac)
+# On the machine's first run these came with the packages after the user manager started: not running yet
+Wants=pipewire.socket pipewire-pulse.socket wireplumber.service
+After=pipewire.socket pipewire-pulse.socket
 
 [Service]
 EnvironmentFile=-%h/.config/gnomac/session.env
@@ -7,7 +10,8 @@ EnvironmentFile=-%h/.config/gnomac/prefs.env
 # OrbStack's Wayland socket appears when the Mac side is up (Mac reboot, OrbStack start)
 ExecStartPre=/bin/sh -c 'for i in $(seq 120); do [ -S /run/orbstack-wayland/wayland-0 ] && exit 0; sleep 1; done; exit 1'
 ExecStart=/bin/bash -lc 'exec /opt/gnomac/kde/session.sh'
-# Mac-window Linux apps go back to OrbStack's display once Plasma is gone
+# The rest of Plasma (user units) ends with it; Mac-window Linux apps go back to OrbStack's display once Plasma is gone
+ExecStopPost=-/usr/bin/systemctl --user stop graphical-session.target plasma-workspace.target plasma-kwin_wayland.service
 ExecStopPost=/usr/bin/systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_FULL_SESSION
 # Log Out ends the session (exit 0): stay closed. Crashes restart.
 Restart=on-failure

@@ -4,14 +4,13 @@
 set -uo pipefail
 mkdir -p ~/.config/gnomac
 # KWin's window: Immersive Mode starts it in macOS full screen (read by the KWin drop-in at the next open)
-printf 'KWIN_ARGS=%s\n' "$([ "$P_FULLSCREEN" = 1 ] && echo --fullscreen)" > ~/.config/gnomac/prefs.env
+printf 'KWIN_ARGS=%s\n' "$([ "$P_FULLSCREEN" = 1 ] && echo "--fullscreen 1")" > ~/.config/gnomac/prefs.env
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 running() { systemctl --user is-active -q plasma-plasmashell; }
-# Dark: Breeze Dark colors (live); Light: Breeze Light
+# Dark: Breeze Dark; Light: Breeze Light. The tool writes every color and tells running apps (offscreen: it is a GUI
+# program, and Plasma may not be open).
 want=$([ "$P_DARK" = 1 ] && echo BreezeDark || echo BreezeLight)
-if [ "$(kreadconfig6 --group General --key ColorScheme)" != "$want" ]; then
-  if running; then plasma-apply-colorscheme "$want" >/dev/null; else kwriteconfig6 --group General --key ColorScheme "$want"; fi
-fi
+[ "$(kreadconfig6 --group General --key ColorScheme)" = "$want" ] || QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme "$want" >/dev/null
 # Large text: every Plasma font 25% bigger (10 pt -> 12.5 pt; KDE's defaults are 10 pt, 8 pt for the smallest)
 fonts() {
   local s=$1 small=$2
@@ -25,12 +24,11 @@ fonts() {
 if [ "$P_LARGE_TEXT" = 1 ]; then fonts 12.5 10; else fonts 10 8; fi
 # KGlobalSettings FontChanged (1): running Qt/KDE apps reload their fonts
 running && dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:1 int32:0
-# Keyboard layout of the Mac (Mac variant)
+# Keyboard layout of the Mac (Mac variant). --notify: KWin reloads it at once
 if [ -n "$P_XKB" ]; then
-  kwriteconfig6 --file kxkbrc --group Layout --key Use true
-  kwriteconfig6 --file kxkbrc --group Layout --key LayoutList "${P_XKB%%+*}"
-  kwriteconfig6 --file kxkbrc --group Layout --key VariantList "$([ "${P_XKB#*+}" != "$P_XKB" ] && echo "${P_XKB#*+}")"
-  running && dbus-send --session --type=signal /Layouts org.kde.keyboard.reloadConfig
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key Use true
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key LayoutList "${P_XKB%%+*}"
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key VariantList "$([ "${P_XKB#*+}" != "$P_XKB" ] && echo "${P_XKB#*+}")"
 fi
 if [ "$P_AUTOSTART" = 1 ]; then systemctl --user enable -q gnomac-session; else systemctl --user disable -q gnomac-session; fi
 echo prefs applied

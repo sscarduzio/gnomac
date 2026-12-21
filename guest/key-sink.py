@@ -26,8 +26,12 @@ def gnome():
             lambda: call(sess, S, 'Stop'))
 
 def kde():
-    """(send(code, down), stop) through kde-keys on KWin's socket (kde-wl, set by kde/kwin.conf)."""
-    env = dict(os.environ, WAYLAND_DISPLAY='kde-wl', XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
+    """(send(code, down), stop) through kde-keys on KWin's socket (Plasma's startup puts its name in the user manager's environment)."""
+    out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True).stdout
+    m = re.search(r'^WAYLAND_DISPLAY=(\S+)$', out, re.M)
+    if not m:
+        raise RuntimeError('Plasma is not running')
+    env = dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
     p = subprocess.Popen(['/opt/gnomac/kde/kde-keys'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
     if p.stdout.readline().strip() != 'ready':
         p.kill()
