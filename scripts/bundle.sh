@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build dist/Gnomac.app: one binary (every guest asset and the Swift camera/mic capture are compiled into it).
-# Signed ad-hoc here; scripts/sign.sh re-signs with a Developer ID when one is configured (docs/releasing.md).
+# Signed with the Gnomac certificate when its key is available (ad-hoc otherwise; GNOMAC_REQUIRE_CERT=1 makes that an error);
+# scripts/sign.sh re-signs with a Developer ID when one is configured (docs/releasing.md).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 NAME=Gnomac; ID=dev.gnomac; VER=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
@@ -38,6 +39,8 @@ plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>pub
 CERT=40a76beb10ef20e653551805455b9077487441f2  # SHA-1 of "Gnomac Self-Signed" (public; the key is the secret)
 if security find-identity -p codesigning | grep -qi "$CERT"; then
   codesign -s "$CERT" -f --identifier "$ID.app" -r="designated => identifier \"$ID.app\" and certificate leaf = H\"$CERT\"" "$APP"
+elif [ -n "${GNOMAC_REQUIRE_CERT:-}" ]; then  # releases: an ad-hoc build would reset every user's permissions
+  echo "error: Gnomac signing key not found and GNOMAC_REQUIRE_CERT is set" >&2; exit 1
 else
   echo "warning: Gnomac signing key not found, signing ad-hoc (permissions reset with every build)" >&2
   codesign -s - -f --identifier "$ID.app" "$APP"

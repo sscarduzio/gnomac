@@ -2,7 +2,15 @@
 
 1. Set `version` in `Cargo.toml`, commit, then `git tag v<version> && git push origin v<version>`.
 2. `.github/workflows/release.yml` tests, builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
-   `.sha256`, and publishes a GitHub Release with generated notes.
+   `.sha256`, and publishes a GitHub Release with generated notes. Its safety rails:
+   - The release **fails** unless the app is signed with the Gnomac certificate (`GNOMAC_REQUIRE_CERT=1` in
+     `scripts/bundle.sh`, then a check that the designated requirement names it). An ad-hoc build would reset every
+     user's camera, microphone, Accessibility and Full Disk Access permissions.
+   - The signing keys are imported only after `cargo build` and `brew install`, and the temporary keychains are
+     deleted at the end even when a step fails. Actions are pinned to commit SHAs.
+   - The `.sha256` is computed after the last change to the DMG (signing and stapling modify it), and the release
+     note says what was actually done (Gnomac certificate, Developer ID, notarized).
+   - The cask update fails if its `version`/`sha256` lines weren't found, and a re-run with nothing to change passes.
 
 3. Changes under `guest/` (setup, session) reach existing machines when the user accepts the "Update the GNOME
    machine" prompt that the new version shows at launch, or presses Repair / Update System. Say what changed for
@@ -26,6 +34,12 @@ Each step is skipped when its secrets are missing.
 | `APPLE_TEAM_ID` | 10-character team ID |
 | `APPLE_APP_PASSWORD` | app-specific password from appleid.apple.com |
 | `TAP_GITHUB_TOKEN` | updates `Casks/gnomac.rb` in `<owner>/homebrew-tap` |
+
+**Switching to Developer ID resets permissions once for every user.** macOS stored each grant against the
+designated requirement of the build the user allowed (the Gnomac Self-Signed leaf certificate). A Developer ID
+build has a different requirement, so on the first launch of that version every user allows the camera,
+microphone, Accessibility and Full Disk Access again. There is no way around it; say so in that release's notes.
+After that, grants survive Developer ID updates the same way.
 
 With the certificate, the app is signed with the hardened runtime (with the camera and microphone entitlements;
 the capture runs in-process); with the Apple ID secrets as well, the DMG is notarized and stapled.

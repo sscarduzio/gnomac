@@ -10,12 +10,18 @@ jobs:
     env:
       HAS_CERT: ${{ secrets.DEVELOPER_ID_CERT_P12 != '' }}
       HAS_TAP: ${{ secrets.TAP_GITHUB_TOKEN != '' }}
+      # SHA-1 of the "Gnomac Self-Signed" certificate (scripts/bundle.sh): users' macOS permissions are tied to it
+      GNOMAC_CERT: 40a76beb10ef20e653551805455b9077487441f2
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      # Actions are pinned to commit SHAs (a moved tag can't run new code with the signing key in reach)
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
       - name: Tag matches Cargo.toml version
         run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
       - run: cargo test --release
+      # Everything that downloads or builds third-party code runs before any key is imported
+      - run: cargo build --release
+      - run: brew install create-dmg
       - name: Import the Gnomac signing key
         env:
           P12: ${{ secrets.GNOMAC_SIGN_P12 }}
@@ -23,13 +29,14 @@ jobs:
         run: |
           test -n "$P12" || { echo "::error::GNOMAC_SIGN_P12 secret missing: users would lose permissions on update"; exit 1; }
           K=$RUNNER_TEMP/gnomac.keychain-db; KP=$(uuidgen)
-          echo "$P12" | base64 --decode > $RUNNER_TEMP/g.p12
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/g.p12"
           security create-keychain -p "$KP" "$K" && security set-keychain-settings -lut 3600 "$K" && security unlock-keychain -p "$KP" "$K"
-          security import $RUNNER_TEMP/g.p12 -k "$K" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/g.p12" -k "$K" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$K" >/dev/null
+          # shellcheck disable=SC2046 # one keychain path per word
           security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
-          rm $RUNNER_TEMP/g.p12
-      - run: scripts/bundle.sh
+          rm "$RUNNER_TEMP/g.p12"
+      - run: GNOMAC_REQUIRE_CERT=1 scripts/bundle.sh
       # Signing and notarization run only when the secrets exist (see docs/releasing.md)
       - name: Import Developer ID certificate
         if: env.HAS_CERT == 'true'
@@ -38,40 +45,55 @@ jobs:
           P12_PASSWORD: ${{ secrets.DEVELOPER_ID_CERT_PASSWORD }}
         run: |
           K=$RUNNER_TEMP/build.keychain-db; KP=$(uuidgen)
-          echo "$P12" | base64 --decode > $RUNNER_TEMP/cert.p12
+          echo "$P12" | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$KP" "$K"
           security set-keychain-settings -lut 3600 "$K"
           security unlock-keychain -p "$KP" "$K"
-          security import $RUNNER_TEMP/cert.p12 -k "$K" -P "$P12_PASSWORD" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/cert.p12" -k "$K" -P "$P12_PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple: -k "$KP" "$K" >/dev/null
+          # shellcheck disable=SC2046 # one keychain path per word
           security list-keychains -d user -s "$K" $(security list-keychains -d user | tr -d '"')
-          echo "SIGN_IDENTITY=$(security find-identity -v -p codesigning "$K" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)" >> $GITHUB_ENV
-          rm $RUNNER_TEMP/cert.p12
+          echo "SIGN_IDENTITY=$(security find-identity -v -p codesigning "$K" | sed -n 's/.*"\(Developer ID Application:.*\)"/\1/p' | head -1)" >> "$GITHUB_ENV"
+          rm "$RUNNER_TEMP/cert.p12"
       - run: scripts/sign.sh app
+      - name: The app is signed by the Gnomac certificate (else every user's permissions reset)
+        if: env.HAS_CERT != 'true'
+        run: grep -q "H\"$GNOMAC_CERT\"" <<<"$(codesign -d -r- dist/Gnomac.app 2>&1)"
       - name: DMG
-        run: brew install create-dmg && DMG_HEADLESS=1 scripts/dmg.sh
+        run: DMG_HEADLESS=1 scripts/dmg.sh
       - name: Notarize DMG
         env:
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
         run: scripts/sign.sh dmg
+      - name: Remove the signing keychains
+        if: always()
+        run: |
+          for k in gnomac build; do security delete-keychain "$RUNNER_TEMP/$k.keychain-db" 2>/dev/null || true; done
       - name: GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTE="Unsigned build: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."
-          [ "$HAS_CERT" = true ] && NOTE="Signed and notarized."
-          gh release create "$GITHUB_REF_NAME" dist/Gnomac-*.dmg dist/Gnomac-*.dmg.sha256 \
+          DMG=$(ls dist/Gnomac-*.dmg)
+          # Say what was actually done to this build
+          if xcrun stapler validate -q "$DMG" 2>/dev/null; then NOTE="Signed with Developer ID and notarized."
+          elif [ -n "${SIGN_IDENTITY:-}" ]; then NOTE="Signed with Developer ID, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."
+          else NOTE="Signed with Gnomac's own certificate, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."; fi
+          gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" \
             --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE"
       - name: Update the Homebrew cask
         if: env.HAS_TAP == 'true'
         env:
           TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
         run: |
-          VER=${GITHUB_REF_NAME#v}; SHA=$(cut -d' ' -f1 dist/Gnomac-$VER.dmg.sha256)
+          VER=${GITHUB_REF_NAME#v}; SHA=$(cut -d' ' -f1 "dist/Gnomac-$VER.dmg.sha256")
           git clone -q "https://x-access-token:$TAP_TOKEN@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" tap
           cd tap
           sed -i '' -e "s/^  version \".*\"/  version \"$VER\"/" -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" Casks/gnomac.rb
+          if ! grep -q "^  version \"$VER\"" Casks/gnomac.rb || ! grep -q "^  sha256 \"$SHA\"" Casks/gnomac.rb; then
+            echo "::error::Casks/gnomac.rb: version/sha256 lines not found"; exit 1
+          fi
+          if git diff --quiet; then echo "cask already at $VER"; exit 0; fi  # a re-run has nothing to commit
           git -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
             commit -qam "gnomac $VER" && git push -q

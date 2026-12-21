@@ -27,9 +27,10 @@ dmg)
   if [ -n "${APPLE_ID:-}" ] && [ -n "${APPLE_TEAM_ID:-}" ] && [ -n "${APPLE_APP_PASSWORD:-}" ]; then
     xcrun notarytool submit "$DMG" --apple-id "$APPLE_ID" --team-id "$APPLE_TEAM_ID" --password "$APPLE_APP_PASSWORD" --wait
     xcrun stapler staple "$DMG"
-    (cd dist && shasum -a 256 "${DMG#dist/}") > "$DMG.sha256"
   else
     echo "sign: no notarization secrets, DMG signed but not notarized"
-  fi ;;
+  fi
+  # after the last change to the DMG (codesign and staple both modify it): the cask uses this
+  (cd dist && shasum -a 256 "${DMG#dist/}") > "$DMG.sha256" ;;
 *) echo "usage: $0 app|dmg" >&2; exit 2 ;;
 esac
