@@ -78,6 +78,7 @@ check_gnome() {
   [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
   cmp -s $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   [ -f ~/.local/share/gnome-shell/lock-warning-shown ] &&
+  ! systemctl is-enabled -q gdm 2>/dev/null &&
   [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
   gs get org.gnome.shell enabled-extensions | grep -q "'$EXT'" &&
   sudo -n cmp -s $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac &&
@@ -93,6 +94,9 @@ apply_gnome() {
   rm -f ~/.local/share/gnome-shell/extensions/libgl-unleak@gnomac  # merged into gnomac@gnomac
   ln -sfn $D/gnome-ext/$EXT ~/.local/share/gnome-shell/extensions/$EXT
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
+  # gdm comes with gnome-shell but GNOME runs as gnomac-session, not through a display manager. While gdm runs, the
+  # Shell sets up its lock screen (unlocking needs gdm's greeter) and deletes lock-warning-shown on every start.
+  sudo -n systemctl mask --now gdm >/dev/null 2>&1
   # The Shell says "Screen Lock disabled" once unless this exists; the lock is off on purpose
   touch ~/.local/share/gnome-shell/lock-warning-shown
   python3 - "$(gs get org.gnome.shell enabled-extensions)" "$EXT" > /tmp/og-ext <<'PY'
