@@ -43,8 +43,11 @@ t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; sky_is light fi
 checks; sky_is light upgraded
 echo "== 2b. the Mac's camera and microphone in Chrome, whose launchers the old Gnomac wrote"; t "$BIN" close; camera "$M"
 echo "== 3. upgrade while it is stopped"; t "$BIN" restore as-old; ok "back to the old one, stopped" within 30 in_state stopped
-$ORB start "$M"; within 60 opened; sleep 5; pick_wallpaper; ok "with a wallpaper of the user's own" picked; sleep 3; t "$BIN" stop; ok "stopped again" within 30 in_state stopped
-t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"; ok "and the wallpaper" picked
+$ORB start "$M"; within 60 opened; sleep 5
+# 0.2.1's Plasma doesn't answer while the Mac is locked
+OWN=1; if [ "$GNOMAC_DESKTOP" = kde ] && screen_locked; then OWN=; skip 2 "a wallpaper of the user's own stays: the Mac's screen is locked, the old Plasma doesn't answer"; fi
+[ -z "$OWN" ] || { pick_wallpaper; ok "with a wallpaper of the user's own" picked; }; sleep 3; t "$BIN" stop; ok "stopped again" within 30 in_state stopped
+t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"; [ -z "$OWN" ] || ok "and the wallpaper" picked
 echo "== 4. other desktop"; O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "an upgraded machine is refused for the other desktop" grep -q 'needs a machine of its own' <<<"$O"
 t "$BIN" restore as-old; $ORB start "$M"
