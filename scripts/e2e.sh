@@ -46,6 +46,7 @@ if [ "$GNOMAC_DESKTOP" = gnome ]; then
   fi
 fi
 echo "== 6. update: a snapshot, then Fedora, Flatpak and setup"
+"$BIN" snapshots | awk '/^pre-update-/{print $1}' | while read -r n; do $ORB snapshot delete "$M" "$n" </dev/null; done  # 5b's
 for n in 20200101-000000 20200102-000000; do $ORB snapshot create "$M" "pre-update-$n" >/dev/null; done
 t "$BIN" update | tail -4
 is "the new snapshot and one older one are kept" "pre-update-20200102-000000 1" "$("$BIN" snapshots | awk '/^pre-update-2020/{o=o $1} /^pre-update-20[3-9]|^pre-update-202[1-9]/{n++} END{print o, n+0}')"
