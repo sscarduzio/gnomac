@@ -26,7 +26,7 @@ echo "== 2. setup again"; ok "second setup: every step already done" again
 echo "== 3. open the desktop"; t "$BIN" open; ok "window open" opened; sleep 8
 echo "== 3b. close + reopen (session must really stop)"; t "$BIN" close; sleep 2; ok "window gone" closed; t "$BIN" open; ok "window back" opened; sleep 8
 winshot "$OUT/shots/$M-$GNOMAC_DESKTOP.png"
-echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
+echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
 echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi
 echo "== 5. machine restart: the desktop autostarts"; B=$(boot_id); t $ORB restart "$M"
 ok "machine really restarted" within 60 rebooted_since "$B"; ok "window back by itself" within 180 opened

@@ -21,7 +21,7 @@ fi
 old() { env -u GNOMAC_SUPPORT_DIR HOME="$H" "$OLD" "$@"; }
 steps() { "$BIN" status | sed -n 's/^setup: \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p'; }
 current() { local d n; read -r d n <<<"$(steps)"; [ -n "$d" ] && [ "$d" = "$n" ]; }
-checks() { { echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"; }
+checks() { { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"; }
 {
 about "upgrade: $GNOMAC_DESKTOP on '$M'"
 echo "from Gnomac $TAG ($(git rev-parse --short "$TAG^{commit}")), binary $(shasum -a 256 "$OLD" | cut -c1-16); settings: $(xargs < "$GNOMAC_SUPPORT_DIR/settings")"

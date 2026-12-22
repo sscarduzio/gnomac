@@ -67,8 +67,10 @@ def diff(x0, y0):
 print(diff(.05, .5), diff(.75, .1)); raise SystemExit(not (diff(.05, .5) > 60 and diff(.75, .1) < 10))
 PY
 }
+if [ -n "${LOCKED:-}" ]; then echo "SKIP keys: Option and Cmd open the launcher: the Mac's screen is locked, Plasma draws nothing [2 checks]"; else
 sleep 1; r "keys: a tap of Option opens the launcher" "opens_launcher 56" "KEY_LEFTALT"
 r "keys: a tap of Cmd (Super) opens the launcher" "opens_launcher 125" "KEY_LEFTMETA"
+fi
 pkill -xu "$(id -u)" dolphin; sleep 1; keys 125+18; sleep 4
 r "keys: Super+E opens Dolphin" "pgrep -xu $(id -u) dolphin" "dolphin pid $(pgrep -xu "$(id -u)" dolphin | head -1)"
 pkill -xu "$(id -u)" dolphin
