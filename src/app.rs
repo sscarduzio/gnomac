@@ -1,21 +1,22 @@
 //! What the GUI and the CLI both do: settings, status, and the machine/window operations.
 use crate::bridge::{self, Kind};
 use crate::orb::{self, Detect, Machine, Orb, Snapshot};
-use crate::provision::Desktop;
-use crate::{image, provision};
+use crate::provision::{Desktop, Recorded};
+use crate::{ax, image, provision};
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
 use std::time::{Duration, Instant};
-
-pub const DEFAULT_MACHINE: &str = "gnome";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// GNOME or KDE Plasma: each has its own machine (switching the desktop switches to its default machine)
+    /// GNOME or KDE Plasma: each has its own machine
     pub desktop: Desktop,
-    pub machine: String,
+    /// each desktop's machine, in the order of provision::DESKTOPS (`machine()` is the current one's)
+    pub machines: [String; 2],
     pub extras: Vec<String>,
-    /// GNOME opens full screen (macOS full screen of OrbStack's window)
+    /// The desktop opens full screen (macOS full screen of OrbStack's window)
     pub immersive: bool,
     /// Linux keyboard layout follows the Mac's (Mac variant of the xkb layout)
     pub keyboard_match: bool,
@@ -23,11 +24,11 @@ pub struct Config {
     pub cmd_capture: bool,
     pub dark: bool,
     pub large_text: bool,
-    /// GNOME starts with the machine (systemd user unit enabled)
+    /// The desktop starts with the machine (systemd user unit enabled)
     pub autostart: bool,
-    /// Launch GNOME when the app opens
+    /// Launch the desktop when the app opens
     pub launch_on_open: bool,
-    /// Bridges the user turned on: resumed whenever GNOME opens (after a logout, reboot or machine stop)
+    /// Bridges the user turned on: resumed whenever the desktop opens (after a logout, reboot or machine stop)
     pub camera: bool,
     pub mic: bool,
     /// Text and images copied on the Mac paste in Linux and back (KDE Plasma)
@@ -40,7 +41,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             desktop: Desktop::Gnome,
-            machine: DEFAULT_MACHINE.into(),
+            machines: provision::DESKTOPS.map(|d| d.default_machine().into()),
             extras: vec![],
             immersive: false,
             keyboard_match: true,
@@ -57,86 +58,131 @@ impl Default for Config {
     }
 }
 
-/// Every on/off setting: (settings-file key, `gnomac set` name, field). GUI switch tags are `act::PREF` + index.
-pub type Pref = (&'static str, &'static str, fn(&mut Config) -> &mut bool);
+/// Every on/off setting: GUI switch tags are `act::PREF` + index.
+pub struct Pref {
+    /// in the settings file
+    pub key: &'static str,
+    /// for `gnomac set`
+    pub cli: &'static str,
+    pub field: fn(&mut Config) -> &mut bool,
+    /// applied inside the machine by prefs.sh, live while the desktop runs
+    pub in_guest: bool,
+}
+const fn pref(key: &'static str, cli: &'static str, in_guest: bool, field: fn(&mut Config) -> &mut bool) -> Pref {
+    Pref { key, cli, field, in_guest }
+}
 pub const PREFS: &[Pref] = &[
-    ("immersive", "immersive", |c| &mut c.immersive),
-    ("keyboard_match", "keyboard", |c| &mut c.keyboard_match),
-    ("cmd_capture", "cmd-capture", |c| &mut c.cmd_capture),
-    ("dark", "dark", |c| &mut c.dark),
-    ("large_text", "large-text", |c| &mut c.large_text),
-    ("autostart", "autostart", |c| &mut c.autostart),
-    ("launch_on_open", "launch-on-open", |c| &mut c.launch_on_open),
-    ("camera", "camera", |c| &mut c.camera),
-    ("mic", "mic", |c| &mut c.mic),
-    ("clipboard", "clipboard", |c| &mut c.clipboard),
-    ("update_check", "update-check", |c| &mut c.update_check),
+    pref("immersive", "immersive", true, |c| &mut c.immersive),
+    pref("keyboard_match", "keyboard", true, |c| &mut c.keyboard_match),
+    pref("cmd_capture", "cmd-capture", false, |c| &mut c.cmd_capture),
+    pref("dark", "dark", true, |c| &mut c.dark),
+    pref("large_text", "large-text", true, |c| &mut c.large_text),
+    pref("autostart", "autostart", true, |c| &mut c.autostart),
+    pref("launch_on_open", "launch-on-open", false, |c| &mut c.launch_on_open),
+    pref("camera", "camera", false, |c| &mut c.camera),
+    pref("mic", "mic", false, |c| &mut c.mic),
+    pref("clipboard", "clipboard", false, |c| &mut c.clipboard),
+    pref("update_check", "update-check", false, |c| &mut c.update_check),
 ];
+
+/// GNOMAC_DESKTOP and GNOMAC_MACHINE: this run's desktop and machine, never saved (tests, second machines).
+#[derive(Default)]
+struct Overrides {
+    desktop: Option<Desktop>,
+    machine: Option<String>,
+}
+
+impl Overrides {
+    fn from_env() -> Self {
+        let var = |k| std::env::var(k).ok();
+        Overrides { desktop: var("GNOMAC_DESKTOP").and_then(|d| Desktop::parse(&d)), machine: var("GNOMAC_MACHINE").filter(|m| valid_machine_name(m)) }
+    }
+    /// The settings as this run sees them.
+    fn over(&self, mut c: Config) -> Config {
+        c.set(self.desktop.unwrap_or(c.desktop), self.machine.as_deref());
+        c
+    }
+    /// What to write for `c`: overridden values stay as they are on disk.
+    fn without(&self, mut c: Config, disk: Config) -> Config {
+        if self.machine.is_some() || self.desktop.is_some() {
+            c.desktop = disk.desktop;
+        }
+        if self.machine.is_some() {
+            c.machines = disk.machines;
+        }
+        c
+    }
+}
 
 impl Config {
     pub fn parse(text: &str) -> Config {
         let mut c = Config::default();
+        // "machine" is the current desktop's (all that Gnomac before 0.2.1 wrote); "machine.<desktop>" each one's
+        let mut current = None;
         for (k, v) in text.lines().filter_map(|l| l.split_once('=')) {
             let (k, v) = (k.trim(), v.trim());
-            let b = v == "1" || v == "true";
-            if let Some(p) = PREFS.iter().find(|p| p.0 == k) {
-                *(p.2)(&mut c) = b;
+            if let Some(p) = PREFS.iter().find(|p| p.key == k) {
+                *(p.field)(&mut c) = v == "1" || v == "true";
             }
             match k {
-                "machine" if valid_machine_name(v) => c.machine = v.into(),
+                "machine" if valid_machine_name(v) => current = Some(v),
                 "desktop" => c.desktop = Desktop::parse(v).unwrap_or(Desktop::Gnome),
                 "extras" => c.extras = v.split(',').map(str::trim).filter(|e| provision::EXTRAS.iter().any(|(id, _)| id == e)).map(String::from).collect(),
-                _ => {}
+                _ => {
+                    if let Some(d) = k.strip_prefix("machine.").and_then(Desktop::parse).filter(|_| valid_machine_name(v)) {
+                        c.machines[d as usize] = v.into();
+                    }
+                }
             }
         }
+        c.set(c.desktop, current);
         c
     }
     pub fn to_text(&self) -> String {
-        let mut c = self.clone();
-        let mut t = format!("desktop={}\nmachine={}\nextras={}\n", self.desktop.id(), self.machine, self.extras.join(","));
-        for p in PREFS {
-            t += &format!("{}={}\n", p.0, if *(p.2)(&mut c) { 1 } else { 0 });
-        }
+        let mut t = format!("desktop={}\nmachine={}\n", self.desktop.id(), self.machine());
+        provision::DESKTOPS.iter().for_each(|d| t += &format!("machine.{}={}\n", d.id(), self.machines[*d as usize]));
+        t += &format!("extras={}\n", self.extras.join(","));
+        PREFS.iter().for_each(|p| t += &format!("{}={}\n", p.key, u8::from(self.get(p.key))));
         t
     }
     pub fn get(&self, key: &str) -> bool {
-        PREFS.iter().find(|p| p.0 == key).is_some_and(|p| *(p.2)(&mut self.clone()))
+        PREFS.iter().find(|p| p.key == key).is_some_and(|p| *(p.field)(&mut self.clone()))
+    }
+    /// The current desktop's machine.
+    pub fn machine(&self) -> &str {
+        &self.machines[self.desktop as usize]
+    }
+    fn set(&mut self, d: Desktop, machine: Option<&str>) {
+        self.desktop = d;
+        if let Some(m) = machine {
+            self.machines[d as usize] = m.into();
+        }
+    }
+    /// Switch to `d` and its machine.
+    pub fn set_desktop(&mut self, d: Desktop) {
+        self.set(d, Overrides::from_env().machine.as_deref());
     }
     fn path() -> PathBuf {
         bridge::support_dir().join("settings")
     }
-    /// GNOMAC_MACHINE and GNOMAC_DESKTOP override the saved machine and desktop (tests).
+    fn saved() -> Config {
+        Config::parse(&std::fs::read_to_string(Self::path()).unwrap_or_default())
+    }
     pub fn load() -> Config {
-        let mut c = Config::parse(&std::fs::read_to_string(Self::path()).unwrap_or_default());
-        if let Some(d) = std::env::var("GNOMAC_DESKTOP").ok().and_then(|d| Desktop::parse(&d)) {
-            c.desktop = d;
-        }
-        if let Some(m) = std::env::var("GNOMAC_MACHINE").ok().filter(|m| valid_machine_name(m)) {
-            c.machine = m;
-        }
-        c
+        Overrides::from_env().over(Self::saved())
     }
-    /// Switch to `d` and its machine (the default name; a desktop's machine is never another desktop's).
-    pub fn set_desktop(&mut self, d: Desktop) {
-        if self.desktop != d {
-            self.desktop = d;
-            self.machine = d.default_machine().into();
-        }
-    }
-    /// Atomic (temp file + rename: the app's poller reads it every few seconds). A GNOMAC_MACHINE override is never
-    /// written: the saved machine stays what it was.
-    pub fn save(&self) -> Result<(), String> {
+    /// Change the saved settings: read again right before writing (the app and `gnomac set` both write them), and
+    /// written atomically (the app's poller reads them every few seconds). Returns the settings now in force.
+    pub fn update(change: impl FnOnce(&mut Config)) -> Result<Config, String> {
+        static WRITING: Mutex<()> = Mutex::new(());
+        let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
         std::fs::create_dir_all(bridge::support_dir()).map_err(|e| e.to_string())?;
-        let mut c = self.clone();
-        let saved = || Config::parse(&std::fs::read_to_string(Self::path()).unwrap_or_default());
-        if std::env::var("GNOMAC_MACHINE").ok().is_some_and(|m| valid_machine_name(&m)) {
-            c.machine = saved().machine;
-        }
-        if std::env::var("GNOMAC_DESKTOP").ok().and_then(|d| Desktop::parse(&d)).is_some() {
-            c.desktop = saved().desktop;
-        }
-        let tmp = Self::path().with_extension("tmp");
-        std::fs::write(&tmp, c.to_text()).and_then(|_| std::fs::rename(&tmp, Self::path())).map_err(|e| e.to_string())
+        let mut c = Self::load();
+        change(&mut c);
+        let text = Overrides::from_env().without(c.clone(), Self::saved()).to_text();
+        let tmp = Self::path().with_extension(format!("tmp{}", std::process::id()));
+        std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, Self::path())).map_err(|e| format!("settings not saved: {e}"))?;
+        Ok(c)
     }
 }
 
@@ -171,21 +217,24 @@ pub fn mac_layout() -> Option<String> {
     id.strip_prefix("com.apple.keylayout.").map(|n| n.replace('-', " - ").replace("  ", " "))
 }
 
-/// Push the preferences into the machine (live if GNOME runs; immersive applies at the next launch).
-pub fn apply_prefs(o: &Orb, cfg: &Config) -> Result<(), String> {
+/// The script that applies the preferences in the machine (prefs.sh with its variables).
+fn prefs_script(cfg: &Config) -> String {
     let b = |x: bool| if x { "1" } else { "0" };
     let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
-    let script = format!(
+    format!(
         "P_FULLSCREEN={} P_DARK={} P_XKB={} P_LARGE_TEXT={} P_AUTOSTART={}\n{}",
-        // KWin's own full screen leaves a see-through title strip: only without the permission open_window uses
-        b(cfg.immersive && !(cfg.desktop == Desktop::Kde && crate::ax::trusted())),
+        b(cfg.immersive && cfg.desktop.fills_screen_itself(ax::trusted())),
         b(cfg.dark),
         provision::shq(xkb),
         b(cfg.large_text),
         b(cfg.autostart),
-        provision::asset(if cfg.desktop == Desktop::Kde { "kde/prefs.sh" } else { "prefs.sh" })
-    );
-    o.script(&cfg.machine, &script, &mut |_| {}).map(drop)
+        provision::asset(cfg.desktop.prefs())
+    )
+}
+
+/// Push the preferences into the running machine (live while the desktop runs; immersive at its next start).
+pub fn apply_prefs(o: &Orb, cfg: &Config) -> Result<(), String> {
+    o.peek(cfg.machine(), &prefs_script(cfg), orb::SLOW).map(drop)
 }
 
 /// "Open Gnomac at login": a LaunchAgent that opens the app bundle.
@@ -225,9 +274,9 @@ pub fn valid_machine_name(n: &str) -> bool {
 /// The GNOME window's title is this + the machine name (set by guest/gnome-session.sh via the patched viewer).
 pub const WINDOW_TITLE: &str = "GNOME — ";
 
-/// The open desktop's window rule (see Desktop::window_rule), for the saved (or overridden) desktop.
-pub fn window_title(machine: &str) -> String {
-    Config::load().desktop.window_rule(machine)
+/// How the open desktop's window is found (see Desktop::window_rule).
+fn window_rule(cfg: &Config) -> String {
+    cfg.desktop.window_rule(cfg.machine())
 }
 
 pub fn mac_home() -> String {
@@ -238,25 +287,25 @@ pub fn log_path() -> PathBuf {
     PathBuf::from(mac_home()).join("Library/Logs/gnomac.log")
 }
 
+/// What the window shows. `None` where a question went unanswered means "unknown", never "no".
 #[derive(Debug, Clone, Default)]
 pub struct Status {
+    /// the machine this is about: dropped when the settings name another one
+    pub about: String,
     pub orb: Option<Detect>,
+    /// None: it doesn't exist, or (with `error`) unknown
     pub machine: Option<Machine>,
-    /// (steps recorded as current, steps selected); None when the machine is not running
-    pub setup: Option<(usize, usize)>,
-    pub window: bool,
-    pub snapshots: Vec<Snapshot>,
-    pub camera: bool,
-    pub mic: bool,
+    /// What setup recorded in the machine. None: not running, or unknown.
+    pub setup: Option<Recorded>,
+    pub window: Option<bool>,
+    pub snapshots: Option<Vec<Snapshot>>,
     pub resources: Option<orb::Resources>,
-    pub gnome_version: Option<String>,
-    /// mutter was updated after the viewer was built: GNOME won't open until Repair rebuilds it
-    pub viewer_stale: bool,
-    /// Gnomac version that last finished setting the machine up (None: before 0.1.7, or never)
-    pub setup_by: Option<String>,
     /// The Mac's keyboard layout name, e.g. "Finnish"
     pub mac_layout: Option<String>,
     pub login_item: bool,
+    /// a setup or update of this machine runs, here or in another Gnomac (the app, or `gnomac` in a terminal)
+    pub locked: bool,
+    /// what could not be asked, and why
     pub error: Option<String>,
 }
 
@@ -268,26 +317,34 @@ impl Status {
         }
     }
     pub fn running(&self) -> bool {
-        self.machine.as_ref().is_some_and(|m| m.state == "running")
+        self.machine.as_ref().is_some_and(Machine::running)
     }
-    pub fn set_up(&self) -> bool {
-        self.setup.is_some_and(|(d, t)| d == t) && !self.viewer_stale // stale viewer: the main button offers Repair
+    pub fn open(&self) -> bool {
+        self.window == Some(true)
+    }
+    /// OrbStack didn't say whether the machine exists.
+    pub fn unknown(&self) -> bool {
+        self.machine.is_none() && self.error.is_some()
+    }
+    pub fn viewer_stale(&self) -> bool {
+        self.setup.as_ref().is_some_and(|r| r.viewer_stale)
     }
 }
 
-/// Gather everything shown in the window. Never starts a stopped machine (`orb -m` would). `probe`: also look
-/// inside a running machine (setup steps, GNOME version); off while an action runs.
+/// Gather everything shown in the window. Never starts a stopped machine. `probe`: also look inside a running machine
+/// (setup steps, the desktop's version); off while an action runs.
 pub fn status(cfg: &Config, probe: bool) -> Status {
+    let m = cfg.machine();
     let mut s = Status {
+        about: m.into(),
         orb: Some(orb::detect()),
-        camera: bridge::running(Kind::Camera),
-        mic: bridge::running(Kind::Mic),
         mac_layout: mac_layout(),
         login_item: login_item(),
+        locked: setup_running(m),
         ..Default::default()
     };
     let Some(o) = s.orb() else { return s };
-    match o.machine(&cfg.machine) {
+    match o.machine(m) {
         Ok(m) => s.machine = m,
         Err(e) => {
             s.error = Some(e);
@@ -295,39 +352,66 @@ pub fn status(cfg: &Config, probe: bool) -> Status {
         }
     }
     if s.machine.is_none() {
+        s.window = Some(false);
         return s;
     }
-    s.snapshots = o.snapshots(&cfg.machine).unwrap_or_default();
-    s.resources = o.resources(&cfg.machine).ok();
-    // Checked again right before going in: a machine stopped since the listing above would be booted by `orbctl run`.
-    if s.running() {
-        if probe
-            && o.machine(&cfg.machine).ok().flatten().is_some_and(|m| m.state == "running")
-            && let Ok(r) = provision::recorded_done(&o, &cfg.machine, cfg.desktop, &cfg.extras)
-        {
-            s.setup = Some((r.done, r.total));
-            (s.gnome_version, s.viewer_stale, s.setup_by) = (r.gnome, r.viewer_stale, r.by);
-        }
-        s.window = find_window(&o, &cfg.machine).is_some();
+    let mut keep = |e: String| s.error = Some(e);
+    s.snapshots = o.snapshots(m).map_err(&mut keep).ok();
+    s.resources = o.resources(m).map_err(&mut keep).ok();
+    if !s.machine.as_ref().is_some_and(Machine::running) {
+        s.window = Some(false);
+        return s;
+    }
+    s.window = find_window(&o, cfg).map(|w| w.is_some()).map_err(&mut keep).ok();
+    if probe && !s.locked {
+        s.setup = provision::recorded(&o, m, cfg.desktop, &cfg.extras).map_err(&mut keep).ok();
     }
     s
 }
 
-/// Only our titled window counts: the stock viewer's "Mutter Development Kit" could be another machine's.
-pub fn find_window(o: &Orb, machine: &str) -> Option<u64> {
-    o.window_ids(&window_title(machine)).ok()?.into_iter().next()
+/// The open desktop's window id. Only our titled window counts: the stock viewer's "Mutter Development Kit" could be
+/// another machine's.
+pub fn find_window(o: &Orb, cfg: &Config) -> Result<Option<u64>, String> {
+    Ok(o.window_ids(&window_rule(cfg))?.into_iter().next())
+}
+
+fn lock_file(machine: &str) -> PathBuf {
+    bridge::support_dir().join(format!("setup-{machine}.lock"))
+}
+
+/// Held while a machine is set up or updated, by the app or `gnomac` in a terminal: the other one waits its turn.
+fn lock_setup(machine: &str) -> Result<std::fs::File, String> {
+    std::fs::create_dir_all(bridge::support_dir()).map_err(|e| e.to_string())?;
+    let f = std::fs::File::create(lock_file(machine)).map_err(|e| e.to_string())?;
+    for _ in 0..10 {
+        if f.try_lock().is_ok() {
+            return Ok(f);
+        }
+        std::thread::sleep(Duration::from_millis(100)); // maybe only setup_running looking
+    }
+    Err(format!("another Gnomac is setting up or updating '{machine}': wait until it is done"))
+}
+
+pub fn setup_running(machine: &str) -> bool {
+    std::fs::File::open(lock_file(machine)).is_ok_and(|f| matches!(f.try_lock_shared(), Err(std::fs::TryLockError::WouldBlock)))
 }
 
 /// Create the machine if needed, then provision it. `on` gets progress events.
-pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<(), String> {
+pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<provision::Done, String> {
+    let _held = lock_setup(cfg.machine())?;
+    setup_locked(o, cfg, on)
+}
+
+fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<provision::Done, String> {
+    let machine = cfg.machine();
     // A machine still being created (by another click, or an interrupted run) finishes on OrbStack's side.
     let deadline = Instant::now() + Duration::from_secs(600);
-    while o.machine(&cfg.machine)?.is_some_and(|m| m.state == "creating") && Instant::now() < deadline {
+    while o.machine(machine)?.is_some_and(|m| m.state == "creating") && Instant::now() < deadline {
         std::thread::sleep(Duration::from_secs(2));
     }
-    match o.machine(&cfg.machine)? {
+    match o.machine(machine)? {
         None => {
-            image::new_machine(o, &cfg.machine, &mut |l| on(provision::Event::Line(l)))?;
+            image::new_machine(o, machine, &mut |l| on(provision::Event::Line(l)))?;
         }
         Some(m) if m.distro != "fedora" => return Err(format!("machine '{}' exists but is {} {}, not Fedora", m.name, m.distro, m.version)),
         Some(m) if !image::TESTED.contains(&m.version.as_str()) => {
@@ -338,56 +422,69 @@ pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
                 image::TESTED.join(", ")
             ));
         }
-        Some(m) if m.state != "running" => {
-            o.run(&["start", &cfg.machine])?;
+        Some(m) if !m.running() => {
+            o.run(&["start", machine])?;
         }
         Some(_) => {}
     }
-    provision::run(o, &cfg.machine, cfg.desktop, &mac_home(), &cfg.extras, on)?;
-    apply_prefs(o, cfg)
+    let done = provision::run(o, machine, cfg.desktop, &mac_home(), &cfg.extras, on)?;
+    apply_prefs(o, cfg)?;
+    Ok(done)
 }
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
-/// A stopped machine is left stopped (`orbctl run` would boot it): the setting is saved and its unit follows at the
-/// next open_window.
-pub fn set_bridge(o: &Orb, cfg: &mut Config, kind: Kind, on: bool) -> Result<(), String> {
-    if o.machine(&cfg.machine)?.is_some_and(|m| m.state == "running") {
-        bridge::guest(o, &cfg.machine, kind, on)?;
+/// A stopped machine is left stopped: the setting is saved and its unit follows at the next open_window.
+pub fn set_bridge(o: &Orb, cfg: &Config, kind: Kind, on: bool) -> Result<(), String> {
+    if o.running(cfg.machine())? {
+        bridge::guest(o, cfg.machine(), kind, on)?;
     }
-    match kind {
-        Kind::Camera => cfg.camera = on,
-        Kind::Mic => cfg.mic = on,
-    }
-    cfg.save()
+    Config::update(|c| {
+        *match kind {
+            Kind::Camera => &mut c.camera,
+            Kind::Mic => &mut c.mic,
+        } = on
+    })
+    .map(drop)
 }
 
-/// Capture exactly the bridges the saved setting has on, while the machine runs. Called by the app's poller.
-pub fn reconcile_bridges(machine_running: bool) {
-    let c = Config::load();
-    for (k, on) in [(Kind::Camera, c.camera), (Kind::Mic, c.mic)] {
-        match (on && machine_running, bridge::running(k)) {
-            (true, false) => bridge::capture(&c.machine, k),
-            (false, true) => bridge::pause(k),
-            _ => {}
+/// Capture exactly the bridges the saved setting has on, into the current machine, while it runs. Called by the app's
+/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started.
+pub fn reconcile_bridges(cfg: &Config, machine_running: bool, busy: bool) {
+    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic)] {
+        let want = on && machine_running;
+        let current = bridge::capturing(k);
+        if current.as_deref().is_some_and(|m| !want || m != cfg.machine() || bridge::state(k) == bridge::State::Refused) {
+            bridge::pause(k);
+        }
+        if want && !busy && bridge::capturing(k).is_none() {
+            bridge::capture(cfg.machine(), k);
         }
     }
 }
 
-pub fn stop_machine(o: &Orb, machine: &str) -> Result<(), String> {
+fn pause_bridges() {
     [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
+}
+
+pub fn stop_machine(o: &Orb, machine: &str) -> Result<(), String> {
+    pause_bridges();
     o.run(&["stop", machine]).map(drop)
 }
 
-pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
-    if !o.machine(machine)?.is_some_and(|m| m.state == "running") {
+pub fn open_window(o: &Orb, cfg: &Config) -> Result<(), String> {
+    let machine = cfg.machine();
+    if !o.running(machine)? {
         o.run(&["start", machine])?;
     }
-    let cfg = Config { machine: machine.into(), ..Config::load() };
+    provision::refuse_other_desktop(o, machine, cfg.desktop)?;
     let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {}\n", if on { "enable" } else { "disable" }, k.unit());
-    let viewer = if cfg.desktop == Desktop::Gnome { provision::viewer_current() } else { "true".into() };
+    let viewer = if cfg.desktop.has_viewer() { provision::viewer_current() } else { "true".into() };
+    // Before the desktop starts: OrbStack's environment, the preferences (changed while the machine was stopped or
+    // the other desktop was selected) and the bridges.
     let start = format!(
-        "{viewer} || {{ echo VIEWER_STALE; exit 0; }}\nuserbus\nsystemctl --user is-active -q gnomac-session || session_env\n{}{}systemctl --user start gnomac-session",
-        unit(cfg.camera, Kind::Camera), // bridges set while the machine was stopped
+        "{viewer} || {{ echo VIEWER_STALE; exit 0; }}\nuserbus\nsystemctl --user is-active -q gnomac-session || {{ session_env\n(set +e; trap - ERR\n{}\n)\n}}\n{}{}systemctl --user start gnomac-session",
+        prefs_script(cfg),
+        unit(cfg.camera, Kind::Camera),
         unit(cfg.mic, Kind::Mic)
     );
     let out = o.script(machine, &provision::step_script(&start, &mac_home()), &mut |_| {})?;
@@ -396,12 +493,12 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     }
     let deadline = Instant::now() + Duration::from_secs(90);
     loop {
-        if let Some(id) = find_window(o, machine) {
+        if let Ok(Some(id)) = find_window(o, cfg) {
             o.run(&["apps", "show", &id.to_string()])?;
-            // Immersive: the viewer opens maximized; real full screen when Gnomac may do it
-            if cfg.immersive && crate::ax::trusted() {
+            // Immersive: the window opens maximized; real full screen when Gnomac may do it
+            if cfg.immersive && ax::trusted() {
                 std::thread::sleep(Duration::from_millis(500));
-                let _ = crate::ax::fullscreen(&window_title(machine), Some(true));
+                let _ = ax::fullscreen(&window_rule(cfg), Some(true));
             }
             return Ok(());
         }
@@ -415,57 +512,77 @@ pub fn open_window(o: &Orb, machine: &str) -> Result<(), String> {
     }
 }
 
+// rpm -q fails when one of the packages isn't installed: each desktop has only its own
 const UPDATE_SCRIPT: &str = r#"set -euo pipefail
-pk() { rpm -q gnome-shell mutter mutter-devkit kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null | sort; }
+pk() { { rpm -q gnome-shell mutter mutter-devkit kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null || true; } | sort; }
 # GNOME Software's offline updates need a reboot through a session manager that --devkit doesn't have.
 sudo -n dnf5 offline clean >/dev/null 2>&1 || true
 B=$(pk)
 sudo -n dnf upgrade --refresh -y
-flatpak update -y --noninteractive
+flatpak update -y --noninteractive || echo GNOMAC_FLATPAK_FAILED
 [ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
 "#;
 
-/// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to Fedora 45), after a
-/// `pre-update-*` snapshot (the last 2 are kept), then rerun setup so the viewer and Flatpak's GPU driver follow.
-/// Returns a note for the user when GNOME must restart to use the new shell, mutter or Mesa.
+/// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to the next Fedora), after a
+/// `pre-update-*` snapshot, then rerun setup so the viewer and Flatpak's GPU driver follow. Once that worked, only
+/// the last 2 of those snapshots are kept. Returns what the user should know.
 pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
-    let name = format!("pre-update-{}", stamp());
-    o.run(&["snapshot", "create", &cfg.machine, &name])?;
-    let mut old: Vec<String> = o.snapshots(&cfg.machine)?.into_iter().map(|s| s.name).filter(|n| n.starts_with("pre-update-")).collect();
-    old.sort();
-    for n in &old[..old.len().saturating_sub(2)] {
-        o.run(&["snapshot", "delete", &cfg.machine, n])?;
+    let machine = cfg.machine();
+    let _held = lock_setup(machine)?;
+    if o.running(machine)? {
+        provision::refuse_other_desktop(o, machine, cfg.desktop)?;
     }
+    let name = format!("pre-update-{}", stamp());
+    o.run(&["snapshot", "create", machine, &name])?;
     on(provision::Event::Line(&format!("snapshot {name}")));
-    let out = o.script(&cfg.machine, UPDATE_SCRIPT, &mut |l| on(provision::Event::Line(l)))?;
-    setup(o, cfg, on).map_err(|e| {
-        format!("{e}\nThe machine was saved as snapshot '{name}' before the update: if the desktop no longer opens, restore it (Machine > Snapshots, or `gnomac restore {name}`).")
-    })?;
-    Ok(if out.contains("GNOMAC_SHELL_CHANGED") && find_window(o, &cfg.machine).is_some() {
-        "Updated. The desktop or Mesa changed: close and reopen it to use them.".into()
-    } else {
-        "Updated.".into()
-    })
+    let hint = |e: String| {
+        format!(
+            "{e}\nThe machine was saved as snapshot '{name}' before the update: if the desktop no longer opens, restore it (Machine > Snapshots, or `gnomac restore {name}`)."
+        )
+    };
+    let out = o.script(machine, UPDATE_SCRIPT, &mut |l| on(provision::Event::Line(l))).map_err(hint)?;
+    let done = setup_locked(o, cfg, on).map_err(hint)?;
+    for n in old_updates(o.snapshots(machine).unwrap_or_default().into_iter().map(|s| s.name).collect()) {
+        if let Err(e) = o.run(&["snapshot", "delete", machine, &n]) {
+            on(provision::Event::Line(&format!("snapshot {n} not deleted: {e}")));
+        }
+    }
+    let mut note = vec!["Updated.".to_string()];
+    if out.contains("GNOMAC_FLATPAK_FAILED") {
+        note.push("Some Flatpak apps could not be updated (details in the log).".into());
+    }
+    note.extend(done.warning);
+    if out.contains("GNOMAC_SHELL_CHANGED") && matches!(find_window(o, cfg), Ok(Some(_))) {
+        note.push("The desktop or Mesa changed: close and reopen it to use them.".into());
+    }
+    Ok(note.join(" "))
 }
 
-/// Switch the open GNOME window in or out of macOS full screen, live (the viewer toggles on SIGUSR1).
-/// Real macOS full screen through Accessibility (OrbStack's own full screen leaves a see-through title strip).
-/// Without the Accessibility permission the caller explains how to do it by hand.
-pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
-    let id = find_window(o, machine).ok_or("The desktop is not open")?;
-    if !crate::ax::trusted() {
+/// The pre-update snapshots to delete: all but the last 2.
+fn old_updates(mut names: Vec<String>) -> Vec<String> {
+    names.retain(|n| n.starts_with("pre-update-"));
+    names.sort();
+    names.truncate(names.len().saturating_sub(2));
+    names
+}
+
+/// Switch the open desktop's window in or out of macOS full screen, live, through Accessibility (OrbStack's own full
+/// screen leaves a see-through title strip). Without that permission the caller explains how to do it by hand.
+pub fn toggle_fullscreen(o: &Orb, cfg: &Config) -> Result<(), String> {
+    let id = find_window(o, cfg)?.ok_or("The desktop is not open")?;
+    if !ax::trusted() {
         return Err(NEEDS_AX.into());
     }
-    let title = window_title(machine);
-    if let Ok(()) = crate::ax::fullscreen(&title, None) {
+    let rule = window_rule(cfg);
+    if let Ok(()) = ax::fullscreen(&rule, None) {
         return Ok(());
     }
-    // Accessibility only sees windows on the current Space: bring GNOME's Space up, then try again.
+    // Accessibility only sees windows on the current Space: bring the desktop's Space up, then try again.
     o.run(&["apps", "show", &id.to_string()])?;
     let mut r = Err(String::new());
     for _ in 0..10 {
         std::thread::sleep(Duration::from_millis(300));
-        r = crate::ax::fullscreen(&title, None);
+        r = ax::fullscreen(&rule, None);
         if r.is_ok() {
             break;
         }
@@ -475,8 +592,12 @@ pub fn toggle_fullscreen(o: &Orb, machine: &str) -> Result<(), String> {
 
 pub const NEEDS_AX: &str = "needs-accessibility";
 
-pub fn close_window(o: &Orb, machine: &str) -> Result<(), String> {
-    o.script(machine, "systemctl --user stop gnomac-session", &mut |_| {}).map(drop)
+/// End the desktop's session. On a stopped machine there is none: nothing to do.
+pub fn close_window(o: &Orb, cfg: &Config) -> Result<(), String> {
+    if !o.running(cfg.machine())? {
+        return Ok(());
+    }
+    o.peek(cfg.machine(), "systemctl --user stop gnomac-session", orb::SLOW).map(drop)
 }
 
 pub fn backup_dir() -> PathBuf {
@@ -492,9 +613,19 @@ pub fn export(o: &Orb, machine: &str) -> Result<PathBuf, String> {
     Ok(file)
 }
 
+/// Put a snapshot back; the machine is stopped afterwards.
+pub fn restore(o: &Orb, machine: &str, snapshot: &str) -> Result<(), String> {
+    pause_bridges();
+    bridge::forget_token(machine); // the snapshot may hold an older one
+    o.run(&["snapshot", "restore", "-f", machine, snapshot]).map(drop)
+}
+
 pub fn delete(o: &Orb, machine: &str) -> Result<(), String> {
-    [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause);
-    o.run(&["delete", "-f", machine]).map(drop)
+    pause_bridges();
+    bridge::forget_token(machine); // a new machine with this name makes its own
+    o.run(&["delete", "-f", machine])?;
+    let _ = std::fs::remove_file(lock_file(machine));
+    Ok(())
 }
 
 pub const RELEASES: &str = "https://github.com/sscarduzio/gnomac/releases/latest";
@@ -505,28 +636,41 @@ pub fn newer(latest: &str, current: &str) -> bool {
     v(latest) > v(current)
 }
 
-/// The newest release's version if it is newer than this app. Asks GitHub at most once a day (an anonymous GET of
-/// the public releases API, nothing about the user sent); the answer is cached in the support dir.
+/// The newest release's version if it is newer than this app, from the last answer; asks GitHub again when that is a
+/// day old (after a failure: an hour), on its own thread. An anonymous GET of the public releases API, nothing about
+/// the user sent.
 pub fn available_update() -> Option<String> {
+    static ASKED: AtomicU64 = AtomicU64::new(0); // this run's last try, in case the answer can't be written
     let cache = bridge::support_dir().join("latest-release");
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).ok()?.as_secs();
-    let cached = std::fs::read_to_string(&cache).unwrap_or_default();
-    let (at, tag) = cached.split_once(' ').map(|(a, t)| (a.parse::<u64>().unwrap_or(0), t.trim().to_string())).unwrap_or_default();
-    let tag = if now.saturating_sub(at) < 86_400 {
-        tag
-    } else {
-        let out = crate::orb::output_within(
-            Command::new("/usr/bin/curl").args(["-fsS", "--max-time", "15", "https://api.github.com/repos/sscarduzio/gnomac/releases/latest"]),
-            Duration::from_secs(20),
-        )
-        .ok()
-        .filter(|o| o.status.success())?;
-        let json = String::from_utf8_lossy(&out.stdout);
-        let t = json.split("\"tag_name\"").nth(1)?.split('"').nth(1)?.to_string();
-        let _ = std::fs::write(&cache, format!("{now} {t}\n"));
-        t
-    };
+    let (at, tag) = parse_release_cache(&std::fs::read_to_string(&cache).unwrap_or_default());
+    if now.saturating_sub(at) >= DAY && now.saturating_sub(ASKED.load(SeqCst)) >= RETRY {
+        ASKED.store(now, SeqCst);
+        let old = tag.clone();
+        std::thread::spawn(move || {
+            let line = match latest_release() {
+                Some(t) => format!("{now} {t}\n"),
+                None => format!("{} {old}\n", now - DAY + RETRY), // due again in an hour
+            };
+            let _ = std::fs::write(&cache, line);
+        });
+    }
     newer(&tag, env!("CARGO_PKG_VERSION")).then(|| tag.trim_start_matches('v').to_string())
+}
+
+const DAY: u64 = 86_400;
+const RETRY: u64 = 3_600;
+
+/// "<when asked, epoch seconds> <tag>"
+fn parse_release_cache(text: &str) -> (u64, String) {
+    text.split_once(' ').map(|(a, t)| (a.parse().unwrap_or(0), t.trim().to_string())).unwrap_or_default()
+}
+
+fn latest_release() -> Option<String> {
+    let mut curl = Command::new("/usr/bin/curl");
+    curl.args(["-fsS", "--max-time", "15", "https://api.github.com/repos/sscarduzio/gnomac/releases/latest"]);
+    let out = orb::output_within(&mut curl, Duration::from_secs(20)).ok().filter(|o| o.status.success())?;
+    String::from_utf8_lossy(&out.stdout).split("\"tag_name\"").nth(1)?.split('"').nth(1).map(String::from)
 }
 
 /// `open` with these arguments (a path, a URL, `-R <path>`, ...). Errors are ignored: nothing to do about them.
@@ -568,7 +712,7 @@ mod tests {
         assert_eq!(
             c,
             Config {
-                machine: "desk-2".into(),
+                machines: ["desk-2".into(), "gnomac-kde".into()],
                 extras: vec!["chrome".into(), "t3code".into()],
                 immersive: true,
                 keyboard_match: false,
@@ -577,8 +721,79 @@ mod tests {
             }
         );
         assert_eq!(Config::parse(&c.to_text()), c);
-        assert_eq!(Config::parse("").machine, DEFAULT_MACHINE);
-        assert_eq!(Config::parse("machine=rm -rf /").machine, DEFAULT_MACHINE);
+        assert_eq!(Config::parse("").machine(), "gnome");
+        assert_eq!(Config::parse("machine=rm -rf /").machine(), "gnome");
+    }
+
+    #[test]
+    fn each_desktop_keeps_its_machine() {
+        // a 0.2.0 file: "machine" is the current desktop's
+        let mut c = Config::parse("machine=plasma-1\ndesktop=kde\n");
+        assert_eq!((c.machine(), c.machines[0].as_str()), ("plasma-1", "gnome"));
+        // GNOME -> KDE -> GNOME with a custom name, through the file
+        let mut g = Config::parse("machine=desk\n");
+        g.set(Desktop::Kde, None);
+        assert_eq!(g.machine(), "gnomac-kde");
+        g = Config::parse(&g.to_text());
+        g.set(Desktop::Gnome, None);
+        assert_eq!(g.machine(), "desk");
+        c.set(Desktop::Kde, Some("x"));
+        assert_eq!(Config::parse(&c.to_text()), c);
+    }
+
+    #[test]
+    fn overrides_are_used_but_not_saved() {
+        let disk = || Config::parse("machine=desk\n");
+        let env = |d: Option<&str>, m: Option<&str>| Overrides { desktop: d.and_then(Desktop::parse), machine: m.map(String::from) };
+        // the desktop alone: its own machine, not the saved GNOME one
+        let e = env(Some("kde"), None);
+        let mut c = e.over(disk());
+        assert_eq!((c.desktop, c.machine()), (Desktop::Kde, "gnomac-kde"));
+        c.dark = true;
+        let w = e.without(c, disk());
+        assert_eq!((w.desktop, w.machine(), w.dark), (Desktop::Gnome, "desk", true));
+        // GNOMAC_MACHINE=x gnomac setup --desktop kde: x runs Plasma, the saved pairing stays
+        let e = env(None, Some("x"));
+        let mut c = e.over(disk());
+        assert_eq!((c.desktop, c.machine()), (Desktop::Gnome, "x"));
+        c.set(Desktop::Kde, e.machine.as_deref());
+        assert_eq!((c.desktop, c.machine()), (Desktop::Kde, "x"));
+        assert_eq!(e.without(c, disk()), disk());
+    }
+
+    #[test]
+    fn update_script_survives_the_other_desktop_s_packages_missing() {
+        // rpm -q as on a GNOME machine: prints what is installed, fails for the rest
+        let stub = "rpm() { echo gnome-shell-51; return 1; }; sudo() { echo \"$2 $3\"; }; flatpak() { false; }\n";
+        let out = Command::new("bash").arg("-c").arg(format!("{stub}{UPDATE_SCRIPT}")).output().unwrap();
+        let text = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && text.contains("dnf upgrade") && text.contains("GNOMAC_FLATPAK_FAILED"), "{text}");
+        assert!(!text.contains("GNOMAC_SHELL_CHANGED"));
+    }
+
+    #[test]
+    fn keeps_the_last_two_update_snapshots() {
+        let names = ["pre-update-3", "mine", "pre-update-1", "pre-update-2"].map(String::from).to_vec();
+        assert_eq!(old_updates(names), ["pre-update-1"]);
+        assert!(old_updates(vec!["pre-update-1".into(), "mine".into()]).is_empty());
+    }
+
+    #[test]
+    fn one_setup_at_a_time() {
+        let m = format!("lock-test-{}", std::process::id());
+        assert!(!setup_running(&m));
+        let held = lock_setup(&m).unwrap();
+        assert!(setup_running(&m) && lock_setup(&m).is_err());
+        drop(held);
+        assert!(!setup_running(&m) && lock_setup(&m).is_ok());
+        let _ = std::fs::remove_file(lock_file(&m));
+    }
+
+    #[test]
+    fn preference_scripts_parse() {
+        for d in provision::DESKTOPS {
+            assert!(provision::bash_syntax_ok(&prefs_script(&Config { desktop: d, ..Config::default() })));
+        }
     }
 
     #[test]

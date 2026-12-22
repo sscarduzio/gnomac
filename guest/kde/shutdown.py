@@ -21,7 +21,7 @@ def real_logout(bus):
     p = subprocess.Popen(['/usr/bin/plasma-shutdown'])
     for _ in range(50):
         try:
-            bus.call_sync(NAME, '/Shutdown', NAME, 'logout', None, None, 0, -1, None)
+            bus.call_sync(NAME, '/Shutdown', NAME, 'logout', None, None, Gio.DBusCallFlags.NO_AUTO_START, -1, None)
             break
         except GLib.Error:
             time.sleep(0.1)

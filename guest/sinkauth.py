@@ -1,24 +1,70 @@
-# Shared by the Mac bridges' guest services (key-sink, cam-sink, mic-sink). Their ports are reachable from every
-# OrbStack machine and container, so a client must first send the token from ~/.config/gnomac/bridge.token (0600,
+# Shared by the Mac bridges' guest services (key-sink, clip-sink, cam-sink, mic-sink). Their ports are reachable from
+# every OrbStack machine and container, so a client must first send the token from ~/.config/gnomac/bridge.token (0600,
 # created once; Gnomac reads it through `orbctl run`), as one line within 5 s. The service's handler answers
 # "ok\n" (ack()) once it can take input: clients count as connected only after that. A newly authenticated
 # client replaces the current one (a stale connection from a Mac app that went to sleep must not hold the slot).
-# Wrong tokens are dropped without an answer.
-import os, secrets, socket, threading
+# Wrong tokens are dropped without an answer. Also here: what several sinks ask about the desktop.
+import fcntl, os, re, secrets, socket, subprocess, threading
 
 TOKEN_PATH = os.path.expanduser('~/.config/gnomac/bridge.token')
 
 
 def token():
-    os.makedirs(os.path.dirname(TOKEN_PATH), exist_ok=True)
+    """The machine's token, made by the first service that needs it (they start together: one at a time), and made
+    again if the file is empty (a disk that was full): an empty token would let anyone in."""
+    folder = os.path.dirname(TOKEN_PATH)
+    os.makedirs(folder, exist_ok=True)
+    with open(TOKEN_PATH + '.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(TOKEN_PATH) as f:
+                t = f.read().strip()
+        except FileNotFoundError:
+            t = ''
+        if not t:
+            t, tmp = secrets.token_hex(16), TOKEN_PATH + '.new'
+            with open(os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as f:
+                f.write(t)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp, TOKEN_PATH)
+    return t
+
+
+def desktop():
+    """'gnome' or 'kde': the machine's marker, written by setup."""
     try:
-        fd = os.open(TOKEN_PATH, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        os.write(fd, secrets.token_hex(16).encode())
-        os.close(fd)
-    except FileExistsError:
-        pass
-    with open(TOKEN_PATH) as f:
-        return f.read().strip()
+        with open(os.path.expanduser('~/.config/gnomac/desktop')) as f:
+            return f.read().strip() or 'gnome'
+    except FileNotFoundError:
+        return 'gnome'
+
+
+def pid_of(name):
+    """The user's process with this exact name, or None."""
+    out = subprocess.run(['pgrep', '-xu', str(os.getuid()), name], capture_output=True, text=True).stdout.split()
+    return int(out[0]) if out else None
+
+
+def plasma_env():
+    """Environment for a Wayland client of the running Plasma session (its startup puts the socket's name in the user
+    manager's environment)."""
+    out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True).stdout
+    m = re.search(r'^WAYLAND_DISPLAY=(\S+)$', out, re.M)
+    if not m or not pid_of('plasmashell'):
+        raise RuntimeError('Plasma is not running')
+    return dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
+
+
+def in_use(node):
+    """Does an app take what this PipeWire node offers? (any link from its output ports to a consumer)"""
+    out, cur = subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True).stdout, ''
+    for line in out.splitlines():
+        if not line.startswith(' '):
+            cur = line
+        elif '|->' in line and cur.startswith(node + ':'):
+            return True
+    return False
 
 
 def ack(conn):

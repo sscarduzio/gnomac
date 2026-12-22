@@ -182,10 +182,10 @@ pub fn preflight(o: &Orb, machine: &str) -> Result<(), String> {
     let out =
         o.script(machine, "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING", &mut |_| {})?;
     if out.contains("MISSING") {
-        return Err("Google Chrome isn't installed in GNOME: turn it on in Apps first".into());
+        return Err("Google Chrome isn't installed in Linux: turn it on in Apps first".into());
     }
     if out.contains("RUNNING") {
-        return Err("Chrome is open in GNOME: quit it there, then import again".into());
+        return Err("Chrome is open in Linux: quit it there, then import again".into());
     }
     let mac = Command::new("/usr/bin/defaults")
         .args(["read", "/Applications/Google Chrome.app/Contents/Info", "CFBundleShortVersionString"])

@@ -3,6 +3,7 @@ use serde_json::Value;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 use std::process::{Command, Output, Stdio};
+use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
 /// 2.3.0 added GPU (Venus) and GUI (Wayland) support for machines.
@@ -57,7 +58,7 @@ pub fn detect_orb() -> Option<Orb> {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machine {
     pub name: String,
     pub state: String,
@@ -66,6 +67,12 @@ pub struct Machine {
     pub disk_bytes: u64,
     pub user: String,
     pub ip4: String,
+}
+
+impl Machine {
+    pub fn running(&self) -> bool {
+        self.state == "running"
+    }
 }
 
 pub fn parse_machines(json: &str) -> Result<Vec<Machine>, String> {
@@ -111,19 +118,24 @@ pub fn parse_snapshots(json: &str) -> Result<Vec<Snapshot>, String> {
         .collect())
 }
 
-/// Window ids from `orbctl apps list --format json` whose title matches exactly.
-pub fn parse_window_ids(json: &str, title: &str) -> Result<Vec<u64>, String> {
+/// Windows from `orbctl apps list --format json` whose title matches `rule` (see Desktop::window_rule). After
+/// `orb rename` the title keeps the machine's old name until the desktop restarts: a lone Gnomac window named after a
+/// machine that no longer exists is still ours. `machines` (asked only then) lists the existing ones.
+pub fn parse_window_ids(json: &str, rule: &str, machines: impl FnOnce() -> Result<Vec<String>, String>) -> Result<Vec<u64>, String> {
     let v: Value = serde_json::from_str(json).map_err(|e| format!("orbctl apps list: {e}"))?;
     let wins = v["windows"].as_array().map(Vec::as_slice).unwrap_or_default();
-    let ids = |f: &dyn Fn(&str) -> bool| -> Vec<u64> { wins.iter().filter(|w| w["title"].as_str().is_some_and(f)).filter_map(|w| w["id"].as_u64()).collect() };
-    let exact = ids(&|t| crate::provision::title_matches(title, t));
-    if !exact.is_empty() {
-        return Ok(exact);
-    }
-    // After `orb rename` the title keeps the old name until GNOME restarts: a lone Gnomac window is still ours.
-    let prefix = title.split_once(" — ").map_or(title, |(p, _)| p).to_string() + " — ";
-    let any = ids(&|t| t.starts_with(&prefix));
-    Ok(if any.len() == 1 { any } else { vec![] })
+    let named = |f: &dyn Fn(&str) -> bool| -> Vec<(u64, &str)> {
+        wins.iter().filter_map(|w| Some((w["id"].as_u64()?, w["title"].as_str()?))).filter(|(_, t)| f(t)).collect()
+    };
+    let ours = named(&|t| crate::provision::title_matches(rule, t));
+    let Some((prefix, _)) = rule.split_once(" — ").filter(|_| ours.is_empty()) else {
+        return Ok(ours.into_iter().map(|w| w.0).collect());
+    };
+    let prefix = format!("{prefix} — ");
+    Ok(match named(&|t| t.starts_with(&prefix)).as_slice() {
+        [(id, t)] if !machines()?.iter().any(|m| m == &t[prefix.len()..]) => vec![*id],
+        _ => vec![],
+    })
 }
 
 /// Binary units, like the Resources page (GiB).
@@ -172,11 +184,15 @@ pub struct Orb {
     pub bin: PathBuf,
 }
 
+/// Limits for `Orb::peek`: a look inside, and a small action (closing the desktop, applying preferences).
+pub const QUICK: Duration = Duration::from_secs(20);
+pub const SLOW: Duration = Duration::from_secs(120);
+
 /// Read-only queries: answered in well under a second normally.
 fn query_deadline(args: &[&str]) -> Option<Duration> {
     let quick =
         matches!(args, ["list", ..] | ["snapshot", "list", ..] | ["config", "show", ..] | ["apps", "list", ..] | ["create", "--list"] | ["version", ..]);
-    quick.then_some(Duration::from_secs(20))
+    quick.then_some(QUICK)
 }
 
 /// Like `Command::output`, but the child is killed after `limit`.
@@ -288,14 +304,32 @@ impl Orb {
         Ok(())
     }
 
-    pub fn window_ids(&self, title: &str) -> Result<Vec<u64>, String> {
-        parse_window_ids(&self.run(&["apps", "list", "--format", "json"])?, title)
+    pub fn window_ids(&self, rule: &str) -> Result<Vec<u64>, String> {
+        parse_window_ids(&self.run(&["apps", "list", "--format", "json"])?, rule, || Ok(self.machines()?.into_iter().map(|m| m.name).collect()))
     }
 
-    /// Run a bash script inside the machine as its default user. Lines of stdout and stderr stream to `log`;
-    /// stdout is also returned (the guest's stderr is merged into it). The script is wrapped in `{ }` so bash parses all of it before running anything,
-    /// and its commands get /dev/null as stdin (otherwise a child reading stdin would eat the rest of the script).
+    /// Is the machine running right now? (Asked fresh: a stopped machine would be booted by `orbctl run`.)
+    pub fn running(&self, machine: &str) -> Result<bool, String> {
+        Ok(self.machine(machine)?.is_some_and(|m| m.running()))
+    }
+
+    /// Run a script in the machine only if it is running now (`script` would boot it), and for `limit` at most.
+    pub fn peek(&self, machine: &str, script: &str, limit: Duration) -> Result<String, String> {
+        if !self.running(machine)? {
+            return Err(format!("machine '{machine}' is not running"));
+        }
+        self.script_within(machine, script, Some(limit), &mut |_| {})
+    }
+
+    /// Run a bash script inside the machine as its default user (boots a stopped one). Lines of stdout and stderr stream
+    /// to `log`; stdout is also returned (the guest's stderr is merged into it). The script is wrapped in `{ }` so bash
+    /// parses all of it before running anything, and its commands get /dev/null as stdin (otherwise a child reading
+    /// stdin would eat the rest of the script).
     pub fn script(&self, machine: &str, script: &str, log: &mut dyn FnMut(&str)) -> Result<String, String> {
+        self.script_within(machine, script, None, log)
+    }
+
+    fn script_within(&self, machine: &str, script: &str, limit: Option<Duration>, log: &mut dyn FnMut(&str)) -> Result<String, String> {
         let mut child = Command::new(&self.bin)
             .args(["run", "-m", machine, "bash", "-s"])
             .stdin(Stdio::piped())
@@ -304,15 +338,35 @@ impl Orb {
             .spawn()
             .map_err(|e| format!("orb: {e}"))?;
         let wrapped = format!("{{\nexec 2>&1\n{script}\n}} </dev/null\n");
-        child.stdin.take().unwrap().write_all(wrapped.as_bytes()).map_err(|e| format!("orb stdin: {e}"))?;
-        // stderr on its own thread so neither pipe can fill up and block the other
+        // Each pipe on its own thread: none can fill up and block another, and a hung one can't hold up the deadline.
+        // A child that dies before reading its script reports that through its exit status and stderr.
+        let mut stdin = child.stdin.take().unwrap();
+        std::thread::spawn(move || stdin.write_all(wrapped.as_bytes()));
         let err = child.stderr.take().unwrap();
         let errs = std::thread::spawn(move || std::io::read_to_string(err).unwrap_or_default());
+        let (tx, lines) = std::sync::mpsc::channel();
+        let stdout = BufReader::new(child.stdout.take().unwrap());
+        std::thread::spawn(move || stdout.lines().map_while(Result::ok).try_for_each(|l| tx.send(l)));
+        let end = limit.map(|l| std::time::Instant::now() + l);
         let mut out = String::new();
-        for line in BufReader::new(child.stdout.take().unwrap()).lines().map_while(Result::ok) {
-            log(&line);
-            out.push_str(&line);
-            out.push('\n');
+        loop {
+            let line = match end {
+                None => lines.recv().map_err(|_| RecvTimeoutError::Disconnected),
+                Some(t) => lines.recv_timeout(t.saturating_duration_since(std::time::Instant::now())),
+            };
+            match line {
+                Ok(l) => {
+                    log(&l);
+                    out.push_str(&l);
+                    out.push('\n');
+                }
+                Err(RecvTimeoutError::Disconnected) => break,
+                Err(RecvTimeoutError::Timeout) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(format!("no answer from machine '{machine}' within {} s", limit.unwrap_or_default().as_secs()));
+                }
+            }
         }
         let errs = errs.join().unwrap_or_default();
         errs.lines().for_each(log);
@@ -403,12 +457,39 @@ mod tests {
         let j = r#"{"running":true,"windows":[
             {"id":712983042552721,"app_id":"org.gnome.Mutter.Mdk","title":"Mutter Development Kit","focused":false},
             {"id":5,"app_id":"org.gnome.Mutter.Mdk","title":"GNOME — gnome","focused":true}]}"#;
-        assert_eq!(parse_window_ids(j, "GNOME — gnome").unwrap(), vec![5]);
-        assert_eq!(parse_window_ids(j, "GNOME — renamed").unwrap(), vec![5], "lone window after a rename");
+        let ids = |j: &str, rule: &str, machines: &[&str]| parse_window_ids(j, rule, || Ok(machines.iter().map(|m| m.to_string()).collect())).unwrap();
+        assert_eq!(parse_window_ids(j, "GNOME — gnome", || panic!("exact match: no need to ask")).unwrap(), vec![5]);
+        assert_eq!(ids(j, "GNOME — renamed", &["renamed"]), vec![5], "lone window after a rename");
+        assert!(ids(j, "GNOME — other", &["gnome", "other"]).is_empty(), "the lone window is another machine's");
         let two = r#"{"windows":[{"id":1,"title":"GNOME — a"},{"id":2,"title":"GNOME — b"}]}"#;
-        assert!(parse_window_ids(two, "GNOME — c").unwrap().is_empty(), "ambiguous: another machine's");
-        assert_eq!(parse_window_ids(j, "Mutter Development Kit").unwrap(), vec![712983042552721]);
-        assert_eq!(parse_window_ids(r#"{"running":false}"#, "x").unwrap(), Vec::<u64>::new());
+        assert!(ids(two, "GNOME — c", &["c"]).is_empty(), "ambiguous");
+        assert_eq!(ids(j, "Mutter Development Kit", &[]), vec![712983042552721]);
+        assert_eq!(ids(r#"{"running":false}"#, "x", &[]), Vec::<u64>::new());
+        assert!(parse_window_ids(j, "GNOME — x", || Err("no answer".into())).is_err(), "unknown is not 'closed'");
+    }
+
+    /// A stand-in orbctl: `list` answers `state`, `run` runs `body`.
+    fn fake_orb(name: &str, state: &str, body: &str) -> Orb {
+        use std::os::unix::fs::PermissionsExt;
+        let bin = std::env::temp_dir().join(format!("gnomac-fake-orb-{name}-{}", std::process::id()));
+        std::fs::write(&bin, format!("#!/bin/bash\ncase $1 in list) echo '[{{\"name\":\"m\",\"state\":\"{state}\"}}]';; run) {body};; esac\n")).unwrap();
+        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+        Orb { bin }
+    }
+
+    #[test]
+    fn a_look_inside_never_boots_a_machine_and_never_hangs() {
+        let o = fake_orb("up", "running", "exec bash -s");
+        assert_eq!(o.peek("m", "echo a; echo b >&2", QUICK).unwrap(), "a\nb\n");
+        assert!(o.peek("m", "exit 3", QUICK).is_err());
+        assert!(o.peek("other", "true", QUICK).is_err());
+        let t = Instant::now();
+        assert!(o.script_within("m", "echo a; sleep 9", Some(Duration::from_millis(300)), &mut |_| {}).unwrap_err().contains("no answer"));
+        assert!(t.elapsed() < Duration::from_secs(3));
+        let mark = std::env::temp_dir().join(format!("gnomac-booted-{}", std::process::id()));
+        let down = fake_orb("down", "stopped", &format!("touch {}", mark.display()));
+        assert!(down.peek("m", "true", QUICK).unwrap_err().contains("not running") && !mark.exists());
+        [o.bin, down.bin].iter().for_each(|b| drop(std::fs::remove_file(b)));
     }
 
     #[test]

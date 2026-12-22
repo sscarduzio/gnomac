@@ -1,37 +1,117 @@
 #!/usr/bin/python3
 # Guest side of Gnomac's shared clipboard (KDE Plasma: nested KWin doesn't forward the Mac's clipboard at all).
-# Authenticated by sinkauth.py; after the handshake both directions carry frames: 1 byte kind ('t' UTF-8 text,
-# 'p' PNG), 4 bytes big-endian length, data. Mac -> Plasma: wl-copy. Plasma -> Mac: wl-paste --watch reports a change.
+# Authenticated by sinkauth.py; after the handshake both directions carry frames: 1 byte kind, 4 bytes big-endian
+# length, data. Kinds: 't' UTF-8 text, 'p' PNG, and first, once, from here: 'a', how many seconds ago Plasma's clipboard
+# last changed (empty: nothing in it), so a new connection doesn't replace a newer copy with an older one.
+# Mac -> Plasma: wl-copy. Plasma -> Mac: wl-paste --watch reports each change, for as long as Plasma runs.
 # Never logs contents. Copies marked secret (KWallet, KeePassXC: x-kde-passwordManagerHint) stay in Linux.
 # Usage: clip-sink.py <port>
-import hashlib, os, re, select, signal, struct, subprocess, sys, threading
+import hashlib, os, select, signal, struct, subprocess, sys, threading, time
 import sinkauth
 MAX = 10 * 1024 * 1024
 TEXT = ('text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain')
 MIME = {b't': 'text/plain;charset=utf-8', b'p': 'image/png'}
 
-def plasma_env():
-    out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True).stdout
-    m = re.search(r'^WAYLAND_DISPLAY=(\S+)$', out, re.M)
-    if not m or subprocess.run(['pgrep', '-xu', str(os.getuid()), 'plasmashell'], stdout=subprocess.DEVNULL).returncode:
-        raise RuntimeError('Plasma is not running')
-    return dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
+def digest(clip):
+    return hashlib.sha256(clip[0] + clip[1]).digest()
 
-def digest(kind, data):
-    return hashlib.sha256(kind + data).digest()
+def frame(kind, data):
+    return kind + struct.pack('>I', len(data)) + data
 
 def current(env):
-    """(kind, data) of Plasma's clipboard, or None: empty, secret, too big, or neither text nor an image."""
+    """(is anything copied, (kind, data) of it or None: secret, too big, or neither text nor an image)."""
     def paste(*a):
         return subprocess.run(['wl-paste', *a], env=env, capture_output=True, timeout=10).stdout
-    types = paste('-l').decode(errors='replace').split('\n')
-    if 'x-kde-passwordManagerHint' in types:
-        return None
+    types = paste('-l').decode(errors='replace').split()
     text = next((t for t in TEXT if t in types), None)
-    if not text and 'image/png' not in types:
-        return None
+    if 'x-kde-passwordManagerHint' in types or not (text or 'image/png' in types):
+        return bool(types), None
     kind, data = (b't', paste('-n', '-t', text)) if text else (b'p', paste('-n', '-t', 'image/png'))
-    return (kind, data) if 0 < len(data) <= MAX else None
+    return True, ((kind, data) if 0 < len(data) <= MAX else None)
+
+def copy(env, kind, data):
+    # wl-copy stays in the background to serve the data until something else is copied
+    subprocess.run(['wl-copy', '-t', MIME[kind]], env=env, input=data, timeout=10, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+
+class Clipboard:
+    """Plasma's clipboard and the Mac connected to it."""
+    def __init__(self):
+        self.lock = threading.RLock()
+        self.env = None      # set while Plasma runs
+        self.conn = None     # the Mac
+        self.echo = None     # what we just put there: its change report is not news. Forgotten after one report, so a
+        self.changed = None  # later copy of the same thing counts (the Mac may hold a password by then)
+
+    def start(self, env):
+        """Plasma is up. What it holds now is about to be reported too, and isn't news either."""
+        with self.lock:
+            self.env = env
+            some, clip = current(env)
+            self.echo, self.changed = clip and digest(clip), time.monotonic() if some else None
+
+    def report(self):
+        """Something was copied, or the clipboard was emptied."""
+        with self.lock:
+            some, clip = current(self.env)
+            echo, self.echo = self.echo, None
+            if clip and digest(clip) == echo:
+                return
+            self.changed = time.monotonic() if some else None
+            if clip and self.conn:
+                self.send(*clip)
+
+    def send(self, kind, data):
+        try:
+            self.conn.sendall(frame(kind, data))
+        except OSError:
+            self.conn = None  # serve() sees the end of the connection
+
+    def put(self, kind, data):
+        with self.lock:
+            self.echo, self.changed = digest((kind, data)), time.monotonic()
+            copy(self.env, kind, data)
+
+    def attach(self, conn):
+        with self.lock:
+            if not self.env:
+                raise RuntimeError('Plasma is not running')
+            sinkauth.ack(conn)
+            self.conn = conn
+            self.send(b'a', b'' if self.changed is None else str(int(time.monotonic() - self.changed)).encode())
+
+    def detach(self, conn=None):
+        """`conn` is gone, or (None) Plasma is: Gnomac reconnects when it is back."""
+        with self.lock:
+            if conn is None:
+                self.env = None
+                try:
+                    self.conn and self.conn.shutdown(2)
+                except OSError:
+                    pass
+            if conn is None or self.conn is conn:
+                self.conn = None
+
+def watch(board):
+    while True:
+        try:
+            env = sinkauth.plasma_env()
+            board.start(env)
+            # one line per change; the shell drops the data, current() picks the type. It ends with Plasma, and with
+            # this service (KillMode=process leaves other children running)
+            p = subprocess.Popen(['setpriv', '--pdeathsig', 'TERM', 'wl-paste', '--watch', 'sh', '-c', 'cat >/dev/null; echo'],
+                                 env=env, stdout=subprocess.PIPE)
+            while os.read(p.stdout.fileno(), 4096):
+                while select.select([p.stdout], [], [], 0.05)[0] and os.read(p.stdout.fileno(), 4096):
+                    pass  # several changes at once: only the newest
+                try:
+                    board.report()
+                except subprocess.TimeoutExpired:  # the app that copied doesn't answer
+                    print('clip-sink: a copy could not be read in time', flush=True)
+            p.wait()
+        except (RuntimeError, subprocess.TimeoutExpired):
+            pass
+        board.detach()
+        time.sleep(1)
 
 def read_exact(f, n):
     d = f.read(n)
@@ -39,57 +119,24 @@ def read_exact(f, n):
         raise EOFError
     return d
 
-def serve(conn):
-    env = plasma_env()
-    lock = threading.Lock()
-    now = current(env)
-    last = [digest(*now) if now else None]  # what both sides already have: never sent back (no echo loop)
-    # one line per change; the shell drops the data, current() picks the type
-    watch = subprocess.Popen(['wl-paste', '--watch', 'sh', '-c', 'cat >/dev/null; echo'], env=env, stdout=subprocess.PIPE)
-
-    def to_mac():
-        try:
-            while os.read(watch.stdout.fileno(), 4096):
-                while select.select([watch.stdout], [], [], 0.05)[0]:  # several changes at once: only the newest
-                    if not os.read(watch.stdout.fileno(), 4096):
-                        break
-                with lock:
-                    c = current(env)
-                    if not c or digest(*c) == last[0]:
-                        continue
-                    last[0] = digest(*c)
-                conn.sendall(c[0] + struct.pack('>I', len(c[1])) + c[1])
-        except (OSError, subprocess.TimeoutExpired):
-            pass
-        finally:  # Plasma ended: drop the connection, Gnomac reconnects when it is back
-            try:
-                conn.shutdown(2)
-            except OSError:
-                pass
-
-    f = conn.makefile('rb')
-    sinkauth.ack(conn)
-    threading.Thread(target=to_mac, daemon=True).start()
+def serve(board, conn):
+    board.attach(conn)
     print('clip-sink: client connected', flush=True)
+    f = conn.makefile('rb')
     try:
         while True:
             kind, n = struct.unpack('>cI', read_exact(f, 5))
             if kind not in MIME or n > MAX:
                 raise ValueError('bad frame')
-            data = read_exact(f, n)
-            with lock:
-                if digest(kind, data) != last[0]:
-                    last[0] = digest(kind, data)
-                    # wl-copy stays in the background to serve the data until something else is copied
-                    subprocess.run(['wl-copy', '-t', MIME[kind]], env=env, input=data, timeout=10,
-                                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            board.put(kind, read_exact(f, n))
     except EOFError:
         pass
     finally:
-        watch.terminate()
-        watch.wait()
+        board.detach(conn)
         print('clip-sink: client gone', flush=True)
 
 if __name__ == '__main__':
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
-    sinkauth.serve(int(sys.argv[1]), 'clip-sink', serve)
+    board = Clipboard()
+    threading.Thread(target=watch, args=(board,), daemon=True).start()
+    sinkauth.serve(int(sys.argv[1]), 'clip-sink', lambda conn: serve(board, conn))

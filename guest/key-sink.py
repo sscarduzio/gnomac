@@ -1,10 +1,10 @@
 #!/usr/bin/python3
 # Guest side of Gnomac's Cmd capture: evdev key codes over TCP -> GNOME through mutter's RemoteDesktop D-Bus API
 # (a second keyboard; GNOME combines its modifiers with OrbStack's keyboard), or on KDE Plasma machines
-# (GNOMAC_DESKTOP=kde) through kde/kde-keys, a KWin fake-input client. Authenticated by sinkauth.py.
+# through kde/kde-keys, a KWin fake-input client. Authenticated by sinkauth.py.
 # Protocol after the handshake: "<evdev code> <1|0>\n" per key. Never logs key codes.
 # Usage: key-sink.py <port>
-import os, re, signal, subprocess, sys
+import os, re, select, signal, socket, subprocess, sys, threading
 from gi.repository import Gio, GLib
 import sinkauth
 port = int(sys.argv[1])
@@ -12,8 +12,7 @@ signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 RD, S = 'org.gnome.Mutter.RemoteDesktop', 'org.gnome.Mutter.RemoteDesktop.Session'
 
 def shell_bus():  # gnome-shell --devkit runs on its own session bus
-    pid = subprocess.run(['pgrep', '-xu', str(os.getuid()), 'gnome-shell'], capture_output=True, text=True).stdout.split()
-    env = open(f'/proc/{pid[0]}/environ', 'rb').read().decode(errors='replace')
+    env = open(f'/proc/{sinkauth.pid_of("gnome-shell")}/environ', 'rb').read().decode(errors='replace')
     return re.search(r'DBUS_SESSION_BUS_ADDRESS=([^\0]+)', env).group(1)
 
 def gnome():
@@ -26,13 +25,8 @@ def gnome():
             lambda: call(sess, S, 'Stop'))
 
 def kde():
-    """(send(code, down), stop) through kde-keys on KWin's socket (Plasma's startup puts its name in the user manager's environment)."""
-    out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True).stdout
-    m = re.search(r'^WAYLAND_DISPLAY=(\S+)$', out, re.M)
-    if not m:
-        raise RuntimeError('Plasma is not running')
-    env = dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
-    p = subprocess.Popen(['/opt/gnomac/kde/kde-keys'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=env)
+    """(send(code, down), stop) through kde-keys on KWin's socket."""
+    p = subprocess.Popen(['/opt/gnomac/kde/kde-keys'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True, env=sinkauth.plasma_env())
     if p.stdout.readline().strip() != 'ready':
         p.kill()
         raise RuntimeError('kde-keys did not start (is Plasma running?)')
@@ -44,11 +38,24 @@ def kde():
         p.wait(5)
     return send, stop
 
+def hang_up_with(pid, conn, done):
+    """The desktop ended: close the connection, so Gnomac gives Cmd back to macOS and connects to the next one."""
+    fd = os.pidfd_open(pid)
+    while not done.is_set():
+        if select.select([fd], [], [], 1)[0]:
+            conn.shutdown(socket.SHUT_RDWR)
+            break
+    os.close(fd)
+
 def serve(conn):
-    f = conn.makefile('r')
-    send, stop = kde() if os.environ.get('GNOMAC_DESKTOP') == 'kde' else gnome()
+    f, plasma = conn.makefile('r'), sinkauth.desktop() == 'kde'
+    pid = sinkauth.pid_of('kwin_wayland' if plasma else 'gnome-shell')
+    if not pid:
+        raise RuntimeError('the desktop is not running')
+    send, stop = kde() if plasma else gnome()
     sinkauth.ack(conn)  # only now: Gnomac takes Cmd away from macOS once the desktop can receive the keys
-    down = set()
+    down, done = set(), threading.Event()
+    threading.Thread(target=hang_up_with, args=(pid, conn, done), daemon=True).start()
     print('key-sink: client connected', flush=True)
     try:
         for line in f:
@@ -56,9 +63,10 @@ def serve(conn):
             (down.add if state else down.discard)(code)
             send(code, bool(state))
     finally:  # a dropped connection must not leave a key held down
+        done.set()
+        print('key-sink: client gone', flush=True)
         for code in down:
             send(code, False)
         stop()
-        print('key-sink: client gone', flush=True)
 
 sinkauth.serve(port, 'key-sink', serve)

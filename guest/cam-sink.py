@@ -6,19 +6,12 @@
 # No timestamps and sync=false: frames go out as they arrive (with timestamps the sink waits on a clock that
 # only runs while frames flow: one frame every few seconds). A bounded, leaky appsrc never queues up latency.
 # Authenticated by sinkauth.py. Usage: cam-sink.py <port>
-import subprocess, sys, threading, gi
+import sys, threading, gi
 import sinkauth
 gi.require_version('Gst', '1.0'); from gi.repository import Gst, GLib
 Gst.init(None)
 port = int(sys.argv[1])
 NODE = 'mac-camera'
-
-def in_use(node):  # any link from the node's output ports to a consumer
-    out, cur = subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True).stdout, ''
-    for line in out.splitlines():
-        if not line.startswith(' '): cur = line
-        elif '|->' in line and cur.startswith(node + ':'): return True
-    return False
 
 p = Gst.parse_launch('appsrc name=src is-live=true format=time max-bytes=4000000 leaky-type=downstream caps=image/jpeg,framerate=30/1 ! jpegparse ! '
                      'jpegdec ! videoscale ! videoconvert ! video/x-raw,format=YUY2,width=1280,height=720 ! '
@@ -36,7 +29,7 @@ def tell():
         except OSError: pass
 def poll():
     global demand
-    d = in_use(NODE)
+    d = sinkauth.in_use(NODE)
     if d != demand:
         demand = d; print('cam-sink:', 'in use' if d else 'idle', flush=True); tell()
         if not d: src.emit('push-buffer', black.copy())  # an idle camera shows black, not the last frame

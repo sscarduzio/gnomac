@@ -19,6 +19,7 @@ use std::time::Duration;
 mod actions;
 mod hotkey;
 mod pages;
+mod text;
 pub use pages::run;
 use pages::*;
 
@@ -37,8 +38,8 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, b
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Gnomac's window is on screen (set by the UI tick): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
-/// Asked this run whether to bring an older machine's setup up to date (once per launch; Repair stays available).
-static UPGRADE_ASKED: AtomicBool = AtomicBool::new(false);
+/// Machines whose owner was asked this run whether to bring an older setup up to date (Repair stays available).
+static UPGRADE_ASKED: Mutex<Vec<String>> = Mutex::new(vec![]);
 /// Set once Full Disk Access shows up after the guided flow: the tick reopens that import.
 static ACCESS_READY: AtomicIsize = AtomicIsize::new(0); // the import (act tag) to reopen
 
@@ -50,9 +51,13 @@ fn cfg() -> Config {
     Config::load() // always from disk: `gnomac set` in a terminal changes it too
 }
 
-/// "GNOME" or "KDE Plasma": the chosen desktop, for labels.
-fn dname() -> &'static str {
-    cfg().desktop.name()
+/// The last status, unless it is about another machine (the desktop was switched since).
+fn current(c: &Config) -> Option<Status> {
+    shared(|s| s.status.clone()).filter(|s| s.about == c.machine())
+}
+
+fn is_busy() -> bool {
+    shared(|s| s.busy.is_some())
 }
 
 use app::log;
@@ -91,20 +96,30 @@ fn poller() {
         loop {
             // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
             // processes (and a shell in the machine).
-            let (busy, prev) = shared(|s| (s.busy.is_some(), s.status.clone()));
+            let (busy, prev) = (is_busy(), current(&cfg()));
             let moving = prev.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped");
             let every = if VISIBLE.load(Ordering::SeqCst) || busy || moving { 12 } else { 120 };
             if REFRESH.swap(false, Ordering::SeqCst) || ticks >= every {
-                let update = if cfg().update_check { app::available_update() } else { None }; // cached: one request a day
-                shared(|s| s.update = update);
-                let mut st = app::status(&cfg(), !busy);
-                if busy && let Some(p) = prev {
-                    (st.setup, st.gnome_version, st.viewer_stale, st.setup_by) = (p.setup, p.gnome_version, p.viewer_stale, p.setup_by); // not probed while an action runs
-                }
-                app::reconcile_bridges(st.running()); // the saved setting (GUI or CLI) decides what is captured
-                (st.camera, st.mic) = (crate::bridge::running(Kind::Camera), crate::bridge::running(Kind::Mic));
-                shared(|s| s.status = Some(st));
                 ticks = 0;
+                let c = cfg();
+                let update = if c.update_check { app::available_update() } else { None }; // cached: one request a day
+                shared(|s| s.update = update);
+                let mut st = app::status(&c, !busy);
+                let c = cfg();
+                if st.about != c.machine() {
+                    REFRESH.store(true, Ordering::SeqCst); // the desktop was switched meanwhile
+                    continue;
+                }
+                if let Some(p) = prev.filter(|p| st.running() && p.about == st.about) {
+                    st.window = st.window.or(p.window);
+                    if busy || st.locked {
+                        st.setup = p.setup; // not probed while an action runs
+                    }
+                }
+                if !st.unknown() {
+                    app::reconcile_bridges(&c, st.running(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
+                }
+                shared(|s| s.status = Some(st));
             }
             ticks += 1;
             std::thread::sleep(Duration::from_millis(250));
@@ -112,11 +127,9 @@ fn poller() {
     });
 }
 
-/// Setup with progress shown in the hero card.
-fn setup_then(open: bool) -> Result<String, String> {
-    let o = orb::require()?;
-    let c = cfg();
-    app::setup(&o, &c, &mut |ev| match ev {
+/// Setup with progress shown in the hero card. Returns whether an open desktop must reopen, and what to tell the user.
+fn set_up(o: &orb::Orb, c: &Config) -> Result<(bool, String), String> {
+    let done = app::setup(o, c, &mut |ev| match ev {
         provision::Event::Step { index, total, title, skipped } => {
             let p = (index as f64 + if skipped { 1.0 } else { 0.0 }) / total as f64;
             shared(|s| {
@@ -127,15 +140,36 @@ fn setup_then(open: bool) -> Result<String, String> {
         }
         provision::Event::Line(l) => log(l),
     })?;
-    if !open {
-        return Ok("Setup complete.".into());
+    shared(|s| s.progress = None);
+    Ok((done.reopen, done.warning.map(|w| format!("⚠️ {w}")).unwrap_or_default()))
+}
+
+/// Open the desktop, first setting it up if it never was, or if its viewer must be rebuilt. Steps that are only out of
+/// date (a newer Gnomac) wait for the user's yes: see offer_setup_upgrade.
+fn launch() -> Result<String, String> {
+    let (o, c) = (orb::require()?, cfg());
+    let mut note = String::new();
+    let ready = match o.machine(c.machine())? {
+        None => false,
+        Some(m) => {
+            if !m.running() {
+                o.run(&["start", c.machine()])?;
+            }
+            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras)?;
+            r.installed && !r.viewer_stale
+        }
+    };
+    if !ready {
+        note = set_up(&o, &c)?.1;
     }
-    shared(|s| {
-        s.progress = None;
-        s.message = format!("Opening {}…", c.desktop.name());
-    });
-    app::open_window(&o, &c.machine)?;
-    Ok(String::new())
+    shared(|s| s.message = format!("Opening {}…", c.desktop.name()));
+    app::open_window(&o, &c)?;
+    Ok(note)
+}
+
+fn repair() -> Result<String, String> {
+    let (_, note) = set_up(&orb::require()?, &cfg())?;
+    Ok(if note.is_empty() { "Setup complete.".into() } else { note })
 }
 
 // ---------- actions and labels ----------
@@ -181,6 +215,9 @@ mod lbl {
     pub const LINUX_FILES: isize = 10;
     pub const CMD: isize = 11;
     pub const NEW_VERSION: isize = 12;
+    pub const CAMERA: isize = 13;
+    pub const MIC: isize = 14;
+    pub const CLIPBOARD: isize = 15;
 }
 
 /// (title, SF Symbol, tile color)
@@ -249,8 +286,10 @@ define_class!(
             let visible = self.ivars().borrow().window.as_ref().is_some_and(|w| w.isVisible() && !w.isMiniaturized());
             VISIBLE.store(visible, Ordering::SeqCst);
             let c = cfg();
-            keys::tap::tick(&c, log);
-            crate::clip::tick(&c, shared(|s| s.status.as_ref().is_some_and(|s| s.window)), log);
+            let st = current(&c).unwrap_or_default();
+            let busy = is_busy() || st.locked;
+            keys::tap::tick(&c, busy, log);
+            crate::clip::tick(&c, st.open(), busy, log);
             let tag = ACCESS_READY.swap(0, Ordering::SeqCst);
             if tag != 0 {
                 self.show();
@@ -264,7 +303,7 @@ define_class!(
     unsafe impl NSObjectProtocol for Controller {}
 
     unsafe impl NSApplicationDelegate for Controller {
-        /// gnomac://settings[/page], gnomac://fullscreen, gnomac://update (opened from GNOME with `mac open`).
+        /// gnomac://settings[/page], gnomac://fullscreen, gnomac://update (opened from Linux with `mac open`).
         /// Any app or web page can open these, so nothing runs without the user seeing it: update asks first.
         #[unsafe(method(application:openURLs:))]
         fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
@@ -345,17 +384,9 @@ fn guide_full_disk_access(mtm: MainThreadMarker, then: isize) {
 
 /// The switch tag of a setting in app::PREFS.
 fn pref(key: &str) -> isize {
-    act::PREF + app::PREFS.iter().position(|p| p.0 == key).expect("pref") as isize
+    act::PREF + app::PREFS.iter().position(|p| p.key == key).expect("pref") as isize
 }
 
 const CPU: &[u64] = &[0, 2, 4, 6, 8];
 const MEM_GB: &[u64] = &[0, 4, 8, 12, 16];
 const DISK_GB: &[u64] = &[0, 64, 128, 256];
-
-fn resources_text(r: Option<Resources>) -> String {
-    let Some(r) = r else { return "Unknown".into() };
-    let cpu = if r.cpu == 0 { "Automatic CPU".into() } else { format!("{} processor cores", r.cpu) };
-    let mem = if r.memory_mib == 0 { "automatic memory".into() } else { format!("{} GiB memory", r.memory_mib / 1024) };
-    let disk = if r.disk_bytes == 0 { "no disk limit".into() } else { format!("{} GiB disk", r.disk_bytes >> 30) };
-    format!("{cpu} · {mem} · {disk}")
-}

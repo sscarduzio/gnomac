@@ -8,12 +8,17 @@ import VideoToolbox
 import Network
 import Foundation
 
-func say(_ s: String) { FileHandle.standardError.write(("capture: " + s + "\n").data(using: .utf8)!) }
+@_silgen_name("gnomac_capture_log") func log(_ line: UnsafePointer<CChar>)  // in src/bridge.rs
+func say(_ s: String) { s.withCString { log($0) } }
+
+/// What gnomac_capture_state returns (bridge.rs, enum State).
+enum State: Int32 { case off, connecting, ready, inUse, denied, noDevice, refused }
 
 /// TCP link to the machine: reconnects every second until stopped; drops data while not connected.
 class Link: NSObject {
     let q = DispatchQueue(label: "gnomac.capture"); let host: String, port: NWEndpoint.Port, token: String
     var conn: NWConnection?; var ready = false; var inflight = 0; var stopped = false
+    var problem: State?; var hangups = 0  // hangups: in a row, connected but closed before the "ok"
     let session = AVCaptureSession()
     init(host: String, port: UInt16, token: String) { self.host = host; self.port = NWEndpoint.Port(rawValue: port)!; self.token = token }
     func connect() {
@@ -23,7 +28,7 @@ class Link: NSObject {
             guard let self else { return }
             switch st {
             case .ready:  // token first (guest/sinkauth.py); data flows only after the machine's "ok"
-                self.ready = false; self.inflight = 0
+                self.ready = false; self.inflight = 0; self.hangups += 1
                 c.send(content: (self.token + "\n").data(using: .utf8), completion: .contentProcessed { _ in })
                 self.listen(c)
             case .failed, .waiting, .cancelled:
@@ -38,12 +43,16 @@ class Link: NSObject {
         c.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] d, _, done, err in
             guard let self, self.conn === c else { return }
             if !self.ready, let d, d.starts(with: Array("ok\n".utf8)) {
-                self.ready = true; say("connected to \(self.host):\(self.port)")
+                self.ready = true; self.hangups = 0; say("connected to \(self.host):\(self.port)")
             }
             if self.ready, let last = d?.last, last != UInt8(ascii: "\n") { self.want(last == UInt8(ascii: "1")) }
             if done || err != nil { c.cancel() } else { self.listen(c) }  // closed by the machine: .cancelled reconnects
         }
     }
+    var state: State {
+        q.sync { problem ?? (session.isRunning ? .inUse : ready ? .ready : hangups > 5 ? .refused : .connecting) }
+    }
+    func fail(_ p: State, _ why: String) { q.sync { problem = p }; say(why) }
     var configured = false
     func want(_ on: Bool) {  // on q
         guard configured, !stopped, on != session.isRunning else { return }
@@ -131,12 +140,12 @@ public func captureStart(_ kind: Int32, _ host: UnsafePointer<CChar>, _ port: UI
     ctl.sync {
         if active[kind] != nil { return }
         let l: Link = kind == 0 ? Camera(host: h, port: port, token: t) : Mic(host: h, port: port, token: t)
-        active[kind] = l  // ponytail: stays "on" when macOS denies access (logged); the switch still turns it off
+        active[kind] = l  // stays there when macOS denies access: the app shows why, the switch still turns it off
         AVCaptureDevice.requestAccess(for: kind == 0 ? .video : .audio) { ok in
             ctl.async {
                 guard active[kind] === l else { return }  // turned off meanwhile
-                guard ok else { return say("\(kind == 0 ? "camera" : "microphone") access denied: allow Gnomac in System Settings > Privacy & Security") }
-                do { if let c = l as? Camera { try c.start() } else { try (l as! Mic).start() } } catch { say("\(error)") }
+                guard ok else { return l.fail(.denied, "\(kind == 0 ? "camera" : "microphone") access denied: allow Gnomac in System Settings > Privacy & Security") }
+                do { if let c = l as? Camera { try c.start() } else { try (l as! Mic).start() } } catch { l.fail(.noDevice, "\((error as NSError).domain)") }
             }
         }
     }
@@ -147,7 +156,7 @@ public func captureStop(_ kind: Int32) {
     ctl.sync { active.removeValue(forKey: kind)?.stop() }
 }
 
-@_cdecl("gnomac_capture_running")
-public func captureRunning(_ kind: Int32) -> Bool {
-    ctl.sync { active[kind] != nil }
+@_cdecl("gnomac_capture_state")
+public func captureState(_ kind: Int32) -> Int32 {
+    ctl.sync { active[kind]?.state ?? .off }.rawValue
 }

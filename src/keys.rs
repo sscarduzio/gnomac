@@ -1,10 +1,13 @@
-//! Cmd as Super while GNOME is the frontmost full-screen window. OrbStack never passes Cmd to Linux and macOS keeps
-//! Cmd-Tab, Cmd-Space and Mission Control for itself, so a session event tap (needs the Accessibility permission,
-//! granted by the user) takes Cmd chords and sends them to GNOME through key-sink.py in the machine. Everything else
-//! keeps going through OrbStack. Control-Option-Esc hands the keyboard back to macOS until GNOME leaves the front.
+//! Cmd as Super while the desktop is the frontmost full-screen window: what to capture (this file) and the macOS side
+//! (tap.rs). OrbStack never passes Cmd to Linux and macOS keeps Cmd-Tab, Cmd-Space and Mission Control for itself, so a
+//! session event tap (needs the Accessibility permission, granted by the user) takes Cmd chords and sends them to the
+//! desktop through key-sink.py in the machine. Everything else keeps going through OrbStack. Control-Option-Esc hands the
+//! keyboard back to macOS until the desktop leaves the front; Control-Option-Command-F stays Gnomac's full screen key.
 //! Nothing here logs which keys were pressed: only capture state.
 
 use std::collections::BTreeSet;
+
+pub mod tap;
 
 pub const CMD: u64 = 1 << 20;
 pub const ALT: u64 = 1 << 19;
@@ -27,7 +30,7 @@ pub enum Ev {
     },
 }
 
-/// The capture decisions, without macOS: what to swallow and which evdev (code, down) to send to GNOME.
+/// The capture decisions, without macOS: what to swallow and which evdev (code, down) to send to the desktop.
 #[derive(Default)]
 pub struct Capture {
     sent: BTreeSet<u32>,
@@ -36,11 +39,11 @@ pub struct Capture {
 }
 
 impl Capture {
-    /// `active`: GNOME's window is frontmost and full screen, the setting is on and the helper is connected.
-    /// Returns (swallow the Mac event, keys to send to GNOME).
+    /// `active`: the desktop's window is frontmost and full screen, the setting is on and the helper is connected.
+    /// Returns (swallow the Mac event, keys to send to the desktop).
     pub fn event(&mut self, active: bool, ev: Ev) -> (bool, Vec<(u32, bool)>) {
         if !active {
-            self.escaped = false; // GNOME left the front: capture again when it is back
+            self.escaped = false; // the desktop left the front: capture again when it is back
             return (false, self.release());
         }
         if self.escaped {
@@ -58,7 +61,7 @@ impl Capture {
                     if self.sent.remove(&KEY_LEFTMETA) {
                         out.push((KEY_LEFTMETA, false));
                     } else {
-                        // A lone Cmd tap opens the overview, like a lone Option tap (GNOME's overlay key here).
+                        // A lone Cmd tap opens the overview, like a lone Option tap (the overlay key here).
                         out.extend([(KEY_LEFTALT, true), (KEY_LEFTALT, false)]);
                     }
                 }
@@ -83,6 +86,8 @@ impl Capture {
                 self.escaped = true;
                 (true, self.release())
             }
+            // Gnomac's own full screen key, a Carbon hot key (gui/hotkey.rs): macOS must see it
+            Ev::Key { code: 3, flags, .. } if flags & (CTRL | ALT | CMD) == CTRL | ALT | CMD => (false, self.release()),
             Ev::Key { code, down, .. } => {
                 let mapped = evdev(code);
                 if self.cmd {
@@ -116,7 +121,7 @@ impl Capture {
         }
     }
 
-    /// Key-ups for everything GNOME still has held from us.
+    /// Key-ups for everything the desktop still has held from us.
     fn release(&mut self) -> Vec<(u32, bool)> {
         self.cmd = false;
         std::mem::take(&mut self.sent).into_iter().map(|c| (c, false)).collect()
@@ -309,244 +314,28 @@ mod tests {
     }
 
     #[test]
+    fn full_screen_key_reaches_gnomac() {
+        let mut c = Capture::default();
+        cmd(&mut c, true);
+        c.event(true, Ev::Flags { code: 59, flags: CMD | CTRL });
+        c.event(true, Ev::Flags { code: 58, flags: CMD | CTRL | ALT });
+        let (swallow, mut out) = key(&mut c, 3, true, CTRL | ALT | CMD);
+        out.sort();
+        assert!(!swallow, "macOS gets Control-Option-Command-F");
+        assert_eq!(out, vec![(29, false), (56, false), (125, false)], "and Linux is left with nothing held");
+        assert_eq!(key(&mut c, 3, false, CTRL | ALT | CMD), (false, vec![]));
+        assert_eq!(cmd(&mut c, false), (true, vec![]), "no overview when Cmd is let go");
+        assert_eq!(key(&mut c, 3, true, CMD), (false, vec![]));
+        cmd(&mut c, true);
+        assert!(key(&mut c, 3, true, CMD).0, "Cmd-F alone is still captured");
+    }
+
+    #[test]
     fn keymap_spot_checks() {
         assert_eq!(evdev(0), Some(30)); // A
         assert_eq!(evdev(48), Some(15)); // Tab
         assert_eq!(evdev(49), Some(57)); // Space
         assert_eq!(evdev(126), Some(103)); // Up
         assert_eq!(evdev(57), None); // Caps Lock: not forwarded
-    }
-}
-
-/// The macOS side: a session event tap on the main run loop, created only when the setting is on and the user has
-/// granted Accessibility. It acts only while GNOME's window is frontmost and full screen.
-pub mod tap {
-    use super::{CMD, Capture, Ev};
-    use crate::{app, orb};
-    use objc2::rc::Retained;
-    use objc2::runtime::AnyObject;
-    use objc2_app_kit::{NSScreen, NSWorkspace};
-    use objc2_foundation::{MainThreadMarker, NSArray, NSDictionary, NSNumber, NSString};
-    use std::cell::RefCell;
-    use std::ffi::c_void;
-    use std::io::Write;
-    use std::net::TcpStream;
-    use std::sync::Mutex;
-    use std::time::Duration;
-
-    type Callback = extern "C" fn(*mut c_void, u32, *mut c_void, *mut c_void) -> *mut c_void;
-    #[link(name = "ApplicationServices", kind = "framework")]
-    unsafe extern "C" {
-        fn CGEventTapCreate(tap: u32, place: u32, options: u32, mask: u64, cb: Callback, user: *mut c_void) -> *mut c_void;
-        fn CGEventTapEnable(tap: *mut c_void, enable: bool);
-        fn CGEventGetIntegerValueField(ev: *mut c_void, field: u32) -> i64;
-        fn CGEventGetFlags(ev: *mut c_void) -> u64;
-        fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut c_void;
-    }
-    #[link(name = "CoreFoundation", kind = "framework")]
-    unsafe extern "C" {
-        fn CFMachPortCreateRunLoopSource(alloc: *const c_void, port: *mut c_void, order: isize) -> *mut c_void;
-        fn CFRunLoopGetMain() -> *mut c_void;
-        fn CFRunLoopAddSource(rl: *mut c_void, source: *mut c_void, mode: *const c_void);
-        static kCFRunLoopCommonModes: *const c_void;
-    }
-    const KEY_DOWN: u32 = 10;
-    const KEY_UP: u32 = 11;
-    const FLAGS_CHANGED: u32 = 12;
-    const KEYCODE_FIELD: u32 = 9;
-    const DISABLED_BY_TIMEOUT: u32 = 0xFFFF_FFFE;
-    use crate::ax::{LINUX_APPS, trusted};
-    pub const PORT: u16 = crate::bridge::KEYS_PORT;
-
-    #[derive(Default)]
-    struct Rt {
-        tap: Option<usize>,
-        cap: Capture,
-        enabled: bool,
-        active: bool,
-        desktop: Option<crate::provision::Desktop>,
-        log: Option<fn(&str)>,
-    }
-    thread_local!(static RT: RefCell<Rt> = RefCell::new(Rt::default()));
-    static CONN: Mutex<Option<TcpStream>> = Mutex::new(None);
-    static CONNECTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-    pub fn status(cfg: &app::Config) -> String {
-        if !cfg.cmd_capture {
-            return "Off: Cmd stays with macOS (Option opens the overview)".into();
-        }
-        if !trusted() {
-            return "Waiting for you to allow Gnomac in Privacy & Security → Accessibility".into();
-        }
-        RT.with(|r| {
-            let r = r.borrow();
-            match (r.active, r.cap.escaped(), CONN.lock().map(|c| c.is_some()).unwrap_or(false)) {
-                (_, true, _) => "Released with Control-Option-Esc: Cmd is back with macOS until GNOME leaves the front".into(),
-                (true, _, true) => "Capturing: Cmd chords go to GNOME as Super. Control-Option-Esc releases".into(),
-                _ => "Ready: in full screen, Cmd chords (Cmd-Tab, Cmd-Space…) go to GNOME as Super".into(),
-            }
-        })
-    }
-
-    /// Called every half second by the GUI: follows the setting and permission, keeps the helper connection, and
-    /// notices GNOME leaving the front (which releases every held key).
-    pub fn tick(cfg: &app::Config, log: fn(&str)) {
-        let enabled = cfg.cmd_capture && trusted();
-        let changed = RT.with(|r| {
-            let mut r = r.borrow_mut();
-            r.log = Some(log);
-            r.desktop = Some(cfg.desktop);
-            let changed = r.enabled != enabled;
-            r.enabled = enabled;
-            if enabled && r.tap.is_none() {
-                r.tap = create().map(|p| p as usize);
-                if r.tap.is_none() {
-                    log("cmd capture: could not create the event tap");
-                }
-            }
-            if let Some(t) = r.tap {
-                unsafe { CGEventTapEnable(t as *mut c_void, enabled) };
-            }
-            changed
-        });
-        if changed {
-            log(&format!("cmd capture: {}", if enabled { "enabled" } else { "disabled" }));
-        }
-        let front = enabled && desktop_front(cfg.desktop);
-        update_active(front);
-        if front && CONN.lock().map(|c| c.is_none()).unwrap_or(false) {
-            connect(cfg.machine.clone(), log);
-        }
-    }
-
-    fn update_active(front: bool) {
-        let connected = CONN.lock().map(|c| c.is_some()).unwrap_or(false);
-        let out = RT.with(|r| {
-            let mut r = r.borrow_mut();
-            let active = front && connected && r.enabled;
-            if let (true, Some(l)) = (active != r.active, r.log) {
-                l(&format!("cmd capture: {}", if active { "GNOME in front, capturing" } else { "not capturing" }));
-            }
-            r.active = active;
-            if active { vec![] } else { r.cap.event(false, Ev::Flags { code: 0, flags: 0 }).1 }
-        });
-        send(&out);
-    }
-
-    fn connect(machine: String, log: fn(&str)) {
-        use std::sync::atomic::Ordering::SeqCst;
-        if CONNECTING.swap(true, SeqCst) {
-            return;
-        }
-        std::thread::spawn(move || {
-            let r = (|| -> Result<TcpStream, String> {
-                let o = orb::require()?;
-                let token = crate::bridge::token(&o, &machine)?;
-                // Connected only once the helper says the desktop can take keys: until then Cmd stays with macOS
-                crate::bridge::dial(&machine, PORT, &token)
-            })();
-            match r {
-                Ok(s) => {
-                    *CONN.lock().unwrap() = Some(s);
-                    log("cmd capture: connected to the machine's key helper");
-                }
-                Err(e) => log(&format!("cmd capture: key helper not reachable ({e}); run Set up / Repair if this stays")),
-            }
-            std::thread::sleep(Duration::from_secs(2)); // no tighter retry loop than this
-            CONNECTING.store(false, SeqCst);
-        });
-    }
-
-    fn send(keys: &[(u32, bool)]) {
-        if keys.is_empty() {
-            return;
-        }
-        let mut c = CONN.lock().unwrap();
-        if let Some(s) = c.as_mut() {
-            let msg: String = keys.iter().map(|(k, d)| format!("{k} {}\n", u8::from(*d))).collect();
-            if s.write_all(msg.as_bytes()).is_err() {
-                *c = None; // the next tick reconnects
-                drop(c);
-                RT.with(|r| r.borrow_mut().active = false); // Cmd goes back to macOS, not into a dead socket
-            }
-        }
-    }
-
-    /// The desktop's window is the frontmost window and covers its screen (macOS full screen).
-    fn desktop_front(desktop: crate::provision::Desktop) -> bool {
-        let Some(app) = NSWorkspace::sharedWorkspace().frontmostApplication() else { return false };
-        if app.bundleIdentifier().map(|b| b.to_string()).as_deref() != Some(LINUX_APPS) {
-            return false;
-        }
-        let pid = app.processIdentifier();
-        let Some(mtm) = MainThreadMarker::new() else { return false };
-        let screens: Vec<(f64, f64)> = NSScreen::screens(mtm).iter().map(|s| (s.frame().size.width, s.frame().size.height)).collect();
-        // On-screen windows, front to back (kCGWindowListOptionOnScreenOnly | ExcludeDesktopElements).
-        let p = unsafe { CGWindowListCopyWindowInfo(1 | 16, 0) };
-        if p.is_null() {
-            return false;
-        }
-        let list: Retained<NSArray<NSDictionary<NSString, AnyObject>>> = unsafe { Retained::from_raw(p.cast()) }.expect("window list");
-        let get = |d: &NSDictionary<NSString, AnyObject>, k: &str| d.objectForKey(&NSString::from_str(k));
-        let num = |o: Option<Retained<AnyObject>>| o.and_then(|o| o.downcast::<NSNumber>().ok()).map(|n| n.doubleValue());
-        for d in list.iter() {
-            if num(get(&d, "kCGWindowLayer")) != Some(0.0) || num(get(&d, "kCGWindowOwnerPID")) != Some(pid as f64) {
-                continue;
-            }
-            // Window titles need Screen Recording; without it the name is missing and size alone decides.
-            let title = get(&d, "kCGWindowName").and_then(|o| o.downcast::<NSString>().ok()).map(|s| s.to_string()).unwrap_or_default();
-            if !title.is_empty() && !title.starts_with(desktop.title_prefix()) {
-                return false;
-            }
-            let Some(b) = get(&d, "kCGWindowBounds").and_then(|o| o.downcast::<NSDictionary>().ok()) else { return false };
-            let (w, h) = (num(b.objectForKey(&*NSString::from_str("Width"))), num(b.objectForKey(&*NSString::from_str("Height"))));
-            let (Some(w), Some(h)) = (w, h) else { return false };
-            // Full screen sits below the camera housing, so allow for that strip.
-            return screens.iter().any(|(sw, sh)| (w - sw).abs() < 1.0 && h >= sh - 60.0);
-        }
-        false
-    }
-
-    fn create() -> Option<*mut c_void> {
-        let mask = (1u64 << KEY_DOWN) | (1 << KEY_UP) | (1 << FLAGS_CHANGED);
-        // kCGSessionEventTap, kCGHeadInsertEventTap, kCGEventTapOptionDefault (may drop events)
-        let t = unsafe { CGEventTapCreate(1, 0, 0, mask, callback, std::ptr::null_mut()) };
-        if t.is_null() {
-            return None;
-        }
-        unsafe {
-            let src = CFMachPortCreateRunLoopSource(std::ptr::null(), t, 0);
-            CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopCommonModes);
-        }
-        Some(t)
-    }
-
-    extern "C" fn callback(_proxy: *mut c_void, ty: u32, ev: *mut c_void, _user: *mut c_void) -> *mut c_void {
-        if ty == DISABLED_BY_TIMEOUT {
-            RT.with(|r| {
-                if let (Some(t), true) = (r.borrow().tap, r.borrow().enabled) {
-                    unsafe { CGEventTapEnable(t as *mut c_void, true) };
-                }
-            });
-            return ev;
-        }
-        if !matches!(ty, KEY_DOWN | KEY_UP | FLAGS_CHANGED) {
-            return ev;
-        }
-        let code = unsafe { CGEventGetIntegerValueField(ev, KEYCODE_FIELD) } as u16;
-        let flags = unsafe { CGEventGetFlags(ev) };
-        let e = if ty == FLAGS_CHANGED { Ev::Flags { code, flags } } else { Ev::Key { code, down: ty == KEY_DOWN, flags } };
-        // Cmd going down is when capture matters: check the front window then, not on every key.
-        if matches!(e, Ev::Flags { code: 54 | 55, flags } if flags & CMD != 0) {
-            let front = RT.with(|r| r.borrow().enabled.then_some(r.borrow().desktop)).flatten().is_some_and(desktop_front);
-            update_active(front);
-        }
-        let (swallow, out) = RT.with(|r| {
-            let mut r = r.borrow_mut();
-            let a = r.active;
-            r.cap.event(a, e)
-        });
-        send(&out);
-        if swallow { std::ptr::null_mut() } else { ev }
     }
 }

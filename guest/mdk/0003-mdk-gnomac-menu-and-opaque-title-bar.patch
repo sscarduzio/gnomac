@@ -1,5 +1,5 @@
---- a/mdk/mdk-devkit.css	2026-12-20 23:21:12.547113789 +0100
-+++ b/mdk/mdk-devkit.css	2026-12-20 23:21:12.561114635 +0100
+--- a/mdk/mdk-devkit.css
++++ b/mdk/mdk-devkit.css
 @@ -1,3 +1,10 @@
  picture.monitor {
    opacity: 1.0;
@@ -11,9 +11,9 @@
 +  background-color: #1d1d20;
 +  color: #f2f2f2;
 +}
---- a/mdk/mdk-main-window.c	2026-12-20 23:21:12.547113789 +0100
-+++ b/mdk/mdk-main-window.c	2026-12-20 23:21:12.559614002 +0100
-@@ -30,6 +30,7 @@
+--- a/mdk/mdk-main-window.c
++++ b/mdk/mdk-main-window.c
+@@ -28,6 +28,7 @@
    MdkWindow parent;
  
    GMenu *launchers;
@@ -21,19 +21,14 @@
  };
  
  G_DEFINE_TYPE (MdkMainWindow, mdk_main_window, MDK_TYPE_WINDOW)
-@@ -88,6 +89,8 @@
+@@ -86,6 +87,46 @@
                                                 "/ui/mdk-main-window.ui");
    gtk_widget_class_bind_template_child (widget_class, MdkMainWindow,
                                          launchers);
 +  gtk_widget_class_bind_template_child (widget_class, MdkMainWindow,
 +                                        gear_menu_button);
- }
- 
- /* SIGUSR1 toggles full screen, so a host app can switch it without restarting the session. */
-@@ -104,6 +107,44 @@
-   return G_SOURCE_CONTINUE;
- }
- 
++}
++
 +/* Gnomac's buttons in place of the devkit's menu, whose popover OrbStack never shows: Gnomac Settings and full
 + * screen, through OrbStack's `mac open` (Gnomac makes it a real macOS full screen). Log Out, Restart and Power Off
 + * are in GNOME's own system menu. */
@@ -70,14 +65,12 @@
 +  gtk_widget_set_visible (GTK_WIDGET (main_window->gear_menu_button), FALSE);
 +  gnomac_button (bar, "view-fullscreen-symbolic", "Toggle Full Screen (\u2303\u2325\u2318F)", "gnomac.open::fullscreen");
 +  gnomac_button (bar, "emblem-system-symbolic", "Gnomac Settings", "gnomac.open::settings");
-+}
-+
+ }
+ 
  static void
- mdk_main_window_init (MdkMainWindow *main_window)
- {
-@@ -116,4 +157,5 @@
+@@ -99,4 +140,5 @@
+    * screen-size window under a see-through title strip (no header bar, so no Gnomac menu). */
    if (g_strcmp0 (g_getenv ("MDK_FULLSCREEN"), "1") == 0)
      gtk_window_maximize (GTK_WINDOW (main_window));
-   g_unix_signal_add (SIGUSR1, toggle_fullscreen, main_window);
 +  gnomac_menu (main_window);
  }

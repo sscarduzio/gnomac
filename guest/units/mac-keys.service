@@ -1,5 +1,5 @@
 [Unit]
-Description=Gnomac Cmd capture: evdev keys on TCP 5602 -> GNOME (mutter RemoteDesktop)
+Description=Gnomac Cmd capture: evdev keys on TCP 5602 -> the desktop
 [Service]
 ExecStart=/usr/bin/python3 /opt/gnomac/key-sink.py 5602
 Restart=always

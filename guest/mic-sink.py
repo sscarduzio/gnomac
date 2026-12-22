@@ -17,16 +17,10 @@ def ensure_source():  # (re)create it on every connection: a restarted PipeWire 
            'channel_map=mono', 'rate=48000', "sink_properties='device.description=\"Mac Microphone\" priority.session=3000'").strip()
     pa('set-default-source', 'mac-mic'); return m
 atexit.register(lambda: [pa('unload-module', l.split()[0]) for l in pa('list', 'short', 'modules').splitlines() if 'sink_name=mac-mic' in l])
-def in_use(node):  # any link from the node's output ports to a consumer
-    out, cur = subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True).stdout, ''
-    for line in out.splitlines():
-        if not line.startswith(' '): cur = line
-        elif '|->' in line and cur.startswith(node + ':'): return True
-    return False
 def tell_demand(conn):  # until the connection ends
     last = None
     while True:
-        d = in_use('mac-mic')
+        d = sinkauth.in_use('mac-mic')
         if d != last:
             try: conn.sendall(b'1' if d else b'0')
             except OSError: return

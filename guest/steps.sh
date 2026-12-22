@@ -29,11 +29,14 @@ same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots
 userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
 
+# Some packages come from a single host (openh264): one refused download must not end a whole setup
+dnf_install() { for i in 1 2 3; do sudo -n dnf install -y -q "$@" && return; sleep $((i * 5)); done; return 1; }
+
 check_desktop() { rpm -q $DESKTOP_PKGS >/dev/null; }
-apply_desktop() { sudo -n dnf install -y -q $DESKTOP_PKGS; }
+apply_desktop() { dnf_install $DESKTOP_PKGS; }
 
 check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
-apply_buildtools() { sudo -n dnf install -y -q $BUILD_PKGS; }
+apply_buildtools() { dnf_install $BUILD_PKGS; }
 
 # assets: written by the app itself (it knows the hash); nothing to do here
 check_layer() { [ -f ~/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ -f ~/.local/lib/orb-uint8-layer/liborb_uint8_layer.so ]; }
@@ -152,13 +155,28 @@ apply_files() {
 }
 
 UNITS=~/.config/systemd/user
-check_session() {
-  same $D/units/gnomac-session.service $UNITS/gnomac-session.service &&
+# The session, shared by both desktops. $1: the desktop's session unit; the rest: units of the bridges that always
+# listen (they idle until Gnomac connects with the bridge token, see sinkauth.py). Camera and mic are the user's choice.
+same_session() {
+  same "$1" $UNITS/gnomac-session.service && shift &&
+  for u in "$@"; do same "$u" $UNITS/"${u##*/}" && systemctl --user is-enabled -q "${u##*/}" || return 1; done &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
-  same $D/units/mac-keys.service $UNITS/mac-keys.service && systemctl --user is-enabled -q mac-keys &&
   [ -s ~/.config/gnomac/session.env ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
+}
+install_session() {
+  mkdir -p $UNITS
+  install -m 644 "$1" $UNITS/gnomac-session.service; shift
+  install -m 644 "$@" $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
+  session_env
+  systemctl --user daemon-reload
+  systemctl --user enable gnomac-session.service "${@##*/}"
+  systemctl --user restart "${@##*/}"
+  # Camera/mic bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
+  for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
+  sudo -n loginctl enable-linger "$(id -un)"
+  sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
 # The user manager lacks part of OrbStack's GUI env (Mesa/Vulkan/GSK settings): snapshot it from this orb shell.
 # Also run on every open (OrbStack's env can change with its updates). Values with a quote are left out: no
@@ -169,23 +187,12 @@ session_env() {
     | grep -v "['\"\\\\]" | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env.tmp &&
     mv ~/.config/gnomac/session.env.tmp ~/.config/gnomac/session.env
 }
-apply_session() {
-  userbus; mkdir -p $UNITS ~/.config/gnomac
-  install -m 644 $D/units/*.service $UNITS/
-  session_env
-  systemctl --user daemon-reload
-  systemctl --user enable gnomac-session.service
-  # Cmd capture listener: idle until Gnomac connects with the bridge token (see sinkauth.py)
-  systemctl --user enable mac-keys.service && systemctl --user restart mac-keys.service
-  # Camera/mic bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
-  for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
-  sudo -n loginctl enable-linger "$(id -un)"
-  sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
-}
+check_session() { same_session $D/units/gnomac-session.service $D/units/mac-keys.service; }
+apply_session() { userbus; install_session $D/units/gnomac-session.service $D/units/mac-keys.service; }
 
 # ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, buildtools, viewer, gnome, session) ----------
 check_kdedesktop() { rpm -q $KDE_PKGS >/dev/null; }
-apply_kdedesktop() { sudo -n dnf install -y -q $KDE_PKGS; }
+apply_kdedesktop() { dnf_install $KDE_PKGS; }
 
 # Cmd as Super: key-sink.py hands keys to kde-keys, a KWin fake-input client (KWin offers that protocol only to
 # programs a .desktop file declares, so no consent dialog).
@@ -242,31 +249,19 @@ PY
 KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
 PORTAL_DROPIN=$UNITS/xdg-desktop-portal.service.d/gnomac.conf
 STOP_DROPIN=$UNITS/plasma-.service.d/gnomac.conf
+KDE_BRIDGES="$D/units/mac-keys.service $D/kde/mac-clip.service"
 check_kdesession() {
-  same $D/kde/gnomac-session.service $UNITS/gnomac-session.service && same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN &&
-  same $D/kde/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ] &&
-  same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
-  same $D/kde/mac-keys.service $UNITS/mac-keys.service && systemctl --user is-enabled -q mac-keys &&
-  same $D/kde/mac-clip.service $UNITS/mac-clip.service && systemctl --user is-enabled -q mac-clip &&
-  [ -s ~/.config/gnomac/session.env ] && [ "$(cat ~/.config/gnomac/desktop 2>/dev/null)" = kde ] &&
-  [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
-  sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
+  same_session $D/kde/gnomac-session.service $KDE_BRIDGES &&
+  same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN &&
+  same $D/kde/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
 }
 apply_kdesession() {
-  userbus; mkdir -p $UNITS ~/.config/gnomac "$(dirname $KWIN_DROPIN)" "$(dirname $PORTAL_DROPIN)" "$(dirname $STOP_DROPIN)"
-  echo kde > ~/.config/gnomac/desktop  # prefs.sh and the e2e checks branch on it
-  install -m 644 $D/kde/gnomac-session.service $D/kde/mac-keys.service $D/kde/mac-clip.service $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
-  install -m 644 $D/kde/kwin.conf $KWIN_DROPIN
-  install -m 644 $D/kde/portal.conf $PORTAL_DROPIN
-  install -m 644 $D/kde/stop.conf $STOP_DROPIN
-  session_env
-  systemctl --user daemon-reload
+  userbus
+  install -D -m 644 $D/kde/kwin.conf $KWIN_DROPIN
+  install -D -m 644 $D/kde/portal.conf $PORTAL_DROPIN
+  install -D -m 644 $D/kde/stop.conf $STOP_DROPIN
+  install_session $D/kde/gnomac-session.service $KDE_BRIDGES
   systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
-  systemctl --user enable gnomac-session.service
-  systemctl --user enable mac-keys.service mac-clip.service && systemctl --user restart mac-keys.service mac-clip.service
-  for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
-  sudo -n loginctl enable-linger "$(id -un)"
-  sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
 
 # Optional extras
@@ -275,7 +270,7 @@ apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
   sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
-  sudo -n dnf install -y -q google-chrome-stable
+  dnf_install google-chrome-stable
   # Chrome's PipeWire camera (the Mac camera bridge) needs a flag; user override, packaged file untouched
   mkdir -p ~/.local/share/applications
   sed -E 's|^(Exec=/usr/bin/google-chrome-stable)|\1 --enable-features=WebRTCPipeWireCamera|' \
@@ -288,9 +283,11 @@ T3=~/Applications/t3code/T3-Code-arm64.AppImage
 check_t3code() { [ -x $T3 ] && [ -f ~/.local/share/applications/t3code-appimage.desktop ]; }
 apply_t3code() {
   mkdir -p ~/Applications/t3code ~/.local/share/applications
-  curl -fsSL -o $T3.part "https://github.com/pingdotgg/t3code/releases/download/v$T3_VER/T3-Code-arm64.AppImage"
-  echo "$T3_SHA256  $T3.part" | sha256sum -c --quiet
-  chmod +x $T3.part; mv $T3.part $T3   # the app updates itself from here on
+  if [ ! -x $T3 ]; then  # the app updates itself from here on: never put an older one back
+    curl -fsSL -o $T3.part "https://github.com/pingdotgg/t3code/releases/download/v$T3_VER/T3-Code-arm64.AppImage"
+    echo "$T3_SHA256  $T3.part" | sha256sum -c --quiet
+    chmod +x $T3.part; mv $T3.part $T3
+  fi
   printf '[Desktop Entry]\nType=Application\nName=T3 Code\nExec=env -u DISPLAY %s %%U\nIcon=com.t3tools.T3Code.desktop\nTerminal=false\nCategories=Development;\nStartupWMClass=T3Code\n' "$T3" \
     > ~/.local/share/applications/t3code-appimage.desktop
 }

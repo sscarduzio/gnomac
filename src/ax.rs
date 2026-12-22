@@ -1,4 +1,4 @@
-//! Accessibility (AX): whether Gnomac is trusted, asking for it, and real macOS full screen for GNOME's window.
+//! Accessibility (AX): whether Gnomac is trusted, asking for it, and the desktop's window: its title, real macOS full screen.
 use objc2::rc::Retained;
 use objc2_app_kit::NSWorkspace;
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
@@ -23,45 +23,64 @@ unsafe extern "C" {
 /// OrbStack's window host for Linux GUI apps
 pub const LINUX_APPS: &str = "dev.kdrag0n.MacVirt.wayland-host";
 
-/// Real macOS full screen (its own Space) for the GNOME window, through Accessibility: OrbStack's own
-/// full screen leaves a see-through title strip. `on` None toggles. Needs `trusted()`.
-pub fn fullscreen(title: &str, on: Option<bool>) -> Result<(), String> {
-    let ns = |s: &str| NSString::from_str(s);
+/// An attribute of an accessibility element: the caller releases it. Err: the accessibility error.
+unsafe fn copy(el: *mut c_void, name: &str) -> Result<*mut c_void, i32> {
+    let name = NSString::from_str(name);
+    let mut out = std::ptr::null_mut();
+    match unsafe { AXUIElementCopyAttributeValue(el, (&raw const *name).cast(), &mut out) } {
+        0 if !out.is_null() => Ok(out),
+        e => Err(e),
+    }
+}
+
+unsafe fn title(window: *mut c_void) -> Option<String> {
+    unsafe {
+        let t = copy(window, "AXTitle").ok()?;
+        let s = (*t.cast::<NSString>()).to_string();
+        CFRelease(t);
+        Some(s)
+    }
+}
+
+/// The title of the app's focused window (needs no Screen Recording permission, unlike CGWindowList).
+pub fn focused_title(pid: i32) -> Option<String> {
+    unsafe {
+        let app = AXUIElementCreateApplication(pid);
+        let w = copy(app, "AXFocusedWindow");
+        CFRelease(app);
+        let w = w.ok()?;
+        let t = title(w);
+        CFRelease(w);
+        t
+    }
+}
+
+/// Real macOS full screen (its own Space) for the desktop's window, through Accessibility: OrbStack's own
+/// full screen leaves a see-through title strip. `rule`: see Desktop::window_rule. `on` None toggles. Needs `trusted()`.
+pub fn fullscreen(rule: &str, on: Option<bool>) -> Result<(), String> {
     let pid = NSWorkspace::sharedWorkspace()
         .runningApplications()
         .iter()
         .find(|a| a.bundleIdentifier().map(|b| b.to_string()).as_deref() == Some(LINUX_APPS))
         .map(|a| a.processIdentifier())
         .ok_or("OrbStack's Linux Apps is not running")?;
-    let (windows, title_a, fs_a) = (ns("AXWindows"), ns("AXTitle"), ns("AXFullScreen"));
-    let attr = |r: &NSString| (r as *const NSString).cast::<c_void>();
     unsafe {
         let app = AXUIElementCreateApplication(pid);
-        let mut list = std::ptr::null_mut();
-        let err = AXUIElementCopyAttributeValue(app, attr(&windows), &mut list);
+        let list = copy(app, "AXWindows");
         CFRelease(app);
-        if err != 0 || list.is_null() {
-            return Err(format!("could not list OrbStack's windows (accessibility error {err})"));
-        }
-        let mut r = Err("the GNOME window is not on screen".to_string());
+        let list = list.map_err(|e| format!("could not list OrbStack's windows (accessibility error {e})"))?;
+        let mut r = Err("the desktop's window is not on screen".to_string());
         for i in 0..CFArrayGetCount(list) {
             let w = CFArrayGetValueAtIndex(list, i);
-            let mut t = std::ptr::null_mut();
-            if AXUIElementCopyAttributeValue(w, attr(&title_a), &mut t) != 0 || t.is_null() {
+            if !title(w).is_some_and(|t| crate::provision::title_matches(rule, &t)) {
                 continue;
             }
-            let matches = crate::provision::title_matches(title, &(*t.cast::<NSString>()).to_string());
-            CFRelease(t);
-            if !matches {
-                continue;
-            }
-            let mut cur = std::ptr::null_mut();
-            let now = AXUIElementCopyAttributeValue(w, attr(&fs_a), &mut cur) == 0 && cur.cast_const() == kCFBooleanTrue;
-            if !cur.is_null() {
-                CFRelease(cur);
-            }
-            let want = on.unwrap_or(!now);
-            let e = AXUIElementSetAttributeValue(w, attr(&fs_a), if want { kCFBooleanTrue } else { kCFBooleanFalse });
+            let now = copy(w, "AXFullScreen").is_ok_and(|v| {
+                CFRelease(v); // a constant: comparing it stays valid
+                v.cast_const() == kCFBooleanTrue
+            });
+            let name = NSString::from_str("AXFullScreen");
+            let e = AXUIElementSetAttributeValue(w, (&raw const *name).cast(), if on.unwrap_or(!now) { kCFBooleanTrue } else { kCFBooleanFalse });
             r = if e == 0 { Ok(()) } else { Err(format!("macOS refused full screen (accessibility error {e})")) };
             break;
         }

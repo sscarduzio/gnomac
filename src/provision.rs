@@ -9,14 +9,15 @@ use crate::orb::Orb;
 use std::collections::BTreeMap;
 
 pub const GUEST_DIR: &str = "/opt/gnomac";
-pub const STATE_FILE: &str = "~/.local/state/gnomac/steps";
+const STATE_FILE: &str = "~/.local/state/gnomac/steps";
 const EOF_MARK: &str = "__GNOMAC_EOF__";
 
 macro_rules! assets {
     ($($path:literal),* $(,)?) => { &[$(($path, include_str!(concat!("../guest/", $path)))),*] };
 }
 
-/// Every file copied to GUEST_DIR. Text only: guest binaries are built inside the machine from these sources.
+/// The guest's files, compiled in. Text only: guest binaries are built inside the machine from these sources. Each
+/// desktop's machine gets the ones its steps use in GUEST_DIR (`assets_for`); APP_SIDE ones are piped in by the app.
 pub const ASSETS: &[(&str, &str)] = assets![
     "steps.sh",
     "prefs.sh",
@@ -35,11 +36,11 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "layer/orb_uint8_layer.c",
     "layer/install.sh",
     "mdk/build.sh",
+    "mdk/fetch-srpm.sh",
     "mdk/0001-mdk-default-maxFramerate-to-max.patch",
     "mdk/0002-mdk-window-title-and-fullscreen-from-env.patch",
-    "mdk/0003-mdk-toggle-fullscreen-on-sigusr1.patch",
-    "mdk/0004-mdk-gnomac-menu-and-opaque-title-bar.patch",
-    "mdk/0005-mdk-offer-only-mime-types-gdk-can-serve.patch",
+    "mdk/0003-mdk-gnomac-menu-and-opaque-title-bar.patch",
+    "mdk/0004-mdk-offer-only-mime-types-gdk-can-serve.patch",
     "gnome-ext/gnomac@gnomac/extension.js",
     "gnome-ext/gnomac@gnomac/metadata.json",
     "units/gnomac-session.service",
@@ -57,7 +58,6 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/build-keys.sh",
     "kde/gnomac-kde-keys.desktop",
     "kde/gnomac-session.service",
-    "kde/mac-keys.service",
     "kde/mac-clip.service",
     "kde/kwin.conf",
     "kde/portal.conf",
@@ -68,6 +68,10 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/powerdevilrc",
 ];
 
+/// Scripts the app pipes into the machine; never copied there.
+#[cfg(test)]
+const APP_SIDE: &[&str] = &["steps.sh", "prefs.sh", "kde/prefs.sh"];
+
 /// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
 /// level; KDE Plasma: kde/) and in the steps marked with the desktop below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -76,7 +80,7 @@ pub enum Desktop {
     Kde,
 }
 
-pub const DESKTOPS: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
+pub const DESKTOPS: [Desktop; 2] = [Desktop::Gnome, Desktop::Kde];
 
 impl Desktop {
     pub fn id(self) -> &'static str {
@@ -107,26 +111,49 @@ impl Desktop {
             Desktop::Kde => "plasma-workspace",
         }
     }
-    /// What every window title of this desktop starts with, whatever the machine.
-    pub fn title_prefix(self) -> &'static str {
-        match self {
-            Desktop::Gnome => "GNOME",
-            Desktop::Kde => "KDE Wayland Compositor ",
-        }
-    }
-    /// How the desktop's Mac window is found: an exact title, or a prefix when it ends in a space.
-    /// GNOME: our patched viewer names it after the machine. KDE: nested KWin's fixed "KDE Wayland Compositor WL-0
-    /// — ..." (ponytail: so one KDE machine's window at a time; KWin offers no title option).
+    /// How the desktop's Mac window is found (`title_matches`). GNOME: our patched viewer names it after the machine.
+    /// KDE: nested KWin's "KDE Wayland Compositor WL-0 — Press right control...", which it translates to Plasma's
+    /// language, all but the output's name (ponytail: so one KDE machine's window at a time; KWin offers no title
+    /// option, and OrbStack lists no app id for it).
     pub fn window_rule(self, machine: &str) -> String {
         match self {
             Desktop::Gnome => format!("{}{machine}", crate::app::WINDOW_TITLE),
-            Desktop::Kde => self.title_prefix().into(),
+            Desktop::Kde => KWIN_OUTPUT.into(),
         }
+    }
+    /// The script that applies the app's preferences.
+    pub fn prefs(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "prefs.sh",
+            Desktop::Kde => "kde/prefs.sh",
+        }
+    }
+    /// What a tap of Option opens.
+    pub fn launcher(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "overview",
+            Desktop::Kde => "launcher",
+        }
+    }
+    /// GNOME's window is our patched viewer, built for one mutter version.
+    pub fn has_viewer(self) -> bool {
+        self == Desktop::Gnome
+    }
+    /// Immersive Mode: should the desktop's own window fill the screen when it opens? `trusted`: Gnomac may switch it to
+    /// real macOS full screen. KWin's own full screen leaves a see-through title strip: only without that.
+    pub fn fills_screen_itself(self, trusted: bool) -> bool {
+        self == Desktop::Gnome || !trusted
+    }
+    /// GNOME's viewer shares the Mac's clipboard itself; nested KWin has no path to it (src/clip.rs).
+    pub fn needs_clipboard_bridge(self) -> bool {
+        self == Desktop::Kde
     }
 }
 
+const KWIN_OUTPUT: &str = "WL-0";
+
 pub fn title_matches(rule: &str, title: &str) -> bool {
-    title == rule || (rule.ends_with(' ') && title.starts_with(rule))
+    title == rule || (rule == KWIN_OUTPUT && title.contains(rule))
 }
 
 pub struct Step {
@@ -152,6 +179,10 @@ const fn kde(id: &'static str, title: &'static str, deps: &'static [&'static str
     Step { desktop: Some(Desktop::Kde), ..step(id, title, deps) }
 }
 
+const fn extra(id: &'static str, title: &'static str) -> Step {
+    Step { extra: true, ..step(id, title, &[]) }
+}
+
 pub const STEPS: &[Step] = &[
     gnome("desktop", "Installing GNOME desktop packages", &[]),
     gnome("buildtools", "Installing build tools", &[]),
@@ -163,14 +194,7 @@ pub const STEPS: &[Step] = &[
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
-    Step {
-        id: "gnome",
-        title: "GNOME settings: Option key, extension, never locks or sleeps",
-        version: 5,
-        deps: &["gnome-ext/", "dconf/", "gnomac-settings.desktop"],
-        extra: false,
-        desktop: Some(Desktop::Gnome),
-    },
+    Step { version: 5, ..gnome("gnome", "GNOME settings: Option key, extension, never locks or sleeps", &["gnome-ext/", "dconf/", "gnomac-settings.desktop"]) },
     kde(
         "kde",
         "Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine",
@@ -187,29 +211,32 @@ pub const STEPS: &[Step] = &[
         "kdesession",
         "Installing the KDE Plasma autostart unit",
         &[
-            "kde/session.sh",
-            "kde/gnomac-session.service",
-            "kde/mac-keys.service",
-            "kde/mac-clip.service",
-            "clip-sink.py",
-            "kde/kwin.conf",
-            "kde/portal.conf",
-            "kde/stop.conf",
-            "kde/portal-name.py",
-            "units/mac-camera.service",
-            "units/mac-mic.service",
+            "units/mac-",
             "gnomac.sudoers",
             "key-sink.py",
             "cam-sink.py",
             "mic-sink.py",
             "sinkauth.py",
+            "clip-sink.py",
+            "kde/session.sh",
+            "kde/gnomac-session.service",
+            "kde/mac-clip.service",
+            "kde/kwin.conf",
+            "kde/portal.conf",
+            "kde/stop.conf",
+            "kde/portal-name.py",
         ],
     ),
-    Step { id: "chrome", title: "Installing Google Chrome", version: 1, deps: &[], extra: true, desktop: None },
-    Step { id: "t3code", title: "Installing T3 Code", version: 1, deps: &[], extra: true, desktop: None },
+    extra("chrome", "Installing Google Chrome"),
+    extra("t3code", "Installing T3 Code"),
 ];
 
+/// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
+const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "flatpak", "files", "chrome", "t3code"];
+
 pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("t3code", "T3 Code")];
+
+const FNV: u64 = 0xcbf29ce484222325;
 
 /// FNV-1a: stable across Rust versions and machines (std's hasher is not).
 fn fnv(data: impl IntoIterator<Item = u8>, mut h: u64) -> u64 {
@@ -219,48 +246,75 @@ fn fnv(data: impl IntoIterator<Item = u8>, mut h: u64) -> u64 {
     h
 }
 
-/// Hash of the assets whose paths start with one of `prefixes` (all assets when `prefixes` is None).
-pub fn assets_hash(prefixes: Option<&[&str]>) -> u64 {
-    let mut h = 0xcbf29ce484222325;
-    for (path, body) in ASSETS {
-        if prefixes.is_none_or(|ps| ps.iter().any(|p| path.starts_with(p))) {
-            h = fnv(path.bytes().chain([0]).chain(body.bytes()).chain([0]), h);
-        }
-    }
-    h
+fn uses(s: &Step, path: &str) -> bool {
+    s.deps.iter().any(|d| path.starts_with(d))
 }
 
-/// The text of `check_<id>` and `apply_<id>` in steps.sh. A function is a one-liner ending in `}` or runs to a
-/// line that is just `}`. ponytail: helpers they call (`same`, `session_env`, ...) aren't included: bump the
-/// step's version when changing one.
-pub fn step_fns(id: &str) -> Option<String> {
-    let steps = ASSETS.iter().find(|(p, _)| *p == "steps.sh")?.1;
-    let mut out = String::new();
-    for f in [format!("check_{id}() {{"), format!("apply_{id}() {{")] {
-        let mut lines = steps.lines().skip_while(|l| !l.starts_with(&f));
-        let first = lines.next()?;
-        out += first;
-        if !first.trim_end().ends_with('}') {
-            for l in lines.by_ref() {
-                out += l;
-                if l == "}" {
-                    break;
-                }
+/// The files a machine of this desktop gets: what its steps use.
+pub fn assets_for(desktop: Desktop) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    ASSETS.iter().filter(move |(p, _)| STEPS.iter().any(|s| s.desktop.is_none_or(|d| d == desktop) && uses(s, p)))
+}
+
+fn hash_assets<'a>(assets: impl Iterator<Item = &'a (&'static str, &'static str)>) -> u64 {
+    assets.fold(FNV, |h, (path, body)| fnv(path.bytes().chain([0]).chain(body.bytes()).chain([0]), h))
+}
+
+/// steps.sh's top-level definitions, in order: (name, text) of each variable and function. A function is a one-liner
+/// ending in `}` or runs to a line that is just `}`; a variable's value may span lines in double quotes.
+fn definitions() -> Vec<(&'static str, String)> {
+    let mut out = vec![];
+    let mut lines = asset("steps.sh").lines();
+    while let Some(l) = lines.next() {
+        let name = l.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').next().unwrap_or_default();
+        let rest = &l[name.len()..];
+        let mut text = l.to_string();
+        let mut until = |done: &dyn Fn(&str, &str) -> bool| {
+            let mut last = l;
+            while !done(&text, last) {
+                let Some(n) = lines.next() else { break };
+                text = format!("{text}\n{n}");
+                last = n;
             }
+        };
+        match rest {
+            _ if name.is_empty() => continue,
+            _ if rest.starts_with("() {") => until(&|t, last| last == "}" || (!t.contains('\n') && t.trim_end().ends_with('}'))),
+            _ if rest.starts_with('=') => until(&|t, _| t.matches('"').count() % 2 == 0),
+            _ => continue,
         }
+        out.push((name, text));
     }
-    Some(out)
+    out
 }
 
-/// The version recorded for a step: its own number plus the hash of its own functions and of what it consumes,
-/// so editing a step reruns it.
-pub fn step_version(s: &Step) -> String {
-    let fns = || fnv(step_fns(s.id).unwrap_or_default().bytes(), 0xcbf29ce484222325);
-    match (s.id, s.deps) {
-        ("assets", _) => format!("{}.{:016x}", s.version, assets_hash(None)),
-        (_, []) => format!("{}.{:016x}", s.version, fns()),
-        (_, deps) => format!("{}.{:016x}", s.version, assets_hash(Some(deps)) ^ fns()),
+/// All of steps.sh that decides what a step does: its check_ and apply_ functions and every variable and helper they
+/// use, directly or through each other. Full-line comments don't count. None: a function is missing.
+pub fn step_code(id: &str) -> Option<String> {
+    let defs = definitions();
+    let mut used = std::collections::BTreeSet::new();
+    let mut todo: Vec<&str> = vec![];
+    for f in [format!("check_{id}"), format!("apply_{id}")] {
+        todo.push(defs.iter().find(|d| d.0 == f)?.0);
     }
+    while let Some(name) = todo.pop() {
+        if used.insert(name) {
+            let text = &defs.iter().find(|d| d.0 == name)?.1;
+            let words = text.lines().filter(|l| !l.trim_start().starts_with('#')).flat_map(|l| l.split(|c: char| !c.is_ascii_alphanumeric() && c != '_'));
+            todo.extend(words.filter_map(|w| defs.iter().find(|d| d.0 == w)).map(|d| d.0));
+        }
+    }
+    let code = defs.iter().filter(|d| used.contains(d.0)).flat_map(|d| d.1.lines()).filter(|l| !l.trim_start().starts_with('#'));
+    Some(code.collect::<Vec<_>>().join("\n"))
+}
+
+/// The version recorded for a step: its own number plus the hash of its code and of the files it uses, so editing
+/// either reruns it (and only on machines of a desktop that uses it).
+pub fn step_version(s: &Step, desktop: Desktop) -> String {
+    let h = match s.id {
+        "assets" => hash_assets(assets_for(desktop)),
+        id => fnv(step_code(id).unwrap_or_default().bytes(), hash_assets(ASSETS.iter().filter(|(p, _)| uses(s, p)))),
+    };
+    format!("{}.{h:016x}", s.version)
 }
 
 pub fn selected<'a>(desktop: Desktop, extras: &[String]) -> Vec<&'a Step> {
@@ -284,7 +338,7 @@ pub fn decide(recorded: Option<&str>, want: &str, check_ok: bool) -> Action {
 
 /// The asset's text (for scripts the app pipes into the machine directly).
 pub fn asset(path: &str) -> &'static str {
-    ASSETS.iter().find(|(p, _)| *p == path).map(|(_, b)| *b).unwrap_or_default()
+    ASSETS.iter().find(|(p, _)| *p == path).unwrap_or_else(|| panic!("no guest file {path}")).1
 }
 
 /// Single-quote for the shell.
@@ -294,25 +348,24 @@ pub fn shq(s: &str) -> String {
 
 /// The script that runs one function from steps.sh with the app's variables set.
 pub fn step_script(call: &str, mac_home: &str) -> String {
-    let steps = ASSETS.iter().find(|(p, _)| *p == "steps.sh").unwrap().1;
-    format!("GNOMAC_MAC_HOME={}\n{steps}\n{call}\n", shq(mac_home))
+    format!("GNOMAC_MAC_HOME={}\n{}\n{call}\n", shq(mac_home), asset("steps.sh"))
 }
 
-/// One script that writes every asset into GUEST_DIR (in place: files built there, like the viewer, stay).
-pub fn assets_script() -> String {
+/// One script that writes the desktop's files into GUEST_DIR (in place: files built there, like the viewer, stay).
+pub fn assets_script(desktop: Desktop) -> String {
     // build.sh applies every *.patch it finds: drop old ones so a renamed patch is not applied twice
     let mut s = format!("set -euo pipefail\nD={GUEST_DIR}\nsudo -n mkdir -p $D\nsudo -n rm -f $D/mdk/*.patch\n");
-    for (path, body) in ASSETS {
+    for (path, body) in assets_for(desktop) {
         let mode = if path.ends_with(".sh") || path.ends_with(".py") { 755 } else { 644 };
         let dir = path.rsplit_once('/').map(|(d, _)| d).unwrap_or(".");
         s += &format!("sudo -n mkdir -p $D/{dir}\nsudo -n tee $D/{path} >/dev/null <<'{EOF_MARK}'\n{body}{EOF_MARK}\nsudo -n chmod {mode} $D/{path}\n");
     }
-    s += &format!("echo {:016x} | sudo -n tee $D/.hash >/dev/null\n", assets_hash(None));
+    s += &format!("echo {:016x} | sudo -n tee $D/.hash >/dev/null\n", hash_assets(assets_for(desktop)));
     s
 }
 
-fn assets_check() -> String {
-    format!("[ \"$(cat {GUEST_DIR}/.hash 2>/dev/null)\" = {:016x} ]", assets_hash(None))
+fn assets_check(desktop: Desktop) -> String {
+    format!("[ \"$(cat {GUEST_DIR}/.hash 2>/dev/null)\" = {:016x} ]", hash_assets(assets_for(desktop)))
 }
 
 fn record_script(id: &str, version: &str) -> String {
@@ -330,15 +383,53 @@ pub enum Event<'a> {
     Line(&'a str),
 }
 
-/// Run every selected step in order. Stops at the first failure (a rerun resumes there).
-pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &[String], on: &mut dyn FnMut(Event)) -> Result<(), String> {
+/// Which desktop a machine is for, as text: the marker (written before the first step since 0.2.1; 0.2.0 wrote it on
+/// KDE machines only), then the recorded steps.
+const LOOK: &str = "echo \"DESKTOP=$(cat ~/.config/gnomac/desktop 2>/dev/null)\"; cat ~/.local/state/gnomac/steps 2>/dev/null || true";
+
+/// `text`: LOOK's output. A finished session says more than packages alone: 0.2.0 could start installing Plasma on a
+/// GNOME machine.
+fn desktop_of(text: &str) -> Option<Desktop> {
+    let marker = text.lines().find_map(|l| Desktop::parse(l.strip_prefix("DESKTOP=")?.trim()));
+    let state = parse_state(text);
+    let first = |ids: [(&str, Desktop); 4]| ids.into_iter().find(|(id, _)| state.contains_key(*id)).map(|(_, d)| d);
+    marker.or_else(|| first([("session", Desktop::Gnome), ("kdesession", Desktop::Kde), ("desktop", Desktop::Gnome), ("kdedesktop", Desktop::Kde)]))
+}
+
+/// An error when the running machine was set up for another desktop than `want`.
+pub fn refuse_other_desktop(orb: &Orb, machine: &str, want: Desktop) -> Result<(), String> {
+    match desktop_of(&orb.peek(machine, LOOK, crate::orb::QUICK)?).filter(|d| *d != want) {
+        None => Ok(()),
+        Some(d) => Err(other_desktop(machine, d, want)),
+    }
+}
+
+pub fn other_desktop(machine: &str, has: Desktop, want: Desktop) -> String {
+    format!("machine '{machine}' is set up for {}: {} needs a machine of its own", has.name(), want.name())
+}
+
+/// What a run did.
+#[derive(Default, Debug)]
+pub struct Done {
+    /// an open desktop must be reopened to use what changed
+    pub reopen: bool,
+    /// not done, though everything still works
+    pub warning: Option<String>,
+}
+
+/// Run every selected step in order. Stops at the first failure (a rerun resumes there), except that a viewer which
+/// can't be rebuilt doesn't hold up the rest while the one there still matches the installed mutter.
+pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
+    refuse_other_desktop(orb, machine, desktop)?;
     let steps = selected(desktop, extras);
-    let state = parse_state(&orb.script(machine, &format!("cat {STATE_FILE} 2>/dev/null || true"), &mut |_| {})?);
+    let mark = format!("mkdir -p ~/.config/gnomac && echo {} > ~/.config/gnomac/desktop\n{LOOK}", desktop.id());
+    let state = parse_state(&orb.script(machine, &mark, &mut |_| {})?);
     let total = steps.len();
+    let mut done = Done::default();
     for (index, s) in steps.into_iter().enumerate() {
-        let want = step_version(s);
+        let want = step_version(s, desktop);
         let (check, apply) = if s.id == "assets" {
-            (assets_check(), assets_script())
+            (assets_check(desktop), assets_script(desktop))
         } else {
             (step_script(&format!("check_{}", s.id), mac_home), step_script(&format!("apply_{}", s.id), mac_home))
         };
@@ -350,15 +441,24 @@ pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &
             continue;
         }
         on(Event::Step { index, total, title: s.title, skipped: false });
-        orb.script(machine, &apply, &mut |l| on(Event::Line(l))).map_err(|e| format!("{}: {e}", s.title))?;
-        if !orb.check(machine, &check) {
-            return Err(format!("{}: finished, but its check still fails", s.title));
+        let r = orb
+            .script(machine, &apply, &mut |l| on(Event::Line(l)))
+            .map_err(|e| format!("{}: {e}", s.title))
+            .and_then(|_| if orb.check(machine, &check) { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) });
+        match r {
+            Err(e) if s.id == "viewer" && orb.check(machine, &viewer_current()) => {
+                on(Event::Line(&e));
+                done.warning = Some(format!("The window viewer was not rebuilt and stays as it was (Repair tries again). {e}"));
+                continue;
+            }
+            r => r?,
         }
         orb.script(machine, &record_script(s.id, &want), &mut |_| {})?;
+        done.reopen |= !QUIET.contains(&s.id);
     }
     // which Gnomac last set the machine up: the app offers a setup upgrade only when this differs from itself
     orb.script(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")), &mut |_| {})?;
-    Ok(())
+    Ok(done)
 }
 
 /// Shell test: the patched viewer was built for the installed mutter (a dnf upgrade moves mutter, not the viewer).
@@ -369,28 +469,52 @@ pub fn viewer_current() -> String {
 }
 
 /// What the machine recorded (no checks run: cheap enough for the status display), in one round trip.
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct Recorded {
     pub done: usize,
     pub total: usize,
-    pub gnome: Option<String>,
+    /// the desktop's version ("51.2")
+    pub desktop_version: Option<String>,
     /// mutter is newer than the viewer built for it
     pub viewer_stale: bool,
-    /// the Gnomac version whose setup last finished on the machine
+    /// a session was installed, by this or an older Gnomac: the desktop can be opened
+    pub installed: bool,
+    /// the machine is another desktop's
+    pub other: Option<Desktop>,
+    /// the Gnomac version whose setup last finished on the machine (None: before 0.1.7, or never)
     pub by: Option<String>,
 }
 
-pub fn recorded_done(orb: &Orb, machine: &str, desktop: Desktop, extras: &[String]) -> Result<Recorded, String> {
-    let stale = if desktop == Desktop::Gnome { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
-    let out = orb.script(
-        machine,
-        &format!("cat {STATE_FILE} 2>/dev/null || true; rpm -q --qf 'GNOME=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}", desktop.version_pkg()),
-        &mut |_| {},
-    )?;
-    let gnome = out.lines().find_map(|l| l.strip_prefix("GNOME=")).map(String::from);
-    let state = parse_state(&out);
+impl Recorded {
+    pub fn complete(&self) -> bool {
+        self.done == self.total
+    }
+}
+
+pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, extras: &[String]) -> Result<Recorded, String> {
+    let stale = if desktop.has_viewer() { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
+    let look = format!("{LOOK}; rpm -q --qf 'VERSION=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}", desktop.version_pkg());
+    Ok(parse_recorded(&orb.peek(machine, &look, crate::orb::QUICK)?, desktop, extras))
+}
+
+fn parse_recorded(out: &str, desktop: Desktop, extras: &[String]) -> Recorded {
+    let state = parse_state(out);
     let steps = selected(desktop, extras);
-    let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s))).count();
-    Ok(Recorded { done, total: steps.len(), gnome, viewer_stale: out.lines().any(|l| l == "VIEWER_STALE"), by: state.get("gnomac").cloned() })
+    let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s, desktop))).count();
+    let session = match desktop {
+        Desktop::Gnome => "session",
+        Desktop::Kde => "kdesession",
+    };
+    let installed = state.contains_key(session);
+    Recorded {
+        done,
+        total: steps.len(),
+        desktop_version: out.lines().find_map(|l| l.strip_prefix("VERSION=")).map(String::from),
+        viewer_stale: installed && out.lines().any(|l| l == "VIEWER_STALE"),
+        installed,
+        other: desktop_of(out).filter(|d| *d != desktop),
+        by: state.get("gnomac").cloned(),
+    }
 }
 
 /// `bash -n` on a script: syntax only, nothing runs (tests of the scripts the app pipes into machines).
@@ -408,7 +532,9 @@ mod tests {
 
     #[test]
     fn piped_scripts_parse() {
-        assert!(bash_syntax_ok(&assets_script()));
+        for d in DESKTOPS {
+            assert!(bash_syntax_ok(&assets_script(d)));
+        }
         assert!(bash_syntax_ok(&viewer_current()));
         for s in STEPS.iter().filter(|s| s.id != "assets") {
             for f in ["check", "apply"] {
@@ -422,9 +548,8 @@ mod tests {
     /// Every asset makes some step rerun when it changes (else an update never reaches existing machines).
     #[test]
     fn every_asset_reruns_a_step() {
-        const NOT_A_STEP: &[&str] = &["steps.sh", "prefs.sh", "kde/prefs.sh"]; // steps.sh: the assets step; prefs.sh: run by the app
         for (path, _) in ASSETS {
-            assert!(NOT_A_STEP.contains(path) || STEPS.iter().any(|s| s.deps.iter().any(|d| path.starts_with(d))), "{path}: no step depends on it");
+            assert_ne!(APP_SIDE.contains(path), STEPS.iter().any(|s| uses(s, path)), "{path}: no step depends on it, or an app-side script is copied");
         }
     }
 
@@ -447,16 +572,13 @@ mod tests {
 
     #[test]
     fn steps_well_formed() {
-        let steps_sh = ASSETS.iter().find(|(p, _)| *p == "steps.sh").unwrap().1;
         let mut ids = std::collections::HashSet::new();
         for s in STEPS {
             assert!(ids.insert(s.id), "duplicate step {}", s.id);
             if s.id != "assets" {
-                assert!(steps_sh.contains(&format!("check_{}() {{", s.id)), "no check_{}", s.id);
-                assert!(steps_sh.contains(&format!("apply_{}() {{", s.id)), "no apply_{}", s.id);
-                // both functions extracted whole: each ends in `}` and the text parses on its own
-                let f = step_fns(s.id).unwrap_or_else(|| panic!("can't extract {}'s functions", s.id));
-                assert!(f.contains(&format!("apply_{}() {{", s.id)) && f.trim_end().ends_with('}'), "{}: {f}", s.id);
+                // both functions extracted whole, with what they use: the text parses on its own
+                let f = step_code(s.id).unwrap_or_else(|| panic!("no check_{0} or apply_{0}", s.id));
+                assert!(f.contains(&format!("apply_{}() {{", s.id)) && bash_syntax_ok(&f), "{}: {f}", s.id);
             }
             for d in s.deps {
                 assert!(ASSETS.iter().any(|(p, _)| p.starts_with(d)), "{} depends on missing {d}", s.id);
@@ -470,7 +592,7 @@ mod tests {
         }
         // the extension loads only on listed Shell versions: (Fedora, its GNOME) for every Fedora tested, incl. the
         // canary's (.github/workflows/canary.yml) and the image's
-        let meta = ASSETS.iter().find(|(p, _)| *p == "gnome-ext/gnomac@gnomac/metadata.json").unwrap().1;
+        let meta = asset("gnome-ext/gnomac@gnomac/metadata.json");
         for (fedora, gnome) in [("44", "50"), ("45", "51")] {
             assert!(meta.contains(&format!("\"{gnome}\"")), "extension's shell-version lacks GNOME {gnome} (Fedora {fedora})");
         }
@@ -493,21 +615,45 @@ mod tests {
             assert!(gn.contains(&id) && !kde.contains(&id), "{id}");
         }
         assert!(!gn.contains(&"kde") && !gn.contains(&"kdesession"));
-        assert!(title_matches("KDE Wayland Compositor ", "KDE Wayland Compositor WL-0 — Press right control key to grab pointer"));
+        let kde = Desktop::Kde.window_rule("m");
+        assert!(title_matches(&kde, "KDE Wayland Compositor WL-0 — Press right control key to grab pointer"));
+        assert!(title_matches(&kde, "KDE-Wayland-Compositor WL-0 — Drücken sie die rechte Strg-Taste, um den Mauszeiger einzufangen"));
+        assert!(!title_matches(&kde, "GNOME — gnome"));
         assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
     }
 
     #[test]
-    fn versions_follow_assets() {
-        let layer = STEPS.iter().find(|s| s.id == "layer").unwrap();
-        let net = STEPS.iter().find(|s| s.id == "network").unwrap();
-        let own = |id| fnv(step_fns(id).unwrap().bytes(), 0xcbf29ce484222325);
-        assert_eq!(step_version(net), format!("1.{:016x}", own("network"))); // no deps: its own functions only
-        assert!(step_version(layer).starts_with("1."));
-        assert_ne!(assets_hash(Some(&["layer/"])), assets_hash(Some(&["mdk/"])));
-        assert_eq!(step_version(layer), format!("1.{:016x}", assets_hash(Some(&["layer/"])) ^ own("layer"))); // its own deps only
+    fn versions_follow_code_and_files() {
+        let get = |id| STEPS.iter().find(|s| s.id == id).unwrap();
+        // variables and helpers count, through each other too
+        assert!(step_code("desktop").unwrap().contains("adwaita-sans-fonts"), "the package list, all its lines");
+        assert!(step_code("t3code").unwrap().contains("T3_SHA256="));
+        assert!(step_code("session").unwrap().contains("ELECTRON_"), "session_env, a helper of a helper");
+        assert!(!step_code("network").unwrap().contains("KDE_PKGS") && !step_code("audio").unwrap().contains("dnf"));
+        assert!(step_version(get("gnome"), Desktop::Gnome).starts_with("5."));
+        // a KDE-only file changes nothing for GNOME machines
+        let paths = |d| assets_for(d).map(|a| a.0).collect::<Vec<_>>();
+        assert!(!paths(Desktop::Gnome).iter().any(|p| p.starts_with("kde/") || *p == "clip-sink.py"));
+        assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("mdk/") || p.starts_with("gnome-ext/") || *p == "units/gnomac-session.service"));
+        assert!(paths(Desktop::Kde).contains(&"units/mac-keys.service") && paths(Desktop::Gnome).contains(&"units/mac-keys.service"));
+        assert_ne!(step_version(get("assets"), Desktop::Gnome), step_version(get("assets"), Desktop::Kde));
+        assert!(QUIET.iter().all(|q| STEPS.iter().any(|s| s.id == *q)));
         // pinned FNV-1a test vector, so a hash change is deliberate
-        assert_eq!(fnv(*b"a", 0xcbf29ce484222325), 0xaf63dc4c8601ec8c);
+        assert_eq!(fnv(*b"a", FNV), 0xaf63dc4c8601ec8c);
+    }
+
+    #[test]
+    fn a_machine_belongs_to_one_desktop() {
+        let gnome_016 = "DESKTOP=\ndesktop 1.ab\nviewer 1.cd\nsession 1.ef\n"; // no marker before 0.2.1
+        assert_eq!(desktop_of(gnome_016), Some(Desktop::Gnome));
+        assert_eq!(desktop_of("DESKTOP=kde\nkdedesktop 1.ab\n"), Some(Desktop::Kde));
+        assert_eq!(desktop_of("DESKTOP=\nkdedesktop 1.ab\n"), Some(Desktop::Kde), "interrupted before the marker (0.2.0)");
+        assert_eq!(desktop_of("DESKTOP=\ndesktop 1\nsession 1\nkdedesktop 1\n"), Some(Desktop::Gnome), "0.2.0 added Plasma to it");
+        assert_eq!(desktop_of("DESKTOP=\n"), None);
+        let r = parse_recorded(gnome_016, Desktop::Gnome, &[]);
+        assert!(r.installed && !r.complete() && !r.viewer_stale && r.other.is_none() && r.by.is_none());
+        assert_eq!(parse_recorded(gnome_016, Desktop::Kde, &[]).other, Some(Desktop::Gnome));
+        assert!(!parse_recorded("DESKTOP=gnome\nVIEWER_STALE\n", Desktop::Gnome, &[]).viewer_stale, "never built is not stale");
     }
 
     #[test]
@@ -517,8 +663,8 @@ mod tests {
             assert!(!body.contains(EOF_MARK), "{path} contains the heredoc marker");
             assert!(!path.contains(' ') && !path.starts_with('/') && !path.contains(".."), "bad path {path}");
         }
-        let s = assets_script();
-        assert_eq!(s.matches(&format!("<<'{EOF_MARK}'")).count(), ASSETS.len());
+        let s = assets_script(Desktop::Gnome);
+        assert_eq!(s.matches(&format!("<<'{EOF_MARK}'")).count(), assets_for(Desktop::Gnome).count());
         assert!(
             s.starts_with("set -euo pipefail\nD=/opt/gnomac\n")
                 && s.contains("chmod 755 $D/layer/install.sh")

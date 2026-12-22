@@ -90,17 +90,16 @@ pub(super) fn card(mtm: MainThreadMarker, rows: &[Retained<NSView>]) -> Retained
     s
 }
 
-pub(super) struct Builder<'a> {
+struct Builder<'a> {
     mtm: MainThreadMarker,
     target: &'a AnyObject,
     ui: Ui,
 }
 
-impl Builder<'_> {
-    fn lbl(&mut self, key: isize, l: &Retained<NSTextField>) {
-        self.ui.labels.push((key, l.clone()));
-    }
+/// A page's views, top to bottom.
+type Views = Vec<Retained<NSView>>;
 
+impl Builder<'_> {
     fn switch(&mut self, tag: isize) -> Retained<NSView> {
         let s = NSSwitch::new(self.mtm);
         unsafe {
@@ -119,14 +118,15 @@ impl Builder<'_> {
         b
     }
 
-    /// Icon tile, title, subtitle (optionally live-updated under `key`), and a control on the right.
-    fn row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, sub: &str, key: Option<isize>, control: Option<Retained<NSView>>) -> Retained<NSView> {
+    /// Icon tile, title, subtitle, and a control on the right.
+    fn row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, sub: impl Into<Sub>, control: Option<Retained<NSView>>) -> Retained<NSView> {
         let mtm = self.mtm;
         let t = label(mtm, title, 14.0, false, None);
-        let s = label(mtm, sub, 12.0, false, Some(NSColor::secondaryLabelColor()));
+        let s = label(mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
         s.setPreferredMaxLayoutWidth(CARD - 250.0);
-        if let Some(k) = key {
-            self.lbl(k, &s);
+        match sub.into() {
+            Sub::Fixed(text) => s.setStringValue(&ns(&text)),
+            Sub::Live(key) => self.ui.labels.push((key, s.clone())),
         }
         let texts = vstack(mtm, &[&t, &s], 2.0);
         texts.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
@@ -140,25 +140,394 @@ impl Builder<'_> {
         size(&r, Some(CARD), None);
         r.into_super()
     }
+
+    fn switch_row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, sub: impl Into<Sub>, tag: isize) -> Retained<NSView> {
+        let s = self.switch(tag);
+        self.row(sym, color, title, sub, Some(s))
+    }
+
+    fn button_row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, sub: impl Into<Sub>, button: &str, tag: isize) -> Retained<NSView> {
+        let b = self.button(button, tag);
+        self.row(sym, color, title, sub, Some(view(&b)))
+    }
+
+    fn popup(&self) -> Retained<NSPopUpButton> {
+        NSPopUpButton::initWithFrame_pullsDown(self.mtm.alloc(), NSRect::ZERO, false)
+    }
+
+    /// The card on top of Home: icon, state, the big button.
+    fn hero(&mut self) -> Retained<NSView> {
+        let mtm = self.mtm;
+        let icon = NSImageView::new(mtm);
+        if let Some(img) = NSApplication::sharedApplication(mtm).applicationIconImage() {
+            icon.setImage(Some(&img));
+        }
+        size(&icon, Some(150.0), Some(150.0));
+        let title = label(mtm, "Gnomac", 34.0, true, None);
+        let status = label(mtm, "", 15.0, false, Some(NSColor::secondaryLabelColor()));
+        status.setPreferredMaxLayoutWidth(400.0);
+        let detail = label(mtm, "", 12.5, false, Some(NSColor::tertiaryLabelColor()));
+        detail.setPreferredMaxLayoutWidth(400.0);
+        self.ui.labels.extend([(lbl::STATUS, status.clone()), (lbl::DETAIL, detail.clone())]);
+        let launch = unsafe { NSButton::buttonWithTitle_target_action(&ns("Launch"), Some(self.target), Some(sel!(act:)), mtm) };
+        launch.setTag(act::LAUNCH);
+        launch.setKeyEquivalent(&ns("\r")); // default button: drawn in the accent color
+        launch.setControlSize(NSControlSize::Large);
+        launch.setImagePosition(NSCellImagePosition::ImageLeft);
+        launch.setFont(Some(&NSFont::systemFontOfSize(15.0)));
+        self.ui.launch = Some(launch.clone());
+        let bar = NSProgressIndicator::new(mtm);
+        bar.setIndeterminate(false);
+        bar.setHidden(true);
+        size(&bar, Some(220.0), None);
+        self.ui.bar = Some(bar.clone());
+        let texts = vstack(mtm, &[&title, &status, &detail, &hstack(mtm, &[&launch, &bar], 14.0)], 6.0);
+        texts.setCustomSpacing_afterView(14.0, &detail);
+        let hero = hstack(mtm, &[&icon, &texts], 26.0);
+        hero.setEdgeInsets(NSEdgeInsets { top: 24.0, left: 24.0, bottom: 24.0, right: 24.0 });
+        size(&hero, Some(CARD), None);
+        style(&hero, &NSColor::colorWithWhite_alpha(0.5, 0.07), 14.0, true);
+        hero.into_super()
+    }
+
+    fn home(&mut self) -> Views {
+        let desktops = self.popup();
+        provision::DESKTOPS.iter().for_each(|d| desktops.addItemWithTitle(&ns(d.name())));
+        unsafe {
+            desktops.setTarget(Some(self.target));
+            desktops.setAction(Some(sel!(act:)));
+        }
+        desktops.setTag(act::DESKTOP);
+        self.ui.desktop = Some(desktops.clone());
+        let quick = [
+            self.switch_row(
+                "arrow.up.left.and.arrow.down.right",
+                NSColor::blackColor(),
+                "Immersive Mode",
+                "The desktop opens filling the screen. Takes effect the next time it opens.",
+                pref("immersive"),
+            ),
+            self.switch_row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", lbl::KEYBOARD, pref("keyboard_match")),
+            self.switch_row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", lbl::CMD, pref("cmd_capture")),
+            self.row(
+                "rectangle.stack.fill",
+                NSColor::systemIndigoColor(),
+                "Desktop",
+                "GNOME or KDE Plasma. Each has its own machine: switching keeps the other one as it is.",
+                Some(view(&desktops)),
+            ),
+            self.switch_row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "The desktop and its apps use the dark style.", pref("dark")),
+            self.button_row("cpu", NSColor::systemPinkColor(), "Resources", lbl::RESOURCES, "Configure…", act::RESOURCES),
+        ];
+        vec![self.hero(), section(self.mtm, "Quick Settings"), view(&card(self.mtm, &quick))]
+    }
+
+    fn apps(&mut self) -> Views {
+        let mut rows = vec![];
+        for (i, (id, name)) in EXTRAS.iter().enumerate() {
+            let tag = act::EXTRA + i as isize;
+            if *id == "chrome" {
+                let sub = "Google's official arm64 build, kept up to date by dnf. GPU-accelerated; sees the Mac camera through the bridge.";
+                rows.push(self.switch_row("globe", NSColor::systemOrangeColor(), name, sub, tag));
+                rows.push(self.button_row(
+                    "key.fill",
+                    NSColor::systemYellowColor(),
+                    "Import from Mac Chrome",
+                    "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.",
+                    "Import…",
+                    act::CHROME_IMPORT,
+                ));
+            } else {
+                let sub = "The official arm64 AppImage, checksum-verified. Updates itself.";
+                rows.push(self.switch_row("chevron.left.forwardslash.chevron.right", NSColor::systemGreenColor(), name, sub, tag));
+                rows.push(self.button_row(
+                    "slider.horizontal.3",
+                    NSColor::systemPurpleColor(),
+                    "Import from Mac T3",
+                    "Your T3 web app preferences: labs, threads, composer, sidebar, fonts.",
+                    "Import…",
+                    act::T3_IMPORT,
+                ));
+            }
+        }
+        rows.push(self.button_row(
+            "key.horizontal.fill",
+            NSColor::systemGrayColor(),
+            "SSH keys and config",
+            "Links your Mac's ~/.ssh into Linux: same keys and hosts, always current. Optional.",
+            "Import",
+            act::SSH_IMPORT,
+        ));
+        rows.push(self.button_row(
+            "terminal.fill",
+            NSColor::systemIndigoColor(),
+            "GitHub CLI",
+            "Installs gh in Linux with your Mac settings and github.com sign-in. Optional.",
+            "Import…",
+            act::GH_IMPORT,
+        ));
+        rows.push(self.row(
+            "bag.fill",
+            NSColor::systemBlueColor(),
+            "Everything else",
+            "Install from Software or Discover inside Linux (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.",
+            None,
+        ));
+        vec![view(&card(self.mtm, &rows))]
+    }
+
+    fn permissions(&mut self) -> Views {
+        let rows = [
+            self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", lbl::CAMERA, act::CAMERA),
+            self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", lbl::MIC, act::MIC),
+            self.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None),
+            self.row(
+                "lock.open.fill",
+                NSColor::systemGrayColor(),
+                "No Linux Passwords",
+                "Your Mac account is the security boundary: installing software or changing settings in Linux never asks for a password.",
+                None,
+            ),
+        ];
+        vec![view(&card(self.mtm, &rows))]
+    }
+
+    fn sharing(&mut self) -> Views {
+        let home = format!("{} has the same path inside Linux, and is \"Mac Home\" in Files.", app::mac_home());
+        let rows = [
+            self.switch_row("doc.on.clipboard", NSColor::systemIndigoColor(), "Share Clipboard", lbl::CLIPBOARD, pref("clipboard")),
+            self.row("house.fill", NSColor::systemTealColor(), "Mac Home in Linux", home.as_str(), None),
+            self.button_row("externaldrive.fill", NSColor::systemBlueColor(), "Linux Files on the Mac", lbl::LINUX_FILES, "Show in Finder", act::FINDER),
+        ];
+        vec![view(&card(self.mtm, &rows))]
+    }
+
+    fn network(&mut self) -> Views {
+        let rows = [
+            self.row("globe", NSColor::systemBlueColor(), "Hostname", lbl::HOST, None),
+            self.row("point.3.connected.trianglepath.dotted", NSColor::systemIndigoColor(), "Address", lbl::IP, None),
+            self.row(
+                "wifi",
+                NSColor::systemGreenColor(),
+                "Online for Apps",
+                "Linux uses the Mac's connection; apps always see it as online (NetworkManager is off).",
+                None,
+            ),
+        ];
+        vec![view(&card(self.mtm, &rows))]
+    }
+
+    fn machine(&mut self) -> Views {
+        let mtm = self.mtm;
+        let snapshots = self.popup();
+        size(&snapshots, Some(210.0), None);
+        self.ui.snapshots = Some(snapshots.clone());
+        let snap = hstack(mtm, &[&snapshots, &self.button("Restore…", act::RESTORE), &self.button("Take", act::SNAPSHOT)], 6.0);
+        let run = hstack(mtm, &[&self.button("Close", act::CLOSE), &self.button("Start", act::START_STOP)], 6.0);
+        let rows = [
+            self.row("cpu.fill", NSColor::systemPurpleColor(), "State", lbl::MACHINE, Some(view(&run))),
+            self.button_row("slider.horizontal.3", NSColor::systemPinkColor(), "Resources", lbl::RESOURCES, "Configure…", act::RESOURCES),
+            self.row("clock.arrow.circlepath", NSColor::systemOrangeColor(), "Snapshots", lbl::SNAPSHOTS, Some(view(&snap))),
+            self.button_row(
+                "archivebox.fill",
+                NSColor::systemBrownColor(),
+                "Backup",
+                "A full copy of the machine to ~/gnomac backups (OrbStack can import it).",
+                "Export…",
+                act::EXPORT,
+            ),
+            self.button_row("wrench.and.screwdriver.fill", NSColor::systemGrayColor(), "Setup", lbl::SETUP, "Repair", act::REPAIR),
+            self.button_row(
+                "trash.fill",
+                NSColor::systemRedColor(),
+                "Delete Machine",
+                "Removes Linux and everything in it. Your Mac files stay.",
+                "Delete…",
+                act::DELETE,
+            ),
+        ];
+        vec![view(&card(mtm, &rows))]
+    }
+
+    fn startup(&mut self) -> Views {
+        let rows = [
+            self.switch_row(
+                "person.crop.circle.fill",
+                NSColor::systemBlueColor(),
+                "Open Gnomac at Login",
+                "Gnomac starts with your Mac (menu bar item and window).",
+                act::LOGIN,
+            ),
+            self.switch_row(
+                "play.circle.fill",
+                NSColor::systemGreenColor(),
+                "Launch the Desktop When Gnomac Opens",
+                "Skip the Launch click.",
+                pref("launch_on_open"),
+            ),
+            self.switch_row(
+                "arrow.down.circle.fill",
+                NSColor::systemTealColor(),
+                "Check for New Versions",
+                "Once a day Gnomac asks GitHub (api.github.com) for its latest release. Nothing about you or your Mac is sent.",
+                pref("update_check"),
+            ),
+            self.button_row("shippingbox.fill", NSColor::systemIndigoColor(), "Version", lbl::NEW_VERSION, "Download", act::DOWNLOAD),
+            self.switch_row(
+                "power",
+                NSColor::systemGrayColor(),
+                "Desktop Starts with the Machine",
+                "It comes back by itself after OrbStack or the Mac restarts.",
+                pref("autostart"),
+            ),
+        ];
+        vec![view(&card(self.mtm, &rows))]
+    }
+
+    /// The pages, one shown at a time, below their title.
+    fn content(&mut self) -> Retained<NSView> {
+        let mtm = self.mtm;
+        let content = NSView::new(mtm);
+        content.setFrame(NSRect::new(NSPoint::new(SIDEBAR, 0.0), NSSize::new(W - SIDEBAR, H)));
+        // in the order of PAGES
+        for page in [self.home(), self.apps(), self.permissions(), self.sharing(), self.network(), self.machine(), self.startup()] {
+            let p = NSStackView::new(mtm);
+            p.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+            p.setAlignment(NSLayoutAttribute::Leading);
+            p.setSpacing(14.0);
+            p.setEdgeInsets(NSEdgeInsets { top: 90.0, left: 40.0, bottom: 20.0, right: 40.0 });
+            p.setFrame(content.bounds());
+            page.iter().for_each(|v| p.addView_inGravity(v, NSStackViewGravity::Top));
+            content.addSubview(&p);
+            self.ui.pages.push(p);
+        }
+        let title = label(mtm, PAGES[0].0, 20.0, true, None);
+        self.ui.page_title = Some(title.clone());
+        let holder = hstack(mtm, &[&title], 0.0);
+        holder.setFrame(NSRect::new(NSPoint::new(44.0, H - 70.0), NSSize::new(400.0, 40.0)));
+        content.addSubview(&holder);
+        content
+    }
+
+    fn sidebar(&mut self) -> Retained<NSVisualEffectView> {
+        let mtm = self.mtm;
+        let sidebar = NSVisualEffectView::new(mtm);
+        sidebar.setMaterial(NSVisualEffectMaterial::Sidebar);
+        sidebar.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
+        sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR, H)));
+        let side = NSStackView::new(mtm);
+        side.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+        side.setAlignment(NSLayoutAttribute::Leading);
+        side.setSpacing(6.0);
+        side.setEdgeInsets(NSEdgeInsets { top: 60.0, left: 16.0, bottom: 20.0, right: 16.0 });
+        side.setFrame(sidebar.bounds());
+        for (i, (name, sym, color)) in PAGES.iter().enumerate() {
+            let t = tile(mtm, sym, &color(), 26.0);
+            let l = label(mtm, name, 14.0, false, None);
+            let item = hstack(mtm, &[&t, &l], 10.0);
+            item.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 8.0, bottom: 5.0, right: 8.0 });
+            size(&item, Some(SIDEBAR - 32.0), None);
+            let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self.target), Some(sel!(page:))) };
+            item.addGestureRecognizer(&g);
+            side.addView_inGravity(&item, NSStackViewGravity::Top);
+            if i == 0 {
+                side.setCustomSpacing_afterView(16.0, &item); // Home stands apart, as in Settings apps
+            }
+            self.ui.sidebar.push((item, l));
+        }
+        let version = label(mtm, &format!("Version {}", env!("CARGO_PKG_VERSION")), 12.0, false, Some(NSColor::secondaryLabelColor()));
+        let log = self.button("Show Log…", act::LOG);
+        log.setBordered(false);
+        log.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
+        let footer = vstack(mtm, &[&version, &log], 2.0);
+        footer.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 12.0, bottom: 0.0, right: 0.0 });
+        side.addView_inGravity(&footer, NSStackViewGravity::Bottom);
+        sidebar.addSubview(&side);
+        sidebar
+    }
+
+    /// The menu-bar item. It lives as long as the returned value.
+    fn menu_bar(&mut self) -> Retained<NSStatusItem> {
+        let mtm = self.mtm;
+        let menu = NSMenu::new(mtm);
+        menu.setAutoenablesItems(false);
+        let mut item = |title: &str, tag: isize, key: &str| {
+            let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(sel!(menuAct:)), &ns(key)) };
+            unsafe { it.setTarget(Some(self.target)) };
+            it.setTag(tag);
+            self.ui.menu.push((tag, it.clone()));
+            menu.addItem(&it);
+            it
+        };
+        item("Launch", act::LAUNCH, "");
+        let fs = item("Full Screen", act::FULLSCREEN, "f");
+        fs.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command);
+        hotkey::register(self.target.retain(), fs);
+        item("Close", act::CLOSE, "");
+        item("Update System", act::UPDATE, "");
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        item("Mac Camera in Linux", act::CAMERA, "");
+        item("Mac Microphone in Linux", act::MIC, "");
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        item("Show Gnomac", act::SHOW_WINDOW, "");
+        menu.addItem(&menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"));
+        let status = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
+        if let Some(b) = status.button(mtm) {
+            match symbol("macwindow.on.rectangle", 14.0) {
+                Some(img) => {
+                    img.setTemplate(true);
+                    b.setImage(Some(&img));
+                }
+                None => b.setTitle(&ns("Gnomac")),
+            }
+        }
+        status.setMenu(Some(&menu));
+        status
+    }
 }
 
-pub(super) fn section(mtm: MainThreadMarker, title: &str) -> Retained<NSView> {
+/// A row's subtitle: fixed text, or a label redrawn from the status (one of `lbl`).
+enum Sub {
+    Fixed(String),
+    Live(isize),
+}
+impl From<&str> for Sub {
+    fn from(s: &str) -> Self {
+        Sub::Fixed(s.into())
+    }
+}
+impl From<isize> for Sub {
+    fn from(key: isize) -> Self {
+        Sub::Live(key)
+    }
+}
+
+fn section(mtm: MainThreadMarker, title: &str) -> Retained<NSView> {
     let l = label(mtm, title, 15.0, true, None);
     let s = hstack(mtm, &[&l], 0.0);
     s.setEdgeInsets(NSEdgeInsets { top: 14.0, left: 4.0, bottom: 0.0, right: 0.0 });
     s.into_super()
 }
 
-pub(super) fn view<T: AsRef<NSView>>(v: &T) -> Retained<NSView> {
+fn view<T: AsRef<NSView>>(v: &T) -> Retained<NSView> {
     v.as_ref().retain()
 }
 
-pub fn run() {
-    let mtm = MainThreadMarker::new().expect("main thread");
-    let c = cfg();
-    let ns_app = NSApplication::sharedApplication(mtm);
-    ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+fn menu_item(mtm: MainThreadMarker, title: &str, action: objc2::runtime::Sel, key: &str) -> Retained<NSMenuItem> {
+    unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(action), &ns(key)) }
+}
 
+/// The app's own menu: Close Window (⌘W), Quit (⌘Q).
+fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
+    let (main, item, menu) = (NSMenu::new(mtm), NSMenuItem::new(mtm), NSMenu::new(mtm));
+    menu.addItem(&menu_item(mtm, "Close Window", sel!(performClose:), "w"));
+    menu.addItem(&menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"));
+    item.setSubmenu(Some(&menu));
+    main.addItem(&item);
+    main
+}
+
+fn window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     let window = unsafe {
         NSWindow::initWithContentRect_styleMask_backing_defer(
             mtm.alloc(),
@@ -172,426 +541,27 @@ pub fn run() {
     window.setTitle(&ns("Gnomac"));
     window.setTitlebarAppearsTransparent(true);
     window.setTitleVisibility(NSWindowTitleVisibility::Hidden);
+    window
+}
 
+pub fn run() {
+    let mtm = MainThreadMarker::new().expect("main thread");
+    let ns_app = NSApplication::sharedApplication(mtm);
+    ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    let window = window(mtm);
     let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };
     let target: &AnyObject = ctrl.as_ref();
+
     let mut b = Builder { mtm, target, ui: Ui::default() };
-
-    // ----- Home -----
-    let icon = NSImageView::new(mtm);
-    if let Some(img) = ns_app.applicationIconImage() {
-        icon.setImage(Some(&img));
-    }
-    size(&icon, Some(150.0), Some(150.0));
-    let title = label(mtm, "Gnomac", 34.0, true, None);
-    let status = label(mtm, "Checking for OrbStack…", 15.0, false, Some(NSColor::secondaryLabelColor()));
-    status.setPreferredMaxLayoutWidth(400.0);
-    b.lbl(lbl::STATUS, &status);
-    let detail = label(mtm, "", 12.5, false, Some(NSColor::tertiaryLabelColor()));
-    b.lbl(lbl::DETAIL, &detail);
-    let launch = unsafe { NSButton::buttonWithTitle_target_action(&ns("Launch GNOME"), Some(target), Some(sel!(act:)), mtm) };
-    launch.setTag(act::LAUNCH);
-    launch.setKeyEquivalent(&ns("\r")); // default button: drawn in the accent color
-    launch.setControlSize(NSControlSize::Large);
-    launch.setImagePosition(NSCellImagePosition::ImageLeft);
-    launch.setFont(Some(&NSFont::systemFontOfSize(15.0)));
-    b.ui.launch = Some(launch.clone());
-    let bar = NSProgressIndicator::new(mtm);
-    bar.setIndeterminate(false);
-    bar.setHidden(true);
-    size(&bar, Some(220.0), None);
-    b.ui.bar = Some(bar.clone());
-    let launch_row = hstack(mtm, &[&launch, &bar], 14.0);
-    let texts = vstack(mtm, &[&title, &status, &detail, &launch_row], 6.0);
-    texts.setCustomSpacing_afterView(14.0, &detail);
-    let hero_in = hstack(mtm, &[&icon, &texts], 26.0);
-    hero_in.setEdgeInsets(NSEdgeInsets { top: 24.0, left: 24.0, bottom: 24.0, right: 24.0 });
-    size(&hero_in, Some(CARD), None);
-    style(&hero_in, &NSColor::colorWithWhite_alpha(0.5, 0.07), 14.0, true);
-    let hero = hero_in;
-
-    let layout_name = app::mac_layout().unwrap_or_else(|| "the Mac's".into());
-    let quick = [
-        {
-            let s = b.switch(pref("immersive"));
-            b.row(
-                "arrow.up.left.and.arrow.down.right",
-                NSColor::blackColor(),
-                "Immersive Mode",
-                "The desktop opens filling the screen. Takes effect the next time it opens.",
-                None,
-                Some(s),
-            )
-        },
-        {
-            let s = b.switch(pref("keyboard_match"));
-            b.row(
-                "keyboard.fill",
-                NSColor::systemIndigoColor(),
-                "Mac Keyboard Layout",
-                &format!("Linux uses {layout_name} layout"),
-                Some(lbl::KEYBOARD),
-                Some(s),
-            )
-        },
-        {
-            let s = b.switch(pref("cmd_capture"));
-            b.row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", "", Some(lbl::CMD), Some(s))
-        },
-        {
-            let p = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
-            for d in crate::provision::DESKTOPS {
-                p.addItemWithTitle(&ns(d.name()));
-            }
-            unsafe {
-                p.setTarget(Some(b.target));
-                p.setAction(Some(sel!(act:)));
-            }
-            p.setTag(act::DESKTOP);
-            b.ui.desktop = Some(p.clone());
-            b.row(
-                "rectangle.stack.fill",
-                NSColor::systemIndigoColor(),
-                "Desktop",
-                "GNOME or KDE Plasma. Each has its own machine: switching keeps the other one as it is.",
-                None,
-                Some(view(&p)),
-            )
-        },
-        {
-            let s = b.switch(pref("dark"));
-            b.row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "The desktop and its apps use the dark style.", None, Some(s))
-        },
-        {
-            let bt = b.button("Configure…", act::RESOURCES);
-            b.row("cpu", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&bt)))
-        },
-    ];
-    let home = vec![view(&hero), section(mtm, "Quick Settings"), view(&card(mtm, &quick))];
-
-    // ----- Apps -----
-    let mut app_rows = vec![];
-    for (i, (id, name)) in EXTRAS.iter().enumerate() {
-        let (sym, color, sub) = match *id {
-            "chrome" => (
-                "globe",
-                NSColor::systemOrangeColor(),
-                "Google's official arm64 build, kept up to date by dnf. GPU-accelerated; sees the Mac camera through the bridge.",
-            ),
-            _ => ("chevron.left.forwardslash.chevron.right", NSColor::systemGreenColor(), "The official arm64 AppImage, checksum-verified. Updates itself."),
-        };
-        let s = b.switch(act::EXTRA + i as isize);
-        app_rows.push(b.row(sym, color, name, sub, None, Some(s)));
-        if *id == "chrome" {
-            let bt = b.button("Import…", act::CHROME_IMPORT);
-            app_rows.push(b.row(
-                "key.fill",
-                NSColor::systemYellowColor(),
-                "Import from Mac Chrome",
-                "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.",
-                None,
-                Some(view(&bt)),
-            ));
-        } else if *id == "t3code" {
-            let bt = b.button("Import…", act::T3_IMPORT);
-            app_rows.push(b.row(
-                "slider.horizontal.3",
-                NSColor::systemPurpleColor(),
-                "Import from Mac T3",
-                "Your T3 web app preferences: labs, threads, composer, sidebar, fonts.",
-                None,
-                Some(view(&bt)),
-            ));
-        }
-    }
-    let bt = b.button("Import", act::SSH_IMPORT);
-    app_rows.push(b.row(
-        "key.horizontal.fill",
-        NSColor::systemGrayColor(),
-        "SSH keys and config",
-        "Links your Mac's ~/.ssh into Linux: same keys and hosts, always current. Optional.",
-        None,
-        Some(view(&bt)),
-    ));
-    let bt = b.button("Import…", act::GH_IMPORT);
-    app_rows.push(b.row(
-        "terminal.fill",
-        NSColor::systemIndigoColor(),
-        "GitHub CLI",
-        "Installs gh in Linux with your Mac settings and github.com sign-in. Optional.",
-        None,
-        Some(view(&bt)),
-    ));
-    app_rows.push(b.row(
-        "bag.fill",
-        NSColor::systemBlueColor(),
-        "Everything else",
-        "Install from Software or Discover inside Linux (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.",
-        None,
-        None,
-    ));
-    let apps = vec![view(&card(mtm, &app_rows))];
-
-    // ----- Permissions -----
-    let perm = [
-        {
-            let s = b.switch(act::CAMERA);
-            b.row(
-                "camera.fill",
-                NSColor::systemGreenColor(),
-                "Mac Camera",
-                "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.",
-                None,
-                Some(s),
-            )
-        },
-        {
-            let s = b.switch(act::MIC);
-            b.row(
-                "mic.fill",
-                NSColor::systemRedColor(),
-                "Mac Microphone",
-                "Appears in Linux as \"Mac Microphone\" while on. OrbStack's own microphone records silence.",
-                None,
-                Some(s),
-            )
-        },
-        b.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None, None),
-        b.row(
-            "lock.open.fill",
-            NSColor::systemGrayColor(),
-            "No Linux Passwords",
-            "Your Mac account is the security boundary: installing software or changing settings in Linux never asks for a password.",
-            None,
-            None,
-        ),
-    ];
-    let permissions = vec![view(&card(mtm, &perm))];
-
-    // ----- Sharing -----
-    let files_bt = b.button("Show in Finder", act::FINDER);
-    let clip = b.switch(pref("clipboard"));
-    let share = [
-        b.row(
-            "doc.on.clipboard",
-            NSColor::systemIndigoColor(),
-            "Share Clipboard",
-            "Copy and paste text and images between the Mac and KDE Plasma. GNOME always does.",
-            None,
-            Some(clip),
-        ),
-        b.row(
-            "house.fill",
-            NSColor::systemTealColor(),
-            "Mac Home in Linux",
-            &format!("{} has the same path inside Linux, and is \"Mac Home\" in Files.", app::mac_home()),
-            None,
-            None,
-        ),
-        b.row("externaldrive.fill", NSColor::systemBlueColor(), "Linux Files on the Mac", "", Some(lbl::LINUX_FILES), Some(view(&files_bt))),
-    ];
-    let sharing = vec![view(&card(mtm, &share))];
-
-    // ----- Network -----
-    let net = [
-        b.row("globe", NSColor::systemBlueColor(), "Hostname", "", Some(lbl::HOST), None),
-        b.row("point.3.connected.trianglepath.dotted", NSColor::systemIndigoColor(), "Address", "", Some(lbl::IP), None),
-        b.row(
-            "wifi",
-            NSColor::systemGreenColor(),
-            "Online for Apps",
-            "Linux uses the Mac's connection; apps always see it as online (NetworkManager is off).",
-            None,
-            None,
-        ),
-    ];
-    let network = vec![view(&card(mtm, &net))];
-
-    // ----- Machine -----
-    let snapshots = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
-    size(&snapshots, Some(210.0), None);
-    b.ui.snapshots = Some(snapshots.clone());
-    let restore = b.button("Restore…", act::RESTORE);
-    let take = b.button("Take", act::SNAPSHOT);
-    let snap_controls = hstack(mtm, &[&snapshots, &restore, &take], 6.0);
-    let start_stop = b.button("Start", act::START_STOP);
-    let res_bt = b.button("Configure…", act::RESOURCES);
-    let export = b.button("Export…", act::EXPORT);
-    let repair = b.button("Repair", act::REPAIR);
-    let close = b.button("Close GNOME", act::CLOSE);
-    let delete = b.button("Delete…", act::DELETE);
-    let mach = [
-        b.row("cpu.fill", NSColor::systemPurpleColor(), "State", "", Some(lbl::MACHINE), Some(view(&hstack(mtm, &[&close, &start_stop], 6.0)))),
-        b.row("slider.horizontal.3", NSColor::systemPinkColor(), "Resources", "", Some(lbl::RESOURCES), Some(view(&res_bt))),
-        b.row("clock.arrow.circlepath", NSColor::systemOrangeColor(), "Snapshots", "", Some(lbl::SNAPSHOTS), Some(view(&snap_controls))),
-        b.row(
-            "archivebox.fill",
-            NSColor::systemBrownColor(),
-            "Backup",
-            "A full copy of the machine to ~/gnomac backups (OrbStack can import it).",
-            None,
-            Some(view(&export)),
-        ),
-        b.row("wrench.and.screwdriver.fill", NSColor::systemGrayColor(), "Setup", "", Some(lbl::SETUP), Some(view(&repair))),
-        b.row("trash.fill", NSColor::systemRedColor(), "Delete Machine", "Removes Linux and everything in it. Your Mac files stay.", None, Some(view(&delete))),
-    ];
-    let machine = vec![view(&card(mtm, &mach))];
-
-    // ----- Startup -----
-    let start = [
-        {
-            let s = b.switch(act::LOGIN);
-            b.row(
-                "person.crop.circle.fill",
-                NSColor::systemBlueColor(),
-                "Open Gnomac at Login",
-                "Gnomac starts with your Mac (menu bar item and window).",
-                None,
-                Some(s),
-            )
-        },
-        {
-            let s = b.switch(pref("launch_on_open"));
-            b.row("play.circle.fill", NSColor::systemGreenColor(), "Launch the Desktop When Gnomac Opens", "Skip the Launch click.", None, Some(s))
-        },
-        {
-            let s = b.switch(pref("update_check"));
-            b.row(
-                "arrow.down.circle.fill",
-                NSColor::systemTealColor(),
-                "Check for New Versions",
-                "Once a day Gnomac asks GitHub (api.github.com) for its latest release. Nothing about you or your Mac is sent.",
-                None,
-                Some(s),
-            )
-        },
-        {
-            let d = b.button("Download", act::DOWNLOAD);
-            b.row("shippingbox.fill", NSColor::systemIndigoColor(), "Version", "", Some(lbl::NEW_VERSION), Some(view(&d)))
-        },
-        {
-            let s = b.switch(pref("autostart"));
-            b.row(
-                "power",
-                NSColor::systemGrayColor(),
-                "Desktop Starts with the Machine",
-                "It comes back by itself after OrbStack or the Mac restarts.",
-                None,
-                Some(s),
-            )
-        },
-    ];
-    let startup = vec![view(&card(mtm, &start))];
-
-    // ----- assemble: sidebar | content -----
-    let content = NSView::new(mtm);
-    content.setFrame(NSRect::new(NSPoint::new(SIDEBAR, 0.0), NSSize::new(W - SIDEBAR, H)));
-    let page_title = label(mtm, "Home", 20.0, true, None);
-    b.ui.page_title = Some(page_title.clone());
-    for page in [home, apps, permissions, sharing, network, machine, startup] {
-        let p = NSStackView::new(mtm);
-        p.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        p.setAlignment(NSLayoutAttribute::Leading);
-        p.setSpacing(14.0);
-        p.setEdgeInsets(NSEdgeInsets { top: 90.0, left: 40.0, bottom: 20.0, right: 40.0 });
-        p.setFrame(content.bounds());
-        for v in &page {
-            p.addView_inGravity(v, NSStackViewGravity::Top);
-        }
-        content.addSubview(&p);
-        b.ui.pages.push(p);
-    }
-    let title_holder = hstack(mtm, &[&page_title], 0.0);
-    title_holder.setFrame(NSRect::new(NSPoint::new(44.0, H - 70.0), NSSize::new(400.0, 40.0)));
-    content.addSubview(&title_holder);
-
-    let sidebar = NSVisualEffectView::new(mtm);
-    sidebar.setMaterial(NSVisualEffectMaterial::Sidebar);
-    sidebar.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
-    sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR, H)));
-    let side = NSStackView::new(mtm);
-    side.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-    side.setAlignment(NSLayoutAttribute::Leading);
-    side.setSpacing(6.0);
-    side.setEdgeInsets(NSEdgeInsets { top: 60.0, left: 16.0, bottom: 20.0, right: 16.0 });
-    side.setFrame(sidebar.bounds());
-    for (i, (name, sym, color)) in PAGES.iter().enumerate() {
-        let t = tile(mtm, sym, &color(), 26.0);
-        let l = label(mtm, name, 14.0, false, None);
-        let row = hstack(mtm, &[&t, &l], 10.0);
-        row.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 8.0, bottom: 5.0, right: 8.0 });
-        size(&row, Some(SIDEBAR - 32.0), None);
-        let item = row;
-        let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(target), Some(sel!(page:))) };
-        item.addGestureRecognizer(&g);
-        side.addView_inGravity(&item, NSStackViewGravity::Top);
-        if i == 0 {
-            side.setCustomSpacing_afterView(16.0, &item); // Home stands apart, as in Settings apps
-        }
-        b.ui.sidebar.push((item, l));
-    }
-    let version = label(mtm, &format!("Version {}", env!("CARGO_PKG_VERSION")), 12.0, false, Some(NSColor::secondaryLabelColor()));
-    let log_bt = b.button("Show Log…", act::LOG);
-    log_bt.setBordered(false);
-    log_bt.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
-    let footer = vstack(mtm, &[&version, &log_bt], 2.0);
-    footer.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 12.0, bottom: 0.0, right: 0.0 });
-    side.addView_inGravity(&footer, NSStackViewGravity::Bottom);
-    sidebar.addSubview(&side);
-
     let root = NSView::new(mtm);
     root.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)));
-    root.addSubview(&sidebar);
-    root.addSubview(&content);
+    root.addSubview(&b.sidebar());
+    root.addSubview(&b.content());
     window.setContentView(Some(&root));
     b.ui.window = Some(window.clone());
-
-    // ----- menu-bar item -----
-    let menu = NSMenu::new(mtm);
-    menu.setAutoenablesItems(false);
-    let mut item = |title: &str, tag: isize, key: &str| {
-        let it = unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(sel!(menuAct:)), &ns(key)) };
-        unsafe { it.setTarget(Some(target)) };
-        it.setTag(tag);
-        b.ui.menu.push((tag, it.clone()));
-        menu.addItem(&it);
-        it
-    };
-    item("Launch GNOME", act::LAUNCH, "");
-    let fs = item("Full Screen", act::FULLSCREEN, "f");
-    fs.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command);
-    hotkey::register(target.retain(), fs);
-    item("Close GNOME", act::CLOSE, "");
-    item("Update System", act::UPDATE, "");
-    menu.addItem(&NSMenuItem::separatorItem(mtm));
-    item("Mac Camera in Linux", act::CAMERA, "");
-    item("Mac Microphone in Linux", act::MIC, "");
-    menu.addItem(&NSMenuItem::separatorItem(mtm));
-    item("Show Gnomac", act::SHOW_WINDOW, "");
-    menu.addItem(&*unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns("Quit Gnomac"), Some(sel!(terminate:)), &ns("q")) });
-    let status_item = NSStatusBar::systemStatusBar().statusItemWithLength(NSVariableStatusItemLength);
-    if let Some(sb) = status_item.button(mtm) {
-        match symbol("macwindow.on.rectangle", 14.0) {
-            Some(img) => {
-                img.setTemplate(true);
-                sb.setImage(Some(&img));
-            }
-            None => sb.setTitle(&ns("Gnomac")),
-        }
-    }
-    status_item.setMenu(Some(&menu));
-
-    // ----- app menu: Close Window (⌘W), Quit (⌘Q) -----
-    let main_menu = NSMenu::new(mtm);
-    let app_item = NSMenuItem::new(mtm);
-    let app_menu = NSMenu::new(mtm);
-    for (t, s, k) in [("Close Window", sel!(performClose:), "w"), ("Quit Gnomac", sel!(terminate:), "q")] {
-        app_menu.addItem(&*unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(t), Some(s), &ns(k)) });
-    }
-    app_item.setSubmenu(Some(&app_menu));
-    main_menu.addItem(&app_item);
-    ns_app.setMainMenu(Some(&main_menu));
+    let status_item = b.menu_bar();
+    ns_app.setMainMenu(Some(&main_menu(mtm)));
 
     *ctrl.ivars().borrow_mut() = b.ui;
     // GNOMAC_PAGE=n opens on page n (docs screenshots)
@@ -602,8 +572,9 @@ pub fn run() {
     window.center();
     ctrl.redraw();
     ctrl.show();
+    let c = cfg();
     if c.launch_on_open && orb::detect_orb().is_some() {
-        work(&format!("Launching {}", c.desktop.name()), || setup_then(true));
+        work(&format!("Launching {}", c.desktop.name()), launch);
     }
     let _keep = (status_item, ctrl);
     ns_app.run();

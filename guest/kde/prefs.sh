@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# KDE Plasma variant of prefs.sh (it hands over here on KDE machines). Live while Plasma runs (user bus).
+# KDE Plasma variant of prefs.sh. Live while Plasma runs (user bus).
 # Vars: P_FULLSCREEN P_DARK P_XKB ("" = leave the layout alone, else "layout" or "layout+variant") P_LARGE_TEXT P_AUTOSTART
 set -uo pipefail
 mkdir -p ~/.config/gnomac

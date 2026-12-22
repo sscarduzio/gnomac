@@ -30,28 +30,26 @@ impl Controller {
         }
     }
 
-    /// A newer Gnomac changed setup and the running machine was set up by an older one (some steps current, not
-    /// all): ask once per launch, then run only the changed steps and restart GNOME if it was open.
+    /// A newer Gnomac changed setup and the running machine was set up by an older one: ask once per launch and
+    /// machine, then run only the changed steps, and reopen the desktop if one of them needs it.
     pub(super) fn offer_setup_upgrade(&self) {
-        if UPGRADE_ASKED.load(Ordering::SeqCst) {
-            return;
-        }
-        let (st, busy) = shared(|s| (s.status.clone(), s.busy.is_some()));
-        let Some(st) = st else { return };
-        let Some((done, total)) = st.setup else { return };
+        let c = cfg();
+        let Some(st) = current(&c) else { return };
+        let Some(r) = &st.setup else { return };
         // only after an app update: drift on the same version (a mutter update) shows in the status instead
-        if busy || !st.running() || done == 0 || done == total || st.setup_by.as_deref() == Some(env!("CARGO_PKG_VERSION")) {
+        let older = r.installed && !r.complete() && r.other.is_none() && r.by.as_deref() != Some(env!("CARGO_PKG_VERSION"));
+        if !older || !st.running() || is_busy() || st.locked || UPGRADE_ASKED.lock().unwrap().contains(&st.about) {
             return;
         }
-        UPGRADE_ASKED.store(true, Ordering::SeqCst);
+        UPGRADE_ASKED.lock().unwrap().push(st.about.clone());
         self.show();
         let a = NSAlert::new(self.mtm());
-        a.setMessageText(&ns(&format!("Update the {} machine for this version of Gnomac?", dname())));
+        a.setMessageText(&ns(&format!("Update the {} machine for this version of Gnomac?", c.desktop.name())));
         a.setInformativeText(&ns(&format!(
-            "This version of Gnomac changes how the machine \"{}\" is set up ({done} of {total} setup steps are current). \
-             Updating runs only the changed steps, usually in seconds. If the desktop is open, it then restarts: save your \
+            "This version of Gnomac changes how the machine \"{}\" is set up ({} of {} setup steps are current). \
+             Updating runs only the changed steps, usually in seconds. If the desktop is open, it may then restart: save your \
              work in open apps first.\n\nLater: Gnomac asks again next time, or use Repair in Settings → Machine.",
-            cfg().machine
+            st.about, r.done, r.total
         )));
         a.addButtonWithTitle(&ns("Update Now"));
         a.addButtonWithTitle(&ns("Later"));
@@ -59,175 +57,95 @@ impl Controller {
             log("setup upgrade: later");
             return;
         }
-        let reopen = st.window;
         work("Updating the machine's setup", move || {
-            let r = setup_then(false)?;
-            if reopen {
-                let (o, m) = (orb::require()?, cfg().machine);
-                app::close_window(&o, &m)?;
-                app::open_window(&o, &m)?;
+            let o = orb::require()?;
+            let (reopen, note) = set_up(&o, &c)?;
+            if reopen && app::find_window(&o, &c)?.is_some() {
+                app::close_window(&o, &c)?;
+                app::open_window(&o, &c)?;
             }
-            Ok(r)
+            Ok(if note.is_empty() { "Setup complete.".into() } else { note })
         });
     }
 
     pub(super) fn handle(&self, tag: isize) {
         let mtm = self.mtm();
-        let mut c = cfg();
-        let st = shared(|s| s.status.clone()).unwrap_or_default();
-        let m = c.machine.clone();
-        let orb = st.orb();
-        macro_rules! with_orb {
-            ($what:expr, |$o:ident, $m:ident| $body:expr) => {{
-                if let Some($o) = orb.clone() {
-                    let $m = m.clone();
-                    work($what, move || $body);
-                }
-            }};
-        }
+        let c = cfg();
+        let st = current(&c).unwrap_or_default();
+        let m = c.machine().to_string();
+        let name = c.desktop.name();
+        // an action that needs OrbStack, on the machine selected now
+        let with_orb = |what: &str, f: Action| {
+            if let Some(o) = st.orb() {
+                let c = c.clone();
+                work(what, move || f(&o, &c));
+            }
+        };
+        let said = |t: &'static str| move |_| t.to_string();
         match tag {
             act::LAUNCH => match &st.orb {
-                Some(Detect::Ready { .. }) if st.set_up() => with_orb!(&format!("Opening {}", dname()), |o, m| app::open_window(&o, &m).map(|_| String::new())),
-                Some(Detect::Ready { .. }) => work(&format!("Setting up {}", dname()), || setup_then(true)),
-                _ => {
-                    app::open([orb::DOWNLOAD_URL]);
-                }
+                None => {}
+                Some(Detect::Ready { .. }) => work(&format!("Opening {name}"), launch),
+                Some(_) => app::open([orb::DOWNLOAD_URL]),
             },
-            act::REPAIR => work("Checking the setup", || setup_then(false)),
-            act::UPDATE => work("Updating the system", || {
-                let o = orb::require()?;
-                app::update(&o, &cfg(), &mut |ev| match ev {
-                    provision::Event::Step { index, total, title, .. } => {
-                        shared(|s| s.message = format!("Updating, then checking setup {} of {total}: {title}", index + 1))
-                    }
-                    provision::Event::Line(l) => {
-                        log(l);
-                        shared(|s| s.message = format!("Updating: {}", l.chars().take(80).collect::<String>()));
-                    }
-                })
-            }),
-            act::CHROME_IMPORT => {
-                if let Some(p) = chrome_profile_picker(MainThreadMarker::from(self)) {
-                    with_orb!("Importing from Mac Chrome", |o, m| crate::chrome::import(&o, &m, &p).map(|s| format!("Imported {s}. Open Chrome in Linux.")))
+            act::REPAIR => work("Checking the setup", repair),
+            act::UPDATE => with_orb("Updating the system", Box::new(update_system)),
+            act::CHROME_IMPORT | act::SSH_IMPORT | act::GH_IMPORT | act::T3_IMPORT => {
+                if let Some((what, f)) = import(mtm, tag) {
+                    with_orb(what, f);
                 }
             }
-            act::SSH_IMPORT => with_orb!("Linking SSH keys", |o, m| crate::dotfiles::ssh(&o, &m).map(|s| format!("Imported {s}."))),
-            act::GH_IMPORT => {
-                if confirm(
-                    MainThreadMarker::from(self),
-                    "Import GitHub CLI",
-                    "Installs gh in Linux, copies your gh settings, and signs it in to github.com \
-                    with your Mac's gh login. macOS asks whether Gnomac may read that login from your Keychain: allow it. In Linux the \
-                    login is kept by gh (in the keyring, or its config file).",
-                    "Import",
-                ) {
-                    with_orb!("Importing GitHub CLI", |o, m| crate::dotfiles::gh(&o, &m).map(|s| format!("Imported {s}.")))
-                }
+            act::FULLSCREEN if !ax::trusted() => ask_accessibility(mtm, name),
+            act::FULLSCREEN => with_orb("Switching full screen", Box::new(|o, c| app::toggle_fullscreen(o, c).map(|_| String::new()))),
+            act::CLOSE => with_orb(&format!("Closing {name}"), Box::new(|o, c| app::close_window(o, c).map(|_| format!("{} closed.", c.desktop.name())))),
+            act::START_STOP if st.running() => {
+                with_orb("Stopping the machine", Box::new(move |o, c| app::stop_machine(o, c.machine()).map(said("Machine stopped."))))
             }
-            act::T3_IMPORT => {
-                let mtm = MainThreadMarker::from(self);
-                if let Err(e) = crate::chrome::profiles()
-                    && e == crate::chrome::BLOCKED
-                {
-                    return guide_full_disk_access(mtm, act::T3_IMPORT);
-                }
-                if confirm(
-                    mtm,
-                    "Import from Mac T3",
-                    "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
-                    sidebar, fonts and more, into T3 Code in Linux. Quit T3 Code in Linux first. The old settings stay as \
-                    client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.",
-                    "Import",
-                ) {
-                    with_orb!("Importing T3 settings", |o, m| crate::t3::import(&o, &m).map(|s| format!("Imported {s}. Open T3 Code in Linux.")))
-                }
-            }
-            act::FULLSCREEN if !ax::trusted() => {
-                // Real macOS full screen needs Accessibility; without it, say how to do it by hand.
-                if confirm(
-                    MainThreadMarker::from(self),
-                    &format!("Make {} full screen from the Mac", dname()),
-                    "OrbStack's window has no full screen command of its own, so Gnomac switches it through Accessibility. \
-                     Turn Gnomac on in System Settings → Privacy & Security → Accessibility, then try again. Immersive Mode \
-                     then also opens the desktop in full screen.",
-                    "Allow Accessibility…",
-                ) {
-                    ax::ask_permission();
-                }
-            }
-            act::FULLSCREEN => with_orb!("Switching full screen", |o, m| app::toggle_fullscreen(&o, &m).map(|_| String::new())),
-            act::CLOSE => with_orb!(&format!("Closing {}", dname()), |o, m| app::close_window(&o, &m).map(|_| format!("{} closed.", dname()))),
-            act::START_STOP if st.running() => with_orb!("Stopping the machine", |o, m| app::stop_machine(&o, &m).map(|_| "Machine stopped.".into())),
-            act::START_STOP => with_orb!("Starting the machine", |o, m| o.run(&["start", &m]).map(|_| "Machine started.".into())),
+            act::START_STOP => with_orb("Starting the machine", Box::new(move |o, c| o.run(&["start", c.machine()]).map(|_| "Machine started.".into()))),
             act::DELETE => {
                 let text =
                     format!("Everything inside '{m}' is lost: installed apps, settings and the Linux home, and its snapshots. Your Mac files are not touched.");
                 if confirm(mtm, &format!("Delete the machine '{m}'?"), &text, "Delete") {
-                    with_orb!("Deleting the machine", |o, m| app::delete(&o, &m).map(|_| "Machine deleted.".into()));
+                    with_orb("Deleting the machine", Box::new(move |o, c| app::delete(o, c.machine()).map(said("Machine deleted."))));
                 }
             }
             act::FINDER => app::open([orb::mac_dir_of(&m)]),
-            act::DOWNLOAD => {
-                app::open([app::RELEASES]);
-            }
-            act::LOG => {
-                app::open([std::ffi::OsStr::new("-a"), "Console".as_ref(), app::log_path().as_os_str()]);
-            }
-            act::SNAPSHOT => with_orb!("Taking a snapshot", |o, m| o.run(&["snapshot", "create", &m]).map(|_| "Snapshot taken.".into())),
+            act::DOWNLOAD => app::open([app::RELEASES]),
+            act::LOG => app::open([std::ffi::OsStr::new("-a"), "Console".as_ref(), app::log_path().as_os_str()]),
+            act::SNAPSHOT => with_orb("Taking a snapshot", Box::new(|o, c| o.run(&["snapshot", "create", c.machine()]).map(|_| "Snapshot taken.".into()))),
             act::RESTORE => {
-                // the menu lists st.snapshots newest first (see redraw); by index, not by parsing its title
+                // the menu lists the snapshots newest first (see draw_menus); by index, not by parsing its title
                 let i = self.ivars().borrow().snapshots.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
-                let Some(name) = usize::try_from(i).ok().and_then(|i| st.snapshots.iter().rev().nth(i)).map(|s| s.name.clone()) else { return };
+                let Some(snap) = usize::try_from(i).ok().and_then(|i| st.snapshots.iter().flatten().rev().nth(i)).map(|s| s.name.clone()) else { return };
                 let text = format!(
-                    "The machine stops, and everything in it is replaced by '{name}'. Changes since then are lost (take a snapshot first to keep them)."
+                    "The machine stops, and everything in it is replaced by '{snap}'. Changes since then are lost (take a snapshot first to keep them)."
                 );
-                if confirm(mtm, &format!("Restore '{m}' from '{name}'?"), &text, "Restore") {
-                    with_orb!("Restoring the snapshot", |o, m| o
-                        .run(&["snapshot", "restore", "-f", &m, &name])
-                        .map(|_| "Restored. Launch the desktop to start it.".into()));
+                if confirm(mtm, &format!("Restore '{m}' from '{snap}'?"), &text, "Restore") {
+                    with_orb(
+                        "Restoring the snapshot",
+                        Box::new(move |o, c| app::restore(o, c.machine(), &snap).map(said("Restored. Launch the desktop to start it."))),
+                    );
                 }
             }
-            act::EXPORT => with_orb!("Exporting a full backup (the machine pauses meanwhile)", |o, m| {
-                let f = app::export(&o, &m)?;
-                app::open([app::backup_dir()]);
-                Ok(format!("Backup written: {}", f.display()))
-            }),
+            act::EXPORT => with_orb(
+                "Exporting a full backup (the machine pauses meanwhile)",
+                Box::new(|o, c| {
+                    let f = app::export(o, c.machine())?;
+                    app::open([app::backup_dir()]);
+                    Ok(format!("Backup written: {}", f.display()))
+                }),
+            ),
             act::CAMERA | act::MIC => {
-                let k = if tag == act::CAMERA { Kind::Camera } else { Kind::Mic };
-                let on = if k == Kind::Camera { st.camera } else { st.mic };
-                with_orb!(if on { "Turning the bridge off" } else { "Turning the bridge on" }, |o, _m| {
-                    let mut c = cfg();
-                    app::set_bridge(&o, &mut c, k, !on)?;
-                    Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
-                })
+                let (k, on) = if tag == act::CAMERA { (Kind::Camera, c.camera) } else { (Kind::Mic, c.mic) };
+                with_orb(
+                    if on { "Turning the bridge off" } else { "Turning the bridge on" },
+                    Box::new(move |o, c| {
+                        app::set_bridge(o, c, k, !on)?;
+                        Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
+                    }),
+                )
             }
-            t if (act::PREF..act::PREF + app::PREFS.len() as isize).contains(&t) => {
-                *(app::PREFS[(t - act::PREF) as usize].2)(&mut c) ^= true;
-                if let Err(e) = c.save() {
-                    shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
-                }
-                if tag == pref("cmd_capture") && c.cmd_capture && !ax::trusted() {
-                    ax::ask_permission();
-                }
-                if tag == pref("update_check") {
-                    REFRESH.store(true, Ordering::SeqCst);
-                } else if tag != pref("launch_on_open") && tag != pref("cmd_capture") && tag != pref("clipboard") && st.running() {
-                    with_orb!("Applying", |o, _m| app::apply_prefs(&o, &c).map(|_| String::new()));
-                }
-            }
-            act::DESKTOP => {
-                let i = self.ivars().borrow().desktop.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
-                let Some(d) = usize::try_from(i).ok().and_then(|i| crate::provision::DESKTOPS.get(i)) else { return };
-                c.set_desktop(*d);
-                if let Err(e) = c.save() {
-                    shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
-                }
-                shared(|s| {
-                    s.status = None; // the other machine's: "Launch" must not show until the new one is known
-                    s.message = format!("{}: machine '{}'.", d.name(), c.machine);
-                });
-                REFRESH.store(true, Ordering::SeqCst);
-            }
+            act::DESKTOP => self.choose_desktop(),
             act::LOGIN => {
                 if let Err(e) = app::set_login_item(!st.login_item) {
                     shared(|s| s.message = format!("⚠️ {e}"));
@@ -236,25 +154,33 @@ impl Controller {
             }
             act::RESOURCES => self.configure_resources(st.resources.unwrap_or_default(), st.running()),
             act::SHOW_WINDOW => self.show(),
-            t if (act::EXTRA..act::EXTRA + EXTRAS.len() as isize).contains(&t) => {
-                let id = EXTRAS[(t - act::EXTRA) as usize].0;
-                let adding = !c.extras.iter().any(|e| e == id);
-                if adding {
-                    c.extras.push(id.to_string())
-                } else {
-                    c.extras.retain(|e| e != id)
+            t => {
+                if let Some(p) = usize::try_from(t - act::EXTRA).ok().and_then(|i| EXTRAS.get(i)) {
+                    toggle_extra(p.0, st.machine.is_some());
+                } else if let Some(p) = usize::try_from(t - act::PREF).ok().and_then(|i| app::PREFS.get(i)) {
+                    toggle_pref(p, st.running());
                 }
-                if let Err(e) = c.save() {
-                    shared(|s| s.message = format!("⚠️ Settings not saved: {e}"));
-                }
-                if adding && st.machine.is_some() {
-                    work("Installing", || setup_then(false));
-                }
-                REFRESH.store(true, Ordering::SeqCst);
             }
-            _ => {}
         }
         self.redraw();
+    }
+
+    fn choose_desktop(&self) {
+        let i = self.ivars().borrow().desktop.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
+        let Some(d) = usize::try_from(i).ok().and_then(|i| provision::DESKTOPS.get(i)).copied() else { return };
+        let Some(c) = save(|c| c.set_desktop(d)) else { return };
+        shared(|s| s.status = None);
+        REFRESH.store(true, Ordering::SeqCst);
+        // that desktop may be running since before a preference was changed
+        work(&format!("Switching to {}", d.name()), move || {
+            if let Some(o) = orb::detect_orb()
+                && o.running(c.machine())?
+            {
+                provision::refuse_other_desktop(&o, c.machine(), d)?;
+                app::apply_prefs(&o, &c)?;
+            }
+            Ok(String::new())
+        });
     }
 
     pub(super) fn configure_resources(&self, cur: Resources, running: bool) {
@@ -289,7 +215,7 @@ impl Controller {
             disk_bytes: DISK_GB[disk.indexOfSelectedItem().max(0) as usize] << 30,
         };
         let Some(o) = orb::detect_orb() else { return };
-        let m = cfg().machine;
+        let m = cfg().machine().to_string();
         work("Saving resources", move || {
             o.set_resources(&m, r)?;
             if running {
@@ -300,169 +226,150 @@ impl Controller {
     }
 
     pub(super) fn redraw(&self) {
+        let c = cfg();
+        let v = View { st: current(&c).unwrap_or_default(), c, busy: is_busy(), update: shared(|s| s.update.clone()) };
         let ui = self.ivars().borrow();
-        let (st, busy, progress, message, update) = shared(|s| (s.status.clone(), s.busy.clone(), s.progress, s.message.clone(), s.update.clone()));
-        let c = Config::load();
-        let st = st.unwrap_or_default();
-        let ready = st.orb().is_some();
-        let exists = st.machine.is_some();
-        let running = st.running();
-        let set_up = st.set_up();
-        let idle = busy.is_none();
+        ui.draw_labels(&v);
+        ui.draw_controls(&v);
+        ui.draw_menus(&v);
+    }
+}
 
-        // hero
-        let status = if !message.is_empty() && (busy.is_some() || message.starts_with('⚠')) {
-            message.clone()
-        } else {
-            match &st.orb {
-                None => "Checking for OrbStack…".into(),
-                Some(Detect::NotInstalled) => "Needs OrbStack, the free Linux runtime for Macs. Install it, open it once, and come back.".into(),
-                Some(Detect::TooOld(v)) => {
-                    format!("OrbStack {v} is too old: {} or newer adds the GPU and Linux windows. Update it from its menu.", orb::min_version())
-                }
-                Some(Detect::NoCli) => "OrbStack's command-line tool is missing: reinstall OrbStack.".into(),
-                Some(Detect::Ready { .. }) if st.window => format!("{} is open", c.desktop.name()),
-                Some(Detect::Ready { .. }) if !exists => format!("Not set up yet: one click installs {} (about 5–10 minutes)", c.desktop.name()),
-                Some(Detect::Ready { .. }) if running && st.viewer_stale => "Fedora updated GNOME's window system: Repair to rebuild the viewer".into(),
-                Some(Detect::Ready { .. }) if running && !set_up => "Setup incomplete or outdated: click to finish it".into(),
-                Some(Detect::Ready { .. }) => "Ready to launch".into(),
+/// What a redraw shows.
+struct View {
+    c: Config,
+    st: Status,
+    busy: bool,
+    update: Option<String>,
+}
+
+impl View {
+    fn ready(&self) -> bool {
+        self.st.orb().is_some()
+    }
+    fn idle(&self) -> bool {
+        !self.busy && !self.st.locked
+    }
+    /// can this button or menu item be used now?
+    fn enabled(&self, k: isize) -> bool {
+        let (st, act) = (&self.st, self.ready() && self.idle());
+        match k {
+            act::LOG | act::SHOW_WINDOW => true,
+            act::FINDER => st.machine.is_some(),
+            act::LAUNCH => self.idle() && st.orb.is_some() && !st.unknown(),
+            act::RESTORE => act && st.snapshots.as_ref().is_some_and(|s| !s.is_empty()),
+            act::CLOSE | act::FULLSCREEN => act && st.open(),
+            act::REPAIR => act && !st.unknown(),
+            act::DOWNLOAD => self.update.is_some(),
+            act::CAMERA | act::MIC => act && st.running() && st.setup.as_ref().is_some_and(|r| r.installed),
+            _ => act && st.machine.is_some(),
+        }
+    }
+    /// is this switch or menu item on?
+    fn on(&self, k: isize) -> bool {
+        match k {
+            act::LOGIN => self.st.login_item,
+            act::CAMERA => self.c.camera,
+            act::MIC => self.c.mic,
+            k if k >= act::EXTRA => EXTRAS.get((k - act::EXTRA) as usize).is_some_and(|(id, _)| self.c.extras.iter().any(|e| e == id)),
+            k if k >= act::PREF => app::PREFS.get((k - act::PREF) as usize).is_some_and(|p| self.c.get(p.key)),
+            _ => false,
+        }
+    }
+    fn label(&self, k: isize) -> Option<String> {
+        let (st, c) = (&self.st, &self.c);
+        let update = self.update.as_deref();
+        Some(match k {
+            lbl::STATUS => {
+                let message = shared(|s| s.message.clone());
+                if !message.is_empty() && (self.busy || message.starts_with('⚠')) { message } else { text::status_text(st, c.desktop) }
             }
-        };
-        let detail = match (&st.orb, &st.machine) {
-            (Some(Detect::Ready { version, .. }), Some(mm)) => format!(
-                "{}Fedora {} · machine '{}' · OrbStack {version}{}",
-                st.gnome_version.as_ref().map(|v| format!("{} {v} · ", c.desktop.name())).unwrap_or_default(),
-                mm.version,
-                mm.name,
-                update.as_ref().map(|v| format!(" · Gnomac {v} is available: Settings → Startup")).unwrap_or_default()
-            ),
-            (Some(Detect::Ready { version, .. }), None) => format!("{} on Fedora · OrbStack {version}", c.desktop.name()),
-            _ => format!("{} on Fedora, run by OrbStack", c.desktop.name()),
-        };
-        let machine_line = match &st.machine {
-            None => format!("'{}' does not exist yet", c.machine),
-            Some(mm) => {
-                format!("{} · Fedora {} · {} on disk", if running { "Running" } else { mm.state.as_str() }, mm.version, orb::human_bytes(mm.disk_bytes))
-            }
-        };
-        let keyboard = match (&st.mac_layout, c.keyboard_match) {
-            (_, false) => "Off: Linux keeps its own layout".to_string(),
-            (Some(n), true) => match app::xkb_for_mac_layout(n) {
-                Some((_, name)) => format!("Linux types like this Mac: {name} (Mac variant)"),
-                None => format!("The Mac's layout ({n}) has no Linux match yet; Linux keeps its own"),
+            lbl::DETAIL => text::detail_text(st, c.desktop, update),
+            lbl::KEYBOARD => text::keyboard_text(st.mac_layout.as_deref(), c.keyboard_match),
+            lbl::CMD => keys::tap::status(c),
+            lbl::CAMERA => text::bridge_text(Kind::Camera, c.camera, crate::bridge::state(Kind::Camera)),
+            lbl::MIC => text::bridge_text(Kind::Mic, c.mic, crate::bridge::state(Kind::Mic)),
+            lbl::CLIPBOARD => crate::clip::status(c, st.open()),
+            lbl::MACHINE => text::machine_text(st, c.machine()),
+            lbl::SNAPSHOTS => text::snapshots_text(st),
+            lbl::SETUP => text::setup_text(st),
+            lbl::HOST => format!("{}.orb.local: Linux services are reachable from the Mac by this name", c.machine()),
+            lbl::IP => match &st.machine {
+                Some(m) if m.ip4.is_empty() => "No address (machine stopped)".into(),
+                Some(m) => format!("IPv4 {}", m.ip4),
+                None => String::new(),
             },
-            (None, true) => "Follows the Mac's keyboard layout".into(),
-        };
-        let snaps = match st.snapshots.len() {
-            0 => "Instant copy-on-write snapshots. None yet.".to_string(),
-            n => format!("{n} snapshot{}; latest {}", if n == 1 { "" } else { "s" }, st.snapshots.last().map(|s| s.created.as_str()).unwrap_or("")),
-        };
-        let setup = match st.setup {
-            Some((d, t)) if d == t => format!("All {t} setup steps current"),
-            Some((d, t)) => format!("{d} of {t} setup steps current"),
-            None if exists => "Start the machine to check".into(),
-            None => "Not set up".into(),
-        };
-        let host = format!("{}.orb.local: Linux services are reachable from the Mac by this name", c.machine);
-        let ip =
-            st.machine.as_ref().map(|m| if m.ip4.is_empty() { "No address (machine stopped)".into() } else { format!("IPv4 {}", m.ip4) }).unwrap_or_default();
-        for (k, l) in &ui.labels {
-            let t = match *k {
-                lbl::STATUS => status.as_str(),
-                lbl::DETAIL => detail.as_str(),
-                lbl::KEYBOARD => keyboard.as_str(),
-                lbl::CMD => &keys::tap::status(&c),
-                lbl::MACHINE => machine_line.as_str(),
-                lbl::SNAPSHOTS => snaps.as_str(),
-                lbl::SETUP => setup.as_str(),
-                lbl::HOST => host.as_str(),
-                lbl::IP => ip.as_str(),
-                lbl::RESOURCES => &resources_text(st.resources),
-                lbl::LINUX_FILES => &format!("~/OrbStack/{} on the Mac", c.machine),
-                lbl::NEW_VERSION => &match (&update, c.update_check) {
-                    (Some(v), _) => format!("Gnomac {v} is available (you have {}).", env!("CARGO_PKG_VERSION")),
-                    (None, true) => format!("Gnomac {} is the latest version.", env!("CARGO_PKG_VERSION")),
-                    (None, false) => format!("Gnomac {}. Checking is off.", env!("CARGO_PKG_VERSION")),
-                },
-                _ => continue,
-            };
-            if l.stringValue().to_string() != t {
-                l.setStringValue(&ns(t));
+            lbl::RESOURCES => text::resources_text(st.resources),
+            lbl::LINUX_FILES => format!("~/OrbStack/{} on the Mac", c.machine()),
+            lbl::NEW_VERSION => text::version_text(update, c.update_check),
+            _ => return None,
+        })
+    }
+}
+
+fn state(on: bool) -> NSControlStateValue {
+    if on { NSControlStateValueOn } else { NSControlStateValueOff }
+}
+
+impl Ui {
+    fn draw_labels(&self, v: &View) {
+        for (k, l) in &self.labels {
+            if let Some(t) = v.label(*k).filter(|t| l.stringValue().to_string() != *t) {
+                l.setStringValue(&ns(&t));
             }
         }
-        if let Some(b) = &ui.launch {
-            let (title, icon) = match &st.orb {
-                Some(Detect::Ready { .. }) if st.window => ("Show", "macwindow"),
-                Some(Detect::Ready { .. }) if set_up || (exists && !running) => ("Launch", "play.fill"),
-                Some(Detect::Ready { .. }) => ("Set Up", "arrow.down.circle.fill"),
-                _ => ("Get OrbStack", "arrow.up.right.square.fill"),
-            };
-            b.setTitle(&ns(&if title == "Get OrbStack" { title.into() } else { format!("{title} {}", c.desktop.name()) }));
+    }
+
+    fn draw_controls(&self, v: &View) {
+        let name = v.c.desktop.name();
+        if let Some(b) = &self.launch {
+            let (title, icon) = text::launch_button(&v.st);
+            b.setTitle(&ns(&if title == "Get OrbStack" { title.into() } else { format!("{title} {name}") }));
             b.setImage(symbol(icon, 14.0).as_deref());
-            b.setEnabled(idle);
+            b.setEnabled(v.enabled(act::LAUNCH));
         }
-        if let Some(bar) = &ui.bar {
+        if let Some(bar) = &self.bar {
+            let progress = shared(|s| s.progress);
             bar.setHidden(progress.is_none());
             bar.setDoubleValue(progress.unwrap_or(0.0) * 100.0);
         }
-        let on = |k: isize| match k {
-            k if (act::PREF..act::PREF + app::PREFS.len() as isize).contains(&k) => c.get(app::PREFS[(k - act::PREF) as usize].0),
-            act::LOGIN => st.login_item,
-            act::CAMERA => st.camera,
-            act::MIC => st.mic,
-            k => EXTRAS.get((k - act::EXTRA) as usize).is_some_and(|(id, _)| c.extras.iter().any(|e| e == id)),
-        };
-        for (k, sw) in &ui.switches {
-            sw.setState(if on(*k) { NSControlStateValueOn } else { NSControlStateValueOff });
-            let bridge = *k == act::CAMERA || *k == act::MIC;
-            sw.setEnabled(
-                idle && (*k == act::LOGIN || *k == pref("launch_on_open") || *k == pref("update_check") || ready) && (!bridge || (running && set_up)),
-            );
+        for (k, sw) in &self.switches {
+            sw.setState(state(v.on(*k)));
+            sw.setEnabled(match *k {
+                act::LOGIN => true,
+                act::CAMERA | act::MIC => v.enabled(*k),
+                k if k == pref("launch_on_open") || k == pref("update_check") => true,
+                _ => v.idle() && v.ready(),
+            });
         }
-        for (k, b) in &ui.buttons {
-            let en = match *k {
-                act::LOG | act::FINDER => *k == act::LOG || exists,
-                act::START_STOP => {
-                    b.setTitle(&ns(if running { "Stop" } else { "Start" }));
-                    ready && idle && exists
-                }
-                act::RESTORE => ready && idle && !st.snapshots.is_empty(),
-                act::CLOSE => ready && idle && st.window,
-                act::REPAIR => ready && idle,
-                act::DOWNLOAD => update.is_some(),
-                _ => ready && idle && exists,
-            };
-            b.setEnabled(en);
-        }
-        for (k, it) in &ui.menu {
-            let (en, state) = match *k {
-                act::LAUNCH => (ready && idle, false),
-                act::CLOSE | act::FULLSCREEN => (ready && idle && st.window, false),
-                act::UPDATE => (idle && running && set_up, false),
-                act::CAMERA => (idle && running && set_up, st.camera),
-                act::MIC => (idle && running && set_up, st.mic),
-                _ => (true, false),
-            };
-            it.setEnabled(en);
-            it.setState(if state { NSControlStateValueOn } else { NSControlStateValueOff });
-        }
-        // labels naming the desktop
-        for (k, it) in &ui.menu {
+        for (k, b) in &self.buttons {
             match *k {
-                act::LAUNCH => it.setTitle(&ns(&format!("Launch {}", c.desktop.name()))),
-                act::CLOSE => it.setTitle(&ns(&format!("Close {}", c.desktop.name()))),
+                act::START_STOP => b.setTitle(&ns(if v.st.running() { "Stop" } else { "Start" })),
+                act::CLOSE => b.setTitle(&ns(&format!("Close {name}"))),
                 _ => {}
             }
+            b.setEnabled(v.enabled(*k));
         }
-        for (_, b) in ui.buttons.iter().filter(|(k, _)| *k == act::CLOSE) {
-            b.setTitle(&ns(&format!("Close {}", c.desktop.name())));
+    }
+
+    fn draw_menus(&self, v: &View) {
+        let name = v.c.desktop.name();
+        for (k, it) in &self.menu {
+            match *k {
+                act::LAUNCH => it.setTitle(&ns(&format!("Launch {name}"))),
+                act::CLOSE => it.setTitle(&ns(&format!("Close {name}"))),
+                _ => {}
+            }
+            it.setEnabled(v.enabled(*k));
+            it.setState(state(v.on(*k)));
         }
-        if let Some(p) = &ui.desktop {
-            p.selectItemAtIndex(crate::provision::DESKTOPS.iter().position(|d| *d == c.desktop).unwrap_or(0) as isize);
-            p.setEnabled(idle);
+        if let Some(p) = &self.desktop {
+            p.selectItemAtIndex(v.c.desktop as isize);
+            p.setEnabled(v.idle());
         }
-        if let Some(p) = &ui.snapshots {
-            let mut names: Vec<String> = st.snapshots.iter().rev().map(|s| format!("{}  ({})", s.name, s.created)).collect();
+        if let Some(p) = &self.snapshots {
+            let mut names: Vec<String> = v.st.snapshots.iter().flatten().rev().map(|s| format!("{}  ({})", s.name, s.created)).collect();
+            p.setEnabled(!names.is_empty());
             if names.is_empty() {
                 names.push("No snapshots".into());
             }
@@ -471,9 +378,109 @@ impl Controller {
                 p.removeAllItems();
                 names.iter().for_each(|n| p.addItemWithTitle(&ns(n)));
             }
-            p.setEnabled(!st.snapshots.is_empty());
         }
     }
+}
+
+/// Change the settings; a failure is shown. Returns the settings now in force.
+fn save(change: impl FnOnce(&mut Config)) -> Option<Config> {
+    Config::update(change).map_err(|e| shared(|s| s.message = format!("⚠️ {e}"))).ok()
+}
+
+fn toggle_pref(p: &'static app::Pref, running: bool) {
+    let Some(c) = save(|c| *(p.field)(c) ^= true) else { return };
+    if p.key == "cmd_capture" && c.cmd_capture && !ax::trusted() {
+        ax::ask_permission();
+    }
+    if p.in_guest && running {
+        work("Applying", move || app::apply_prefs(&orb::require()?, &c).map(|_| String::new()));
+    }
+    REFRESH.store(true, Ordering::SeqCst);
+}
+
+fn toggle_extra(id: &'static str, exists: bool) {
+    let Some(c) = save(|c| match c.extras.iter().position(|e| e == id) {
+        Some(i) => drop(c.extras.remove(i)),
+        None => c.extras.push(id.into()),
+    }) else {
+        return;
+    };
+    if exists && c.extras.iter().any(|e| e == id) {
+        work("Installing", repair);
+    }
+    REFRESH.store(true, Ordering::SeqCst);
+}
+
+fn update_system(o: &orb::Orb, c: &Config) -> Result<String, String> {
+    app::update(o, c, &mut |ev| match ev {
+        provision::Event::Step { index, total, title, .. } => {
+            shared(|s| s.message = format!("Updating, then checking setup {} of {total}: {title}", index + 1))
+        }
+        provision::Event::Line(l) => {
+            log(l);
+            shared(|s| s.message = format!("Updating: {}", l.chars().take(80).collect::<String>()));
+        }
+    })
+}
+
+/// Real macOS full screen needs Accessibility; without it, say how to allow it.
+fn ask_accessibility(mtm: MainThreadMarker, desktop: &str) {
+    if confirm(
+        mtm,
+        &format!("Make {desktop} full screen from the Mac"),
+        "OrbStack's window has no full screen command of its own, so Gnomac switches it through Accessibility. \
+         Turn Gnomac on in System Settings → Privacy & Security → Accessibility, then try again. Immersive Mode \
+         then also opens the desktop in full screen.",
+        "Allow Accessibility…",
+    ) {
+        ax::ask_permission();
+    }
+}
+
+/// Work on the selected machine; returns what to tell the user.
+type Action = Box<dyn FnOnce(&orb::Orb, &Config) -> Result<String, String> + Send>;
+type Import = (&'static str, Action);
+
+/// One of the Apps page's imports, after asking what must be asked. None: cancelled, or not possible (the user was told).
+fn import(mtm: MainThreadMarker, tag: isize) -> Option<Import> {
+    Some(match tag {
+        act::CHROME_IMPORT => {
+            let p = chrome_profile_picker(mtm)?;
+            (
+                "Importing from Mac Chrome",
+                Box::new(move |o, c| crate::chrome::import(o, c.machine(), &p).map(|s| format!("Imported {s}. Open Chrome in Linux."))),
+            )
+        }
+        act::SSH_IMPORT => ("Linking SSH keys", Box::new(|o, c| crate::dotfiles::ssh(o, c.machine()).map(|s| format!("Imported {s}.")))),
+        act::GH_IMPORT => {
+            confirm(
+                mtm,
+                "Import GitHub CLI",
+                "Installs gh in Linux, copies your gh settings, and signs it in to github.com \
+                 with your Mac's gh login. macOS asks whether Gnomac may read that login from your Keychain: allow it. In Linux the \
+                 login is kept by gh (in the keyring, or its config file).",
+                "Import",
+            )
+            .then_some(())?;
+            ("Importing GitHub CLI", Box::new(|o, c| crate::dotfiles::gh(o, c.machine()).map(|s| format!("Imported {s}."))))
+        }
+        _ => {
+            if crate::chrome::profiles().is_err_and(|e| e == crate::chrome::BLOCKED) {
+                guide_full_disk_access(mtm, act::T3_IMPORT);
+                return None;
+            }
+            confirm(
+                mtm,
+                "Import from Mac T3",
+                "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
+                 sidebar, fonts and more, into T3 Code in Linux. Quit T3 Code in Linux first. The old settings stay as \
+                 client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.",
+                "Import",
+            )
+            .then_some(())?;
+            ("Importing T3 settings", Box::new(|o, c| crate::t3::import(o, c.machine()).map(|s| format!("Imported {s}. Open T3 Code in Linux."))))
+        }
+    })
 }
 
 /// Which Mac Chrome profile to import (its folder name), after saying what the import does. None: cancelled, or
