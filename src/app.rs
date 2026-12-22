@@ -548,7 +548,8 @@ pub fn open_window(o: &Orb, cfg: &Config) -> Result<String, String> {
         o.run(&["start", machine])?;
     }
     provision::refuse_other_desktop(o, machine, cfg.desktop)?;
-    let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {}\n", if on { "enable" } else { "disable" }, k.unit());
+    // an older Gnomac's machine, its upgrade put off, may not have them all: it opens all the same
+    let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {} || true\n", if on { "enable" } else { "disable" }, k.unit());
     let viewer = if cfg.desktop.has_viewer() { provision::viewer_current() } else { "true".into() };
     // Before the desktop starts: OrbStack's environment. Then, also when it started with the machine, the preferences
     // changed since they were last applied (the machine was stopped, or the other desktop selected) and the bridges.
