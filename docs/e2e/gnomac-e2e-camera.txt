@@ -1,0 +1,16 @@
+== 2026-12-22 18:33:13 camera and microphone in Chrome: 'gnomac-e2e'
+commit e8362a1, Gnomac 0.2.2, binary 1ae0c411185e2c44, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+google-chrome-stable-159.0.8154.112-1.aarch64
+PASS Chrome from its launcher: the desktop asks about the camera, the first time
+PASS allowed: Mac Camera and Mac Microphone are listed
+PASS allowed: the Mac's picture, as it changes, and its sound arrive
+PASS the Mac is told that the camera is in use
+PASS and that it is not, once the page closes it: the light goes off
+PASS Chrome started again: picture and sound, no question
+PASS WhatsApp's launcher: picture and sound, no question
+PASS Chrome started without a launcher: picture and sound, no question
+PASS denied: the page gets no camera
+PASS denied: Mac Camera off and on, and it asks again and works
+  the desktop remembers, after Chrome closed on its question: None
+PASS closed while it asked: Mac Camera off and on, and it asks again and works
+== summary: 11 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-e2e-camera.txt)
