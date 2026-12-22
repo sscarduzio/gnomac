@@ -6,7 +6,7 @@ machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 | Script | What it proves |
 |---|---|
 | `scripts/e2e.sh [machine]` | **Deletes the machine**, then: setup from zero and again, open, close, every check inside the machine, clipboard both ways, restart, `gnomac update`, that a stopped machine is never started by looking, and that the other desktop is refused. `GNOMAC_DESKTOP=kde` for KDE Plasma, which adds Restart, Log Out, and Shut Down through Plasma's own dialog |
-| `scripts/e2e-upgrade.sh <old gnomac> [machine]` | A machine set up by an older Gnomac: noticed, upgraded while running and while stopped, every check inside afterwards |
+| `scripts/e2e-upgrade.sh <old tag> <machine>` | A machine set up by an older Gnomac: noticed, upgraded while running and while stopped, every check inside afterwards, settings made in Linux kept |
 | `scripts/e2e-app.sh <GNOME machine> <KDE machine>` | The real app with two running machines: keys, clipboard, camera and microphone follow the selected one; the clipboard is read only with Linux in front; Plasma's Shut Down with the app hidden stays shut down; Log Out |
 
 Each ends with a count and exits non-zero when a check failed **or fewer checks ran than a complete run has**. Logs go to
