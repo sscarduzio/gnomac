@@ -71,7 +71,7 @@ r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q fla
 if [ "$DESK" = gnome ]; then
 gn() { DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session "$@"; }
 ov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive; }
-setov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null; sleep 1; }
+setov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null; for _ in 1 2 3 4 5 6; do sleep 1; [[ $(ov) == *"$1"* ]] && break; done; }
 idle() { gn -d org.gnome.Mutter.IdleMonitor -o /org/gnome/Mutter/IdleMonitor/Core -m org.gnome.Mutter.IdleMonitor.GetIdletime | grep -oE '[0-9]+' | tail -1; }
 bridge_key() { bash "$GNOMAC_REPO/scripts/bridge-key.sh" "$@"; }
 sleep 3; bridge_key; I1=$(idle); bridge_key 56; I2=$(idle)
