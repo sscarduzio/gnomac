@@ -1,7 +1,9 @@
 # Chrome's DevTools protocol for the e2e scripts, on the Mac and in the machine. The WebSocket client is the T3 import's.
 import json, os, re, subprocess, time, urllib.request
 src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), '../guest/t3-import.py')).read()
-exec('import base64, os, socket, struct, json\n' + re.search(r'^class WS:.*?(?=^\S)', src, re.M | re.S).group(0))
+code = {}
+exec('import base64, os, socket, struct, json\n' + re.search(r'^class WS:.*?(?=^\S)', src, re.M | re.S).group(0), code)
+WS = code['WS']
 
 
 class Browser:

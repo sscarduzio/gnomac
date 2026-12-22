@@ -4,7 +4,7 @@
 #   others           what someone other than Chrome sees of org.bluez
 #   mac              Gnomac's part of the connection
 # On the Mac: advert <QR text>, the advertisement a phone sends after scanning it.
-import hashlib, hmac, os, socket, struct, subprocess, sys, time
+import hmac, os, socket, struct, subprocess, sys, time
 
 KDE = not os.path.exists('/usr/bin/gnome-shell')
 PAGE = '''<title>passkey test</title><h1>passkey test</h1><script>

@@ -4,8 +4,8 @@
 # through kde/kde-keys, a KWin fake-input client. Authenticated by sinkauth.py.
 # Protocol after the handshake: "<evdev code> <1|0>\n" per key. Never logs key codes.
 # Usage: key-sink.py <port>
-import os, re, select, signal, socket, subprocess, sys, threading
-from gi.repository import Gio, GLib
+import os, select, signal, socket, subprocess, sys, threading
+from gi.repository import GLib
 import sinkauth
 port = int(sys.argv[1])
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))

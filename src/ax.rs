@@ -1,7 +1,7 @@
 //! Accessibility (AX): whether Gnomac is trusted, asking for it, and the desktop's window: its title, real macOS full screen.
 use objc2::rc::Retained;
-use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2::runtime::AnyObject;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 use std::ffi::c_void;
 

@@ -4,8 +4,8 @@
 //! paste?") is not asked for every copy. Concealed copies (password managers) are never sent. Contents are never logged.
 use crate::app;
 use crate::bridge::Retry;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
 use objc2::rc::{Retained, autoreleasepool};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
 use objc2_foundation::{NSData, NSString};
 use std::cell::RefCell;
 use std::io::{Read, Write};
