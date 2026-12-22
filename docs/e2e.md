@@ -37,7 +37,9 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 
 ## Not covered
 - The Keychain prompts of the Chrome and GitHub imports: the tests hand Gnomac made-up secrets instead (`GNOMAC_CHROME_SAFE_STORAGE`, `GNOMAC_GH_TOKEN`).
-- The Mac's Bluetooth and a real phone for passkeys: tried by hand before a release that changes them.
+- The Mac's Bluetooth and a real phone for passkeys: by hand, before a release that changes them. Last on 2026-12-22 (0.2.2, GNOME, Chrome 159, webauthn.io):
+  registering a passkey on the phone worked, and so did signing in with it (the Mac heard the phone 7 s after the QR code appeared). With the phone's Bluetooth
+  off, the same sign-in did not go through and nothing was passed on.
 - Real key presses through the event tap: `keys::tests` covers every rule, the scripts only the connection.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
