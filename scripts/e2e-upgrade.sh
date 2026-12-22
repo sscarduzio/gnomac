@@ -1,26 +1,30 @@
 #!/bin/bash
 # Upgrading a machine set up by an older Gnomac, while it runs and while it is stopped.
-#   scripts/e2e-upgrade.sh <old gnomac binary> <machine>     (GNOMAC_DESKTOP=kde for a KDE one: 0.2.0 or later)
-# Old binary: git worktree add /tmp/old v0.1.6 && (cd /tmp/old && cargo build --release). The machine (its name must
-# contain "e2e") is deleted first; KEEP=1 uses it as it is (it must be the old Gnomac's).
+#   scripts/e2e-upgrade.sh <old release's tag> <machine>     (GNOMAC_DESKTOP=kde for a KDE one: v0.2.0 or later)
+# The old Gnomac is built from its tag. The machine (its name must contain "e2e") is deleted first; KEEP=1 uses it as it
+# is (it must be the old Gnomac's).
 # Both read a settings file with the machine's name (and KDE), as users have, not GNOMAC_MACHINE.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
-OLD=$1; M=$2; GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}; [[ $M == *e2e* ]] || { echo "'$M' would be deleted: use a name with e2e in it" >&2; exit 1; }
+TAG=$1; M=$2; GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}; [[ $M == *e2e* ]] || { echo "'$M' would be deleted: use a name with e2e in it" >&2; exit 1; }
 OTHER=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde); SIZE=$([ "$GNOMAC_DESKTOP" = kde ] && echo 11 || echo 1.1)
 export -n GNOMAC_DESKTOP; unset GNOMAC_MACHINE
 H=$(mktemp -d); ln -s "$HOME/.orbstack" "$H/.orbstack"; mkdir -p "$H/Library/Application Support/gnomac" "$H/Library/Logs"
 for d in "$H/Library/Application Support/gnomac" "$GNOMAC_SUPPORT_DIR"; do
   { echo "machine=$M"; [ "$GNOMAC_DESKTOP" = gnome ] || echo "desktop=$GNOMAC_DESKTOP"; } > "$d/settings"
 done
+OLD=$PWD/target/old/$TAG/gnomac
+if [ ! -x "$OLD" ]; then
+  mkdir -p "$OLD.src" && git archive "$TAG" | tar x -C "$OLD.src" && (cd "$OLD.src" && cargo build --release --target-dir "$OLD.build") && cp "$OLD.build/release/gnomac" "$OLD" || exit 1
+fi
 old() { env -u GNOMAC_SUPPORT_DIR HOME="$H" "$OLD" "$@"; }
 steps() { "$BIN" status | sed -n 's/^setup: \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p'; }
 current() { local d n; read -r d n <<<"$(steps)"; [ -n "$d" ] && [ "$d" = "$n" ]; }
 checks() { { echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"; }
 {
 about "upgrade: $GNOMAC_DESKTOP on '$M'"
-echo "from Gnomac $(old version), binary $(shasum -a 256 "$OLD" | cut -c1-16); settings: $(xargs < "$GNOMAC_SUPPORT_DIR/settings")"
+echo "from Gnomac $TAG ($(git rev-parse --short "$TAG^{commit}")), binary $(shasum -a 256 "$OLD" | cut -c1-16); settings: $(xargs < "$GNOMAC_SUPPORT_DIR/settings")"
 if [ -z "${KEEP:-}" ]; then
   if exists; then echo "== 0. delete '$M'"; t "$BIN" delete; fi
   echo "== 1. set up by the old Gnomac"; t old setup || exit 1; ok "the machine named in the settings file" exists
