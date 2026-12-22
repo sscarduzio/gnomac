@@ -552,8 +552,8 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
         note.push("Some Flatpak apps could not be updated (details in the log).".into());
     }
     note.extend(done.warning);
-    if out.contains("GNOMAC_SHELL_CHANGED") && matches!(find_window(o, cfg), Ok(Some(_))) {
-        note.push("The desktop or Mesa changed: close and reopen it to use them.".into());
+    if (done.reopen || out.contains("GNOMAC_SHELL_CHANGED")) && matches!(find_window(o, cfg), Ok(Some(_))) {
+        note.push("Close and reopen the desktop to use what changed.".into());
     }
     Ok(note.join(" "))
 }

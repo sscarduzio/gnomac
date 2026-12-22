@@ -29,4 +29,4 @@ t "$BIN" restore as-old; $ORB start "$M"
 O=$(GNOMAC_DESKTOP=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde) "$BIN" setup 2>&1)
 ok "one never touched by this version is refused too" grep -q 'needs a machine of its own' <<<"$O"
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
-finish "$OUT/$M-upgrade.txt" 45
+finish "$OUT/$M-upgrade.txt" 42

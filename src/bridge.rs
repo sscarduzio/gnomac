@@ -78,9 +78,18 @@ pub enum State {
     Refused,
 }
 
+/// Asked by the poller: it waits while the device starts, which the main thread (it serves the event tap) must not.
 pub fn state(kind: Kind) -> State {
     use State::*;
-    [Off, Connecting, Ready, InUse, Denied, NoDevice, Refused][unsafe { gnomac_capture_state(kind.id()) } as usize]
+    let s = [Off, Connecting, Ready, InUse, Denied, NoDevice, Refused][unsafe { gnomac_capture_state(kind.id()) } as usize];
+    LAST.lock().unwrap()[kind as usize] = s;
+    s
+}
+static LAST: Mutex<[State; 2]> = Mutex::new([State::Off, State::Off]);
+
+/// The answer the poller last got, for the window.
+pub fn last_state(kind: Kind) -> State {
+    LAST.lock().unwrap()[kind as usize]
 }
 
 /// The machine this process captures into. (Only the app ever does; the CLI just changes the setting.)

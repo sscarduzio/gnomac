@@ -108,7 +108,7 @@ def watch(board):
                 except subprocess.TimeoutExpired:  # the app that copied doesn't answer
                     print('clip-sink: a copy could not be read in time', flush=True)
             p.wait()
-        except (RuntimeError, subprocess.TimeoutExpired):
+        except (RuntimeError, OSError, subprocess.TimeoutExpired):
             pass
         board.detach()
         time.sleep(1)

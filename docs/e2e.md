@@ -20,7 +20,7 @@ Only the checks inside a machine, on one you already have (nothing is deleted):
 
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
-RESULTS
+
 ## Not covered
 - Chrome, T3 Code and GitHub imports need real accounts and Keychain prompts: tested by hand with a throwaway profile.
 - Real key presses through the event tap: `keys::tests` covers every rule, the scripts only the connection.

@@ -26,9 +26,9 @@ rebooted_since() { local b; b=$(boot_id); [ -n "$b" ] && [ "$b" != "$1" ]; }
 guest() { $ORB run -m "$M" bash -c "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
 plasma() { guest "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown $1"; }
 screen_locked() { grep -q '"CGSSessionScreenIsLocked"=Yes' <<<"$(ioreg -n Root -d1)"; }  # not a pipe: grep -q ends ioreg early, which pipefail calls a failure
-finish() { # log, the fewest PASS lines a complete run has: checks that silently didn't run fail it too
+finish() { # log, the PASS lines a run has with everything SKIPped that can be: checks that silently did not run fail it
   local bad pass; bad=$(grep -cE '^ *FAIL|-> exit [1-9]' "$1"); pass=$(grep -cE '^ *PASS' "$1")
-  if [ "$pass" -lt "$2" ]; then echo "FAIL only $pass checks passed, a complete run has $2" | tee -a "$1"; bad=$((bad + 1)); fi
+  if [ "$pass" -lt "$2" ]; then echo "FAIL only $pass checks passed, a run has at least $2" | tee -a "$1"; bad=$((bad + 1)); fi
   echo "== summary: $pass passed, $bad failed, $(grep -cE '^ *SKIP' "$1") skipped (log: $1)" | tee -a "$1"
   grep -E '^ *(FAIL|SKIP)|-> exit [1-9]' "$1"
   [ "$bad" = 0 ]

@@ -10,6 +10,7 @@ unsafe extern "C" {
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> *mut c_void;
     fn AXUIElementCopyAttributeValue(el: *mut c_void, attr: *const c_void, out: *mut *mut c_void) -> i32;
+    fn AXUIElementSetMessagingTimeout(el: *mut c_void, seconds: f32) -> i32;
     fn AXUIElementSetAttributeValue(el: *mut c_void, attr: *const c_void, value: *const c_void) -> i32;
 }
 #[link(name = "CoreFoundation", kind = "framework")]
@@ -46,9 +47,11 @@ unsafe fn title(window: *mut c_void) -> Option<String> {
 pub fn focused_title(pid: i32) -> Option<String> {
     unsafe {
         let app = AXUIElementCreateApplication(pid);
+        AXUIElementSetMessagingTimeout(app, 0.3); // asked while Cmd goes down: a hung app must not hold up the keyboard for 6 s
         let w = copy(app, "AXFocusedWindow");
         CFRelease(app);
         let w = w.ok()?;
+        AXUIElementSetMessagingTimeout(w, 0.3);
         let t = title(w);
         CFRelease(w);
         t

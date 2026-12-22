@@ -44,15 +44,18 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Plasma as setup does
         run: |
-          # shellcheck disable=SC1091,SC2086
-          . guest/steps.sh; dnf install -y -q $KDE_PKGS sudo; rpm -q kwin plasma-workspace
+          # shellcheck disable=SC1091
+          . guest/steps.sh
+          # shellcheck disable=SC2086
+          dnf install -y -q $KDE_PKGS sudo; rpm -q kwin plasma-workspace
       - name: Build the key helper (guest/kde/build-keys.sh, as setup does)
         run: bash guest/kde/build-keys.sh && test -x guest/kde/kde-keys
       - name: KWin still takes the options we start it with (guest/kde/kwin.conf, prefs.sh)
         run: |
           H=$(QT_QPA_PLATFORM=offscreen kwin_wayland --help)
+          # shellcheck disable=SC2013
           for o in $(grep -hE '^ExecStart=/|KWIN_ARGS=' guest/kde/kwin.conf guest/kde/prefs.sh | grep -oE -- '--[a-z-]+' | sort -u); do
-            grep -q -- "$o" <<<"$H" && echo "ok $o" || { echo "::error::kwin_wayland has no $o"; exit 1; }
+            grep -q -- "$o" <<<"$H" || { echo "::error::kwin_wayland has no $o"; exit 1; }
           done
       - name: What we override in Plasma is still where we override it
         run: |

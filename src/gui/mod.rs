@@ -94,6 +94,7 @@ fn poller() {
     std::thread::spawn(|| {
         let mut ticks = 0;
         loop {
+            let _ = [Kind::Camera, Kind::Mic].map(crate::bridge::state); // for the window
             // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
             // processes (and a shell in the machine).
             let (busy, prev) = (is_busy(), current(&cfg()));
