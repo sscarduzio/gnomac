@@ -52,7 +52,8 @@ jobs:
         run: bash guest/kde/build-keys.sh && test -x guest/kde/kde-keys
       - name: KWin still takes the options we start it with (guest/kde/kwin.conf, prefs.sh)
         run: |
-          H=$(QT_QPA_PLATFORM=offscreen kwin_wayland --help)
+          cp /usr/bin/kwin_wayland /tmp/kwin  # a copy has no file capability, which a container may not run
+          H=$(QT_QPA_PLATFORM=offscreen /tmp/kwin --help)
           # shellcheck disable=SC2013
           for o in $(grep -hE '^ExecStart=/|KWIN_ARGS=' guest/kde/kwin.conf guest/kde/prefs.sh | grep -oE -- '--[a-z-]+' | sort -u); do
             grep -q -- "$o" <<<"$H" || { echo "::error::kwin_wayland has no $o"; exit 1; }
