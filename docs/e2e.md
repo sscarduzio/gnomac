@@ -28,17 +28,18 @@ Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
 ## Results: 0.2.2 (not released yet), 2026-12-22
+Build ce75c87. The Mac was locked; the runs that need its screen come before the release.
 
 | Run | Passed | Failed | Skipped |
 |---|---|---|---|
+| GNOME from zero, with camera and services ([log](e2e/gnome-zero-e2e-run.txt)) | 113 | 0 | 5 |
+| KDE Plasma from zero, with camera and services ([log](e2e/kde-zero-e2e-run.txt)) | 153 | 0 | 5 |
+| GNOME, upgrade from 0.2.1 ([log](e2e/gnome-up-e2e-upgrade.txt)) | 70 | 0 | 3 |
+| KDE Plasma, upgrade from 0.2.1 ([log](e2e/kde-up-e2e-upgrade.txt)) | pending | 0 | pending |
 | Imports and apps, GNOME ([log](e2e/gnomac-e2e-import.txt)) | 38 | 0 | 0 |
-| Imports and apps, KDE Plasma ([log](e2e/gnomac-kde-e2e-import.txt)) | 38 | 0 | 0 |
+| Imports and apps, KDE Plasma ([log](e2e/kde-zero-e2e-import.txt)) | 38 | 0 | 0 |
 | Phone passkeys, GNOME ([log](e2e/gnomac-e2e-passkey.txt)) | 15 | 0 | 0 |
 | Phone passkeys, KDE Plasma ([log](e2e/gnomac-kde-e2e-passkey.txt)) | 15 | 0 | 0 |
-| Camera and microphone in Chrome, GNOME ([log](e2e/gnomac-e2e-camera.txt)) | 12 | 0 | 0 |
-| Camera and microphone in Chrome, KDE Plasma ([log](e2e/gnomac-kde-e2e-camera.txt)) | 12 | 0 | 0 |
-| Camera and microphone services, GNOME ([log](e2e/gnomac-e2e-bridges.txt)) | 30 | 0 | 0 |
-| Camera and microphone services, KDE Plasma ([log](e2e/gnomac-kde-e2e-bridges.txt)) | 30 | 0 | 0 |
 | Trackpad swipes, GNOME ([log](e2e/gnomac-e2e-swipe.txt)) | 9 | 0 | 0 |
 | Trackpad swipes, KDE Plasma ([log](e2e/gnomac-kde-e2e-swipe.txt)) | 9 | 0 | 0 |
 
@@ -84,7 +85,11 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 | Chrome's feature was misspelled (`WebRTC…` for `WebRtcPipeWireCamera`), which Chrome ignores silently; the tests looked at the camera only outside Chrome | no Mac camera in Linux Chrome or WhatsApp, ever | the right name, also in Chrome's saved settings; `chrome-features.sh` looks for each name in Chrome, weekly too; `e2e-camera.sh` |
 | Linux's desktop portal keeps a "no" about the camera, also when its question was only closed | no camera in Chrome and no question any more | switching Mac Camera off and on in Gnomac forgets it, and Linux asks again; a reconnect or a restart doesn't |
 | The camera's and the microphone's services did not notice that the sound system had restarted, which opening GNOME does; the camera test restarted one of them itself | open GNOME after Gnomac had connected: no Mac Camera and no Mac Microphone in Linux until their switches were turned off and on | each looks after its own device and starts again without it; the test no longer helps |
-| OrbStack answers a frame of a window that can't be seen at once, and never frees its buffer; KWin then draws 60 a second | a locked Mac with Plasma open: graphics memory grew by 6 GB in 47 s | `guest/kde/hidden.c` lets KWin wait until the window is seen |
+| OrbStack answers a frame of a window that can't be seen at once, and keeps its buffer until the window closes; KWin then draws 60 a second | a locked Mac with Plasma open: graphics memory grew by 6 GB in 47 s with something moving, and from 6.4 to 17 GB in five hours with nothing open. Closing Plasma gave it back within 20 s | `guest/kde/hidden.c` lets KWin wait until the window is seen |
+| The first version of that also held frames that were seen and only replaced by newer ones | on a machine without a Mac's screen (the camera test) Plasma stood still after its first picture | only frames that nobody asked to follow are held, and only on OrbStack's display |
+| Opening the desktop switches off a service that a 0.2.1 machine doesn't have yet | with the upgrade put off, the desktop did not open | a missing service is no reason to stop |
+| The camera's and microphone's services ended when PipeWire missed one answer | on a busy machine a device could be gone for a second or two | off on the Mac at once, a new start only after two in a row (`test_sinkauth.py` forces it) |
+| sway, the camera test's screen, asks a window for its next frame only when something changes on its own screen | GNOME stood still in 3 of 16 runs, and the camera's picture looked black; Chrome's own frames were right meanwhile | the test keeps the screen changing, and reads Chrome's frames too |
 | KWin waited for its on-screen keyboard to end, which waited for a frame from KWin | every close of Plasma took 15 s | no on-screen keyboard unless chosen, and 3 s at most |
 | The microphone's sound waited in a long queue that nothing emptied | after a hiccup the voice stayed up to 0.4 s late for the rest of the call, and a new recording began with the end of the one before | a short queue, only while an app records |
 | KWin in a window, and GNOME's viewer, drop that a scroll came from fingers and when they lifted; the viewer also multiplies its distance by ten | no swipe back in Chrome, no scrolling that runs on; on GNOME far too fast, and quick scrolls were lost | `guest/kde/scroll.c`, loaded into KWin; a patch to the viewer |

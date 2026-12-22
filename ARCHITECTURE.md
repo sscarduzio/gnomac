@@ -120,7 +120,8 @@ Two things exist only because Plasma runs on the user bus:
 - **Stop time** (`kde/stop.conf`): plasmashell doesn't quit while the Mac's screen sleeps; it gets 3 s, not 40.
 
 Out of sight: OrbStack answers each frame of a window that can't be seen with "discarded" at once and keeps its buffer (20-32 MB), so KWin drew 60 a
-second for nobody. `guest/kde/hidden.c`, in the library preloaded into KWin, passes "discarded" on only when OrbStack asks for a next frame.
+second for nobody. `guest/kde/hidden.c`, in the library preloaded into KWin, passes "discarded" on only when OrbStack asks for a
+next frame. Frames that were seen are never held, and nothing is on another display than OrbStack's (the camera test's sway).
 `scripts/test_hidden.sh` checks it with made-up answers in any order, under AddressSanitizer.
 
 Frame rate: KWin follows the Mac display's rate and apps animate at it (Chrome: 48 fps on a 48 Hz display in Low Power
@@ -137,8 +138,8 @@ runs, so the CLI only changes the setting. **On demand:** Gnomac stays connected
 `mic-sink.py`, which watch PipeWire links to "Mac Camera" / "Mac Microphone" and send `1` (in use) / `0` (idle) back;
 the Mac device runs, and its light/indicator is on, only while a Linux app uses it. A black frame at start makes the
 camera visible to apps before any Mac frame arrives.
-Each service also looks after its own PipeWire device (`sinkauth.watch`): without it, or without an answer from PipeWire, it ends, which switches the
-Mac's device off, and systemd starts it again. That happens on every start of GNOME, which replaces the machine's PipeWire.
+Each service also looks after its own PipeWire device (`sinkauth.watch`): without it, or without an answer from PipeWire, it
+switches the Mac's device off at once and looks again a second later. Still nothing: it ends, and systemd starts it again. That happens on every start of GNOME, which replaces the machine's PipeWire.
 
 **Authentication** (`guest/sinkauth.py`, shared by `key-sink`, `clip-sink`, `cam-sink`, `mic-sink`): the ports are reachable from
 every OrbStack machine and container, so each connection first sends the token from `~/.config/gnomac/bridge.token`
