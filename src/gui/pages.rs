@@ -22,6 +22,7 @@ pub(super) fn stack(mtm: MainThreadMarker, views: &[&NSView], spacing: f64, o: N
     let s = NSStackView::stackViewWithViews(&NSArray::from_slice(views), mtm);
     s.setOrientation(o);
     s.setSpacing(spacing);
+    s.setHuggingPriority_forOrientation(490.0, NSLayoutConstraintOrientation::Vertical);
     s
 }
 
@@ -42,6 +43,17 @@ pub(super) fn size(v: &NSView, w: Option<f64>, h: Option<f64>) {
     if let Some(h) = h {
         v.heightAnchor().constraintEqualToConstant(h).setActive(true);
     }
+}
+
+/// Put a stack at the top left of its page, as tall as what is in it: one with the page's height stretches any of its
+/// views, a different one each time. (Hugging stays below 750, where texts would give way.)
+fn pin_top(s: &NSStackView, page: &NSView, width: f64) {
+    page.addSubview(s);
+    s.setTranslatesAutoresizingMaskIntoConstraints(false);
+    s.topAnchor().constraintEqualToAnchor(&page.topAnchor()).setActive(true);
+    s.leadingAnchor().constraintEqualToAnchor(&page.leadingAnchor()).setActive(true);
+    size(s, Some(width), None);
+    s.setHuggingPriority_forOrientation(490.0, NSLayoutConstraintOrientation::Vertical);
 }
 
 /// Give `v` a rounded, filled (optionally bordered) backing layer. The view keeps its own auto-layout size.
@@ -407,9 +419,8 @@ impl Builder<'_> {
             p.setAlignment(NSLayoutAttribute::Leading);
             p.setSpacing(14.0);
             p.setEdgeInsets(NSEdgeInsets { top: 90.0, left: 40.0, bottom: 20.0, right: 40.0 });
-            p.setFrame(content.bounds());
             page.iter().for_each(|v| p.addView_inGravity(v, NSStackViewGravity::Top));
-            content.addSubview(&p);
+            pin_top(&p, &content, W - SIDEBAR);
             self.ui.pages.push(p);
         }
         let title = label(mtm, PAGES[0].0, 20.0, true, None);
@@ -431,7 +442,6 @@ impl Builder<'_> {
         side.setAlignment(NSLayoutAttribute::Leading);
         side.setSpacing(6.0);
         side.setEdgeInsets(NSEdgeInsets { top: 60.0, left: 16.0, bottom: 20.0, right: 16.0 });
-        side.setFrame(sidebar.bounds());
         for (i, (name, sym, color)) in PAGES.iter().enumerate() {
             let t = tile(mtm, sym, &color(), 26.0);
             let l = label(mtm, name, 14.0, false, None);
@@ -453,7 +463,7 @@ impl Builder<'_> {
         let footer = vstack(mtm, &[&version, &log], 2.0);
         // a place of its own: as the stack's bottom view it sometimes ended up right under the pages
         footer.setFrame(NSRect::new(NSPoint::new(28.0, 20.0), NSSize::new(SIDEBAR - 40.0, 40.0)));
-        sidebar.addSubview(&side);
+        pin_top(&side, &sidebar, SIDEBAR);
         sidebar.addSubview(&footer);
         sidebar
     }

@@ -250,11 +250,16 @@ impl View {
     fn idle(&self) -> bool {
         !self.busy && !self.st.locked
     }
-    /// Is this extra on the machine? A stopped machine can't be asked, one not set up has none: then, is it chosen?
+    /// Is this extra on the machine or, before setup, chosen for it?
     fn has(&self, id: &str) -> bool {
-        match &self.st.setup {
-            Some(r) if r.installed => r.extras.contains(&id),
-            _ => self.c.extras.iter().any(|e| e == id),
+        if self.before_setup() { self.c.extras.iter().any(|e| e == id) } else { self.st.setup.as_ref().is_some_and(|r| r.extras.contains(&id)) }
+    }
+    /// What the Apps and Import pages are about: a stopped machine can't be asked what it has.
+    fn stage(&self) -> text::Stage {
+        match &self.st.machine {
+            _ if self.before_setup() => text::Stage::BeforeSetup,
+            Some(m) if m.running() || self.st.setup.is_some() => text::Stage::Ready,
+            _ => text::Stage::Stopped,
         }
     }
     /// No Linux yet: apps are chosen now and installed at setup.
@@ -272,11 +277,11 @@ impl View {
             act::CLOSE | act::FULLSCREEN => act && st.open(),
             act::REPAIR => act && !st.unknown(),
             act::DOWNLOAD => self.update.is_some(),
-            act::CHROME_IMPORT => act && !self.before_setup() && self.has("chrome"),
-            act::T3_IMPORT => act && !self.before_setup() && self.has("t3code"),
-            act::SSH_IMPORT | act::GH_IMPORT => act && !self.before_setup(),
-            k if k >= act::EXTRA => self.idle() && (act || self.before_setup()),
-            act::CAMERA | act::MIC => act && st.running() && st.setup.as_ref().is_some_and(|r| r.installed),
+            act::CHROME_IMPORT => act && self.st.installed() && self.has("chrome"),
+            act::T3_IMPORT => act && self.st.installed() && self.has("t3code"),
+            act::SSH_IMPORT | act::GH_IMPORT => act && self.st.installed(),
+            k if k >= act::EXTRA => self.idle() && (self.before_setup() || act && self.st.installed()),
+            act::CAMERA | act::MIC => act && st.running() && st.installed(),
             _ => act && st.machine.is_some(),
         }
     }
@@ -298,9 +303,9 @@ impl View {
             return Some(message);
         }
         Some(match k {
-            lbl::APPS => text::apps_hint(c.desktop, self.before_setup()),
-            lbl::IMPORT => text::import_hint(c.desktop, self.before_setup()),
-            act::CHROME_IMPORT | act::T3_IMPORT if !self.before_setup() && !self.enabled(k) && self.idle() && self.ready() => {
+            lbl::APPS => text::apps_hint(c.desktop, self.stage()),
+            lbl::IMPORT => text::import_hint(c.desktop, self.stage()),
+            act::CHROME_IMPORT | act::T3_IMPORT if st.installed() && !self.enabled(k) && self.idle() && self.ready() => {
                 format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
             }
             act::CHROME_IMPORT => "Your sign-ins, saved passwords, bookmarks and history.".into(),
@@ -377,6 +382,9 @@ impl Ui {
                 s.setHidden(!on);
                 unsafe { if on { s.startAnimation(None) } else { s.stopAnimation(None) } };
             }
+        }
+        for (k, b) in self.buttons.iter().filter(|(k, _)| self.spinners.iter().any(|s| s.0 == *k)) {
+            b.setHidden(*k == row);
         }
         for (k, sw) in &self.switches {
             sw.setState(state(v.on(*k)));
@@ -467,13 +475,23 @@ fn set_extra(mtm: MainThreadMarker, tag: isize, (id, name): &'static (&'static s
             return;
         }
     }
-    work_in(tag, &format!("{} {name}", if install { "Installing" } else { "Removing" }), move || {
+    let what = if install { format!("Installing {name}, which can take a few minutes") } else { format!("Removing {name}") };
+    work_in(tag, &what, move || {
         app::set_extra(&orb::require()?, id, install, &mut |ev| {
             if let provision::Event::Line(l) = ev {
                 log(l)
             }
         })
-        .map(|_| String::new())
+        .map(|_| {
+            // shown now, not at the next look into the machine
+            shared(|s| {
+                if let Some(r) = s.status.as_mut().and_then(|st| st.setup.as_mut()) {
+                    r.extras.retain(|e| !provision::along_with(id, install).any(|x| x == *e));
+                    r.extras.extend(provision::along_with(id, install).filter(|_| install));
+                }
+            });
+            String::new()
+        })
     });
 }
 

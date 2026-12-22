@@ -349,6 +349,10 @@ impl Status {
     pub fn unknown(&self) -> bool {
         self.machine.is_none() && self.error.is_some()
     }
+    /// The machine runs and is set up.
+    pub fn installed(&self) -> bool {
+        self.setup.as_ref().is_some_and(|r| r.installed)
+    }
     pub fn viewer_stale(&self) -> bool {
         self.setup.as_ref().is_some_and(|r| r.viewer_stale)
     }

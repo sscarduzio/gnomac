@@ -74,15 +74,26 @@ pub fn launch_button(st: &Status) -> (&'static str, &'static str) {
     }
 }
 
-pub fn apps_hint(d: Desktop, before_setup: bool) -> String {
-    if before_setup { "Choose now: they are installed when Linux is set up.".into() } else { format!("One click installs them in your {} machine.", d.name()) }
+#[derive(Clone, Copy)]
+pub enum Stage {
+    BeforeSetup,
+    Stopped,
+    Ready,
 }
 
-pub fn import_hint(d: Desktop, before_setup: bool) -> String {
-    if before_setup {
-        "Set up Linux first: click Launch on Home. Then bring over what you use on this Mac.".into()
-    } else {
-        format!("Bring what you use on this Mac into your {} machine. Nothing on the Mac changes.", d.name())
+pub fn apps_hint(d: Desktop, stage: Stage) -> String {
+    match stage {
+        Stage::BeforeSetup => "Choose now: they are installed when Linux is set up.".into(),
+        Stage::Stopped => format!("Launch {} on Home to see and change its apps.", d.name()),
+        Stage::Ready => format!("One click installs them in your {} machine.", d.name()),
+    }
+}
+
+pub fn import_hint(d: Desktop, stage: Stage) -> String {
+    match stage {
+        Stage::BeforeSetup => "Set up Linux first: click the big button on Home. Then bring over what you use on this Mac.".into(),
+        Stage::Stopped => format!("Launch {} on Home, then bring over what you use on this Mac.", d.name()),
+        Stage::Ready => format!("Bring what you use on this Mac into your {} machine. Nothing on the Mac changes.", d.name()),
     }
 }
 
