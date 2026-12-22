@@ -1,11 +1,12 @@
 # The parts of e2e-passkey.sh. In the machine:
-#   chrome <folder>  a GNOME without a screen, with Chrome on a page that asks for a passkey
+#   chrome <folder>  a GNOME (on a KDE machine: a KWin) without a screen, with Chrome on a page that asks for a passkey
 #   phone <picture>  chooses "Use a phone or tablet" there, and takes a picture of the QR code
 #   others           what someone other than Chrome sees of org.bluez
 #   mac              Gnomac's part of the connection
 # On the Mac: advert <QR text>, the advertisement a phone sends after scanning it.
 import hashlib, hmac, os, socket, struct, subprocess, sys, time
 
+KDE = not os.path.exists('/usr/bin/gnome-shell')
 PAGE = '''<title>passkey test</title><h1>passkey test</h1><script>
 const r = n => crypto.getRandomValues(new Uint8Array(n))
 navigator.credentials.create({publicKey: {challenge: r(32), rp: {name: 'e2e'}, user: {id: r(16), name: 'e2e', displayName: 'e2e'},
@@ -38,10 +39,16 @@ def chrome(folder):
     subprocess.run('rm -rf /tmp/e2e-passkey-profile /tmp/e2e-bus /tmp/e2e-passkey.log', shell=True)
     run = '''echo "$DBUS_SESSION_BUS_ADDRESS" > /tmp/e2e-bus
 (cd /tmp; exec python3 -m http.server 8765 --bind 127.0.0.1) &
-gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --wayland-display e2e-passkey &
+DESKTOP &
 sleep 5
 WAYLAND_DISPLAY=e2e-passkey google-chrome --ozone-platform=wayland --user-data-dir=/tmp/e2e-passkey-profile --no-first-run --no-default-browser-check \\
   --password-store=basic --enable-logging=stderr --vmodule='*device_event_log*=1' http://localhost:8765/e2e-passkey.html > /tmp/e2e-passkey.log 2>&1'''
+    if KDE:  # its buttons are pressed through accessibility
+        run = run.replace('DESKTOP', 'KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 XDG_CURRENT_DESKTOP=KDE kwin_wayland --virtual --width 1280 --height 900 --no-lockscreen --socket e2e-passkey')
+        run = run.replace('sleep 5\n', 'sleep 5; /usr/libexec/at-spi2-registryd &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
+        run = run.replace('--no-first-run', '--force-renderer-accessibility --no-first-run')
+    else:
+        run = run.replace('DESKTOP', 'gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --wayland-display e2e-passkey')
     subprocess.run(['systemd-run', '--user', '--quiet', '--collect', '--unit', 'e2e-passkey', 'dbus-run-session', '--', 'bash', '-c', run], check=True)
     for _ in range(40):
         time.sleep(1)
@@ -50,8 +57,35 @@ WAYLAND_DISPLAY=e2e-passkey google-chrome --ozone-platform=wayland --user-data-d
     time.sleep(2)
 
 
+def press(word):
+    import gi
+    gi.require_version('Atspi', '2.0')
+    from gi.repository import Atspi
+    seen = []
+
+    def find(o):
+        if not o:
+            return None
+        if o.get_n_actions() and o.get_name():
+            seen.append(o.get_role_name() + ': ' + o.get_name())
+            if word in o.get_name().lower():
+                return o
+        return next((f for i in range(o.get_child_count()) if (f := find(o.get_child_at_index(i)))), None)
+    b = find(Atspi.get_desktop(0))
+    if not b:
+        raise SystemExit(f'no "{word}" to press in {seen}')
+    b.do_action(0)
+
+
 def phone(picture):
     env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS=open('/tmp/e2e-bus').read().strip())
+    if KDE:
+        os.environ.update(env)
+        press('phone')
+        time.sleep(3)
+        env.update(WAYLAND_DISPLAY='e2e-passkey', QT_QPA_PLATFORM='wayland')
+        subprocess.run(['spectacle', '-b', '-n', '-f', '-o', picture], env=env, capture_output=True, timeout=30)
+        return
     shell = lambda *a: subprocess.run(['gdbus', 'call', '--session', *a], env=env, capture_output=True, text=True).stdout
     js = lambda code: shell('--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method', 'org.gnome.Shell.Eval', code)
     js("global.vd = global.stage.context.get_backend().get_default_seat().create_virtual_device(imports.gi.Clutter.InputDeviceType.POINTER_DEVICE); 1")

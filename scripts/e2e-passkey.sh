@@ -1,13 +1,13 @@
 #!/bin/bash
-# Phone passkeys with a made-up phone, on a GNOME machine that is set up. No Bluetooth, no phone, no window on the Mac:
-# Linux Chrome runs in a GNOME without a screen, inside the machine; a stand-in for Gnomac "hears" the advertisement.
+# Phone passkeys with a made-up phone, on a machine that is set up (GNOMAC_DESKTOP=kde: a KDE one). No Bluetooth, no phone, no window on the Mac:
+# Linux Chrome runs in a GNOME or KWin without a screen, inside the machine; a stand-in for Gnomac "hears" the advertisement.
 #   scripts/e2e-passkey.sh <machine>
 # Not covered: the Mac's Bluetooth itself (macOS asks for it, and it takes a phone).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 M=$1; [[ $M == *e2e* ]] || { echo "'$M' would lose data: use a name with e2e in it" >&2; exit 1; }
-export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=gnome
+export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
 W=$PWD/target/e2e/passkey-$M; rm -rf "$W"; mkdir -p "$W"
 [ -x target/e2e/qr ] || { cat > target/e2e/qr.swift <<'S'
 import Foundation
