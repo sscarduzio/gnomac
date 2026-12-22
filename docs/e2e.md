@@ -101,6 +101,10 @@ screen just didn't hit an 8-bit index draw: `scripts/idx8.c` (drawing with `GL_U
 nothing without the layer, so orbstack/orbstack#2851 is not fixed and the layer stays. e2e now runs idx8 with and
 without the layer, so a fix in OrbStack shows up as a failing "bug still there" check.
 
+## GNOME, 0.2.0 candidate (2026-12-22)
+`scripts/e2e.sh`, from zero, with the changed window viewer: **31 passed, 0 failed** ([log](e2e/gnomac-e2e-run.txt)).
+By hand: text copied on the Mac pastes in GNOME, and back.
+
 ## KDE Plasma (2026-12-21, throwaway machine `gnomac-kde-e2e`)
 `GNOMAC_DESKTOP=kde scripts/e2e.sh`, from zero: **62 passed, 0 failed** ([log](e2e/kde-run.txt)). Setup took 329 s with
 Chrome and T3 Code. Besides the checks GNOME has, it covers the clipboard both ways (`scripts/e2e-clip.sh`, on a private

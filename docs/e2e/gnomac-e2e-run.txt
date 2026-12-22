@@ -1,21 +1,21 @@
-== 2026-12-21 19:05:16 Gnomac e2e on 'gnomac-e2e' (Version: 2.3.0 (2030000))
+== 2026-12-22 00:07:54 Gnomac e2e on 'gnomac-e2e' (Version: 2.3.0 (2030000))
 == 1. setup from zero
 [   5s] 1/14 Installing GNOME desktop packages
-[  88s] 2/14 Installing build tools
-[ 107s] 3/14 Copying setup files into the machine
-[ 108s] 4/14 Building the GPU text fix (Vulkan layer)
-[ 108s] 5/14 Building the patched GNOME window viewer
-[ 121s] 6/14 Trusting the Mac user: no Linux password prompts
-[ 121s] 7/14 Turning off NetworkManager (apps see the network as online)
-[ 122s] 8/14 Setting up Flathub with GPU drivers
-[ 122s] 9/14 GNOME settings: Option key, extension, never locks or sleeps
-[ 123s] 10/14 Audio: larger buffers, volume at 100%, rtkit fix
-[ 123s] 11/14 Files: Mac Downloads, Documents and Home
-[ 123s] 12/14 Installing the GNOME autostart unit
-[ 123s] 13/14 Installing Google Chrome
-[ 149s] 14/14 Installing T3 Code
-[ 173s] setup complete
-  -> exit 0 in 174 s
+[ 178s] 2/14 Installing build tools
+[ 214s] 3/14 Copying setup files into the machine
+[ 215s] 4/14 Building the GPU text fix (Vulkan layer)
+[ 216s] 5/14 Building the patched GNOME window viewer
+[ 235s] 6/14 Trusting the Mac user: no Linux password prompts
+[ 235s] 7/14 Turning off NetworkManager (apps see the network as online)
+[ 236s] 8/14 Setting up Flathub with GPU drivers
+[ 237s] 9/14 GNOME settings: Option key, extension, never locks or sleeps
+[ 237s] 10/14 Audio: larger buffers, volume at 100%, rtkit fix
+[ 237s] 11/14 Files: Mac Downloads, Documents and Home
+[ 237s] 12/14 Installing the GNOME autostart unit
+[ 238s] 13/14 Installing Google Chrome
+[ 278s] 14/14 Installing T3 Code
+[ 325s] setup complete
+  -> exit 0 in 326 s
 == 2. setup again (must be all '(done)')
 [   0s] 1/14 Installing GNOME desktop packages (done)
 [   0s] 2/14 Installing build tools (done)
@@ -32,16 +32,16 @@
 [   1s] 13/14 Installing Google Chrome (done)
 [   1s] 14/14 Installing T3 Code (done)
 [   1s] setup complete
-  -> exit 0 in 1 s
-== 3. open GNOME
   -> exit 0 in 0 s
+== 3. open the desktop
+  -> exit 0 in 5 s
 == 3b. close + reopen (session must really stop)
   -> exit 0 in 0 s
   PASS window gone
-  -> exit 0 in 1 s
-could not create image from window
+  -> exit 0 in 5 s
+  screenshot target/e2e/shots/gnomac-e2e-gnome.png
 == 4. checks inside the machine
-gnome-shell pid: 5492
+desktop: gnome, shell pid: 5753
 PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
 PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
 PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
@@ -65,6 +65,8 @@ PASS updates: GNOME Software has no offline updates or upgrade banner: false/fal
 PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
 PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 13045 ms (connected, no key) -> 299 ms (key)
+PASS keys: Option toggles the overview: OverviewActive (<false>,) -> (<true>,)
 PASS keys: overlay key is Option: Alt_L
 PASS files: Mac Home bookmark: file:///Users/me Mac Home
 PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
@@ -72,11 +74,11 @@ PASS autostart: unit enabled + linger: enabled
 PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as the user via dnf5daemon, no sudo
 e2e-verify: 0 check(s) failed
   -> exit 0 (checks)
-== 5. machine restart: GNOME autostarts
+== 5. machine restart: the desktop autostarts
   window back after 12 s
 == 6. status
 orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
-machine: gnomac-e2e running (fedora 45), 3.4 GiB on disk
+machine: gnomac-e2e running (fedora 45, GNOME), 3.4 GiB on disk
 setup: 14/14 steps current
 window: true
 camera bridge: true

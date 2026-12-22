@@ -69,6 +69,10 @@ account is the security boundary.
 Your Mac home has the same path inside Linux ("Mac Home" in Files; Downloads and Documents are the Mac's). The Linux
 files are at `~/OrbStack/<machine>` in Finder.
 
+**Share Clipboard** (KDE Plasma): text and images copied on the Mac paste in Linux, and back, while Gnomac is running. The
+Mac's clipboard is read only while a Linux window is in front, and copies a password manager marks as secret stay where
+they are. GNOME shares the clipboard by itself, so the switch doesn't change it.
+
 ## Network
 
 ![Network page](screenshots/settings-network.png)
