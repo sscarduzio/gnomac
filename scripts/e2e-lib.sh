@@ -24,7 +24,7 @@ closed() { [ "$(win)" = false ]; }
 boot_id() { $ORB run -m "$M" cat /proc/sys/kernel/random/boot_id /proc/1/stat 2>/dev/null | awk 'NR==1{b=$1} NR==2{print b, $22}'; }
 rebooted_since() { local b; b=$(boot_id); [ -n "$b" ] && [ "$b" != "$1" ]; }
 # a command in the machine with the user session's buses (and, on KDE, its Wayland socket)
-guest() { $ORB run -m "$M" bash -c "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
+guest() { $ORB run -m "$M" bash -c "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
 plasma() { guest "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown $1"; }
 # The desktop's style and text size, as Linux has them: "dark 1.1" (GNOME: a factor, KDE: points)
 gset() { guest "GIO_USE_VFS=local dbus-run-session gsettings $*"; }
