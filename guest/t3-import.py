@@ -1,7 +1,8 @@
 # Gnomac "Import from Mac T3", guest side. stdin: {"settings": {...}, "storage": {key: text}}.
 # settings -> merged into ~/.t3/userdata/client-settings.json (old file kept as .before-import).
-# storage -> T3 Code's own localStorage (origin t3code://app): T3 is started hidden (headless, a debug port on
-# localhost only), the keys are set through the page, the page reloads so the app adopts them, and T3 closes.
+# storage -> T3 Code's own localStorage (origin t3code://app): T3 is started in the open desktop (hidden, on
+# Electron's headless platform, it crashes) with a debug port on localhost only, the keys are set through the page, the
+# page reloads so the app adopts them, and T3 closes.
 import base64, glob, json, os, random, socket, struct, subprocess, sys, time, urllib.request
 
 if subprocess.run(["pgrep", "-xu", str(os.getuid()), "t3code"], capture_output=True).returncode == 0:
@@ -27,11 +28,15 @@ class WS:  # just enough WebSocket for the DevTools protocol on localhost
         self.s.sendall(f"GET /{path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                        f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n".encode())
         buf = b""
-        while b"\r\n\r\n" not in buf: buf += self.s.recv(4096)
+        while b"\r\n\r\n" not in buf: buf += self._recv()
         if b" 101 " not in buf.split(b"\r\n")[0]: raise RuntimeError("DevTools handshake failed")
         self.rest, self.n = buf.split(b"\r\n\r\n", 1)[1], 0
+    def _recv(self):
+        b = self.s.recv(65536)
+        if not b: raise ConnectionError("T3 Code closed the connection")  # else the loops here would never end
+        return b
     def _read(self, k):
-        while len(self.rest) < k: self.rest += self.s.recv(65536)
+        while len(self.rest) < k: self.rest += self._recv()
         out, self.rest = self.rest[:k], self.rest[k:]; return out
     def call(self, method, **params):
         self.n += 1
@@ -54,24 +59,34 @@ class WS:  # just enough WebSocket for the DevTools protocol on localhost
 app = (glob.glob(os.path.expanduser("~/Applications/t3code/*.AppImage")) or [None])[0]
 if not app: sys.exit("T3 Code isn't installed in Linux: turn it on in Apps first")
 port = random.randint(20000, 60000)
-env = dict(os.environ, T3CODE_DISABLE_AUTO_UPDATE="1")
-proc = subprocess.Popen([app, "--ozone-platform=headless", f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1"],
+# The desktop's own display, not OrbStack's (which this shell has)
+session = dict(l.split("=", 1) for l in subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True).stdout.splitlines() if "=" in l)
+if "WAYLAND_DISPLAY" not in session: sys.exit("Open the desktop first: T3 Code has to start there for a moment")
+env = dict(os.environ, T3CODE_DISABLE_AUTO_UPDATE="1", **{k: session[k] for k in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP") if k in session})
+env.pop("DISPLAY", None)  # as in its launcher
+proc = subprocess.Popen([app, "--ozone-platform=wayland", f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1"],
                         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 try:
     page = None
     for _ in range(90):
         time.sleep(1)
+        if proc.poll() is not None: sys.exit("T3 Code closed right after it started. Is the desktop open? Then import again")
         try:
             targets = json.load(urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=2))
             page = next((t for t in targets if t.get("type") == "page" and t.get("url", "").startswith("t3code://app")), None)
             if page: break
         except OSError:
             pass
-    if not page: sys.exit("T3 Code did not start (hidden) within 90 s")
+    if not page: sys.exit("T3 Code did not start within 90 s")
     ws = WS(page["webSocketDebuggerUrl"])
     blob = base64.b64encode(json.dumps(data["storage"]).encode()).decode()
     js = f'(()=>{{const d=JSON.parse(new TextDecoder().decode(Uint8Array.from(atob("{blob}"),c=>c.charCodeAt(0))));for(const k in d)localStorage.setItem(k,d[k]);return Object.keys(d).length}})()'
-    n = ws.call("Runtime.evaluate", expression=js, returnByValue=True)["result"]["value"]
+    for _ in range(30):  # the page is listed before it has loaded, and has no storage until then
+        r = ws.call("Runtime.evaluate", expression=js, returnByValue=True)
+        n = r["result"].get("value")
+        if n is not None: break
+        time.sleep(1)
+    else: sys.exit("T3 Code did not take the saved items: " + r.get("exceptionDetails", {}).get("exception", {}).get("description", "no reason given")[:200])
     ws.call("Page.reload")
     time.sleep(4)  # the app re-reads the keys; its stores write them back as their own
     try: ws.call("Browser.close")
