@@ -177,7 +177,7 @@ impl Controller {
                 && o.running(c.machine())?
             {
                 provision::refuse_other_desktop(&o, c.machine(), d)?;
-                app::apply_prefs(&o, &c)?;
+                return app::apply_prefs(&o, &c, "");
             }
             Ok(String::new())
         });
@@ -393,7 +393,7 @@ fn toggle_pref(p: &'static app::Pref, running: bool) {
         ax::ask_permission();
     }
     if p.in_guest && running {
-        work("Applying", move || app::apply_prefs(&orb::require()?, &c).map(|_| String::new()));
+        work("Applying", move || app::apply_prefs(&orb::require()?, &c, p.key));
     }
     REFRESH.store(true, Ordering::SeqCst);
 }

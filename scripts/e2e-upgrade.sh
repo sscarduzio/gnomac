@@ -1,32 +1,46 @@
 #!/bin/bash
 # Upgrading a machine set up by an older Gnomac, while it runs and while it is stopped.
-#   scripts/e2e-upgrade.sh <old gnomac binary> [machine]     (GNOMAC_DESKTOP=kde for a KDE one: 0.2.0 or later)
-# Old binary: git worktree add /tmp/old v0.1.6 && (cd /tmp/old && cargo build --release). The machine is deleted first;
-# KEEP=1 uses it as it is (it must be the old Gnomac's).
+#   scripts/e2e-upgrade.sh <old gnomac binary> <machine>     (GNOMAC_DESKTOP=kde for a KDE one: 0.2.0 or later)
+# Old binary: git worktree add /tmp/old v0.1.6 && (cd /tmp/old && cargo build --release). The machine (its name must
+# contain "e2e") is deleted first; KEEP=1 uses it as it is (it must be the old Gnomac's).
+# Both read a settings file with the machine's name (and KDE), as users have, not GNOMAC_MACHINE.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
-OLD=$1; M=${2:-gnomac-e2e-old}; export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
+OLD=$1; M=$2; GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}; [[ $M == *e2e* ]] || { echo "'$M' would be deleted: use a name with e2e in it" >&2; exit 1; }
+OTHER=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde); SIZE=$([ "$GNOMAC_DESKTOP" = kde ] && echo 11 || echo 1.1)
+export -n GNOMAC_DESKTOP; unset GNOMAC_MACHINE
+H=$(mktemp -d); ln -s "$HOME/.orbstack" "$H/.orbstack"; mkdir -p "$H/Library/Application Support/gnomac" "$H/Library/Logs"
+for d in "$H/Library/Application Support/gnomac" "$GNOMAC_SUPPORT_DIR"; do
+  { echo "machine=$M"; [ "$GNOMAC_DESKTOP" = gnome ] || echo "desktop=$GNOMAC_DESKTOP"; } > "$d/settings"
+done
+old() { env -u GNOMAC_SUPPORT_DIR HOME="$H" "$OLD" "$@"; }
 steps() { "$BIN" status | sed -n 's/^setup: \([0-9]*\)\/\([0-9]*\) .*/\1 \2/p'; }
 current() { local d n; read -r d n <<<"$(steps)"; [ -n "$d" ] && [ "$d" = "$n" ]; }
 checks() { { echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"; }
 {
-about "upgrade: $GNOMAC_DESKTOP on '$M', set up by $OLD"
+about "upgrade: $GNOMAC_DESKTOP on '$M'"
+echo "from Gnomac $(old version), binary $(shasum -a 256 "$OLD" | cut -c1-16); settings: $(xargs < "$GNOMAC_SUPPORT_DIR/settings")"
 if [ -z "${KEEP:-}" ]; then
   if exists; then echo "== 0. delete '$M'"; t "$BIN" delete; fi
-  echo "== 1. set up by the old Gnomac"; (H=$(mktemp -d); ln -s "$HOME/.orbstack" "$H/.orbstack"; HOME=$H; export HOME; t "$OLD" setup) || exit 1
+  echo "== 1. set up by the old Gnomac"; t old setup || exit 1; ok "the machine named in the settings file" exists
 fi
+t old open; sleep 5; linux_text $SIZE; t old close; is "a text size set in Linux" "light $SIZE" "$(looks)"
 $ORB snapshot delete "$M" as-old >/dev/null 2>&1; t $ORB snapshot create "$M" as-old
 echo "== 2. upgrade while it runs, desktop open"; t "$BIN" open; ok "opens before any upgrade" opened
+is "the first open leaves Linux's settings alone" "light $SIZE" "$(looks)"
 ok "the upgrade is noticed" not current
 t "$BIN" setup; ok "every step current" current; ok "the open desktop was left open" opened
+is "so does the upgrade" "light $SIZE" "$(looks)"
+"$BIN" set dark on; is "a preference switched now is applied, alone" "dark $SIZE" "$(looks)"; "$BIN" set dark off
 t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; checks
 echo "== 3. upgrade while it is stopped"; t "$BIN" restore as-old; ok "back to the old one, stopped" within 30 in_state stopped
-t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened
-echo "== 4. other desktop"; O=$(GNOMAC_DESKTOP=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde) "$BIN" setup 2>&1)
+t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"
+echo "== 4. other desktop"; O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "an upgraded machine is refused for the other desktop" grep -q 'needs a machine of its own' <<<"$O"
 t "$BIN" restore as-old; $ORB start "$M"
-O=$(GNOMAC_DESKTOP=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde) "$BIN" setup 2>&1)
+O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "one never touched by this version is refused too" grep -q 'needs a machine of its own' <<<"$O"
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
-finish "$OUT/$M-upgrade.txt" 42
+rm -rf "$H"
+finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 50 || echo 48)"

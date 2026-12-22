@@ -156,7 +156,7 @@ fn launch() -> Result<String, String> {
             if !m.running() {
                 o.run(&["start", c.machine()])?;
             }
-            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras)?;
+            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras, orb::SLOW)?;
             r.installed && !r.viewer_stale
         }
     };
@@ -164,8 +164,8 @@ fn launch() -> Result<String, String> {
         note = set_up(&o, &c)?.1;
     }
     shared(|s| s.message = format!("Opening {}…", c.desktop.name()));
-    app::open_window(&o, &c)?;
-    Ok(note)
+    let reopen = app::open_window(&o, &c)?;
+    Ok(if reopen.is_empty() { note } else { reopen })
 }
 
 fn repair() -> Result<String, String> {

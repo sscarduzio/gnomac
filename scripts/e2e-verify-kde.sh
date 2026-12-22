@@ -34,7 +34,7 @@ r "files: Mac Home in Dolphin's places" "grep -q 'Mac Home' ~/.local/share/user-
 r "settings: Gnomac Settings launcher" "[ -f ~/.local/share/applications/gnomac-settings.desktop ]" "gnomac-settings.desktop"
 
 # --- preferences, live ---
-prefs() { env P_FULLSCREEN=0 P_AUTOSTART=1 P_DARK="$1" P_LARGE_TEXT="$2" P_XKB="$3" bash "$GNOMAC_REPO/guest/kde/prefs.sh"; }
+prefs() { env P_FULLSCREEN=0 P_AUTOSTART=1 P_DARK="$1" P_LARGE_TEXT="$2" P_XKB="$3" bash <(cat "$GNOMAC_REPO"/guest/pref.sh "$GNOMAC_REPO"/guest/kde/prefs.sh); }
 layout() { timeout 5 busctl --user call org.kde.keyboard /Layouts org.kde.KeyboardLayouts getLayoutsList 2>&1; }
 prefs 1 1 de+mac >/dev/null 2>&1; sleep 2
 SCHEME=$(timeout 10 busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme 2>&1)
@@ -132,4 +132,4 @@ if rpm -q google-chrome-stable >/dev/null; then
   HZ=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation | sed -n 's/^Refresh Rate: //p' | head -1); HZ=$(( ${HZ:-60000} / 1000 ))
   r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display"
   pkill -u "$(id -u)" -f 'user-data-dir=/tmp/og-chrome'; sleep 1; rm -rf /tmp/og-chrome
-else echo "SKIP chrome: not installed (extra)"; fi
+else echo "SKIP chrome: not installed (extra) [0 checks]"; fi

@@ -187,6 +187,7 @@ pub struct Orb {
 /// Limits for `Orb::peek`: a look inside, and a small action (closing the desktop, applying preferences).
 pub const QUICK: Duration = Duration::from_secs(20);
 pub const SLOW: Duration = Duration::from_secs(120);
+const NO_ANSWER: &str = "no answer from machine";
 
 /// Read-only queries: answered in well under a second normally.
 fn query_deadline(args: &[&str]) -> Option<Duration> {
@@ -329,7 +330,7 @@ impl Orb {
         self.script_within(machine, script, None, log)
     }
 
-    fn script_within(&self, machine: &str, script: &str, limit: Option<Duration>, log: &mut dyn FnMut(&str)) -> Result<String, String> {
+    pub fn script_within(&self, machine: &str, script: &str, limit: Option<Duration>, log: &mut dyn FnMut(&str)) -> Result<String, String> {
         let mut child = Command::new(&self.bin)
             .args(["run", "-m", machine, "bash", "-s"])
             .stdin(Stdio::piped())
@@ -364,7 +365,7 @@ impl Orb {
                 Err(RecvTimeoutError::Timeout) => {
                     let _ = child.kill();
                     let _ = child.wait();
-                    return Err(format!("no answer from machine '{machine}' within {} s", limit.unwrap_or_default().as_secs()));
+                    return Err(format!("{NO_ANSWER} '{machine}' within {} s", limit.unwrap_or_default().as_secs()));
                 }
             }
         }
@@ -380,14 +381,32 @@ impl Orb {
         Err(out.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("script failed").to_string())
     }
 
-    /// Quiet variant: true when the script exits 0.
-    pub fn check(&self, machine: &str, script: &str) -> bool {
-        self.script(machine, script, &mut |_| {}).is_ok()
+    /// A script that is quick by nature: a machine that doesn't answer is an error, not a wait without end.
+    pub fn ask(&self, machine: &str, script: &str) -> Result<String, String> {
+        self.script_within(machine, script, Some(SLOW), &mut |_| {})
+    }
+
+    /// Does the script exit 0? An error when the machine doesn't answer.
+    pub fn check(&self, machine: &str, script: &str) -> Result<bool, String> {
+        match self.ask(machine, script) {
+            Err(e) if e.starts_with(NO_ANSWER) => Err(e),
+            r => Ok(r.is_ok()),
+        }
     }
 }
 
 pub fn mac_dir_of(machine: &str) -> PathBuf {
     PathBuf::from(crate::app::mac_home()).join("OrbStack").join(machine)
+}
+
+/// An orbctl with one machine "m"; `body` is what `orbctl run` does.
+#[cfg(test)]
+pub fn fake_orb(name: &str, state: &str, body: &str) -> Orb {
+    use std::os::unix::fs::PermissionsExt;
+    let bin = std::env::temp_dir().join(format!("gnomac-fake-orb-{name}-{}", std::process::id()));
+    std::fs::write(&bin, format!("#!/bin/bash\ncase $1 in list) echo '[{{\"name\":\"m\",\"state\":\"{state}\"}}]';; run) {body};; esac\n")).unwrap();
+    std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
+    Orb { bin }
 }
 
 #[cfg(test)]
@@ -469,14 +488,6 @@ mod tests {
     }
 
     /// A stand-in orbctl: `list` answers `state`, `run` runs `body`.
-    fn fake_orb(name: &str, state: &str, body: &str) -> Orb {
-        use std::os::unix::fs::PermissionsExt;
-        let bin = std::env::temp_dir().join(format!("gnomac-fake-orb-{name}-{}", std::process::id()));
-        std::fs::write(&bin, format!("#!/bin/bash\ncase $1 in list) echo '[{{\"name\":\"m\",\"state\":\"{state}\"}}]';; run) {body};; esac\n")).unwrap();
-        std::fs::set_permissions(&bin, std::fs::Permissions::from_mode(0o755)).unwrap();
-        Orb { bin }
-    }
-
     #[test]
     fn a_look_inside_never_boots_a_machine_and_never_hangs() {
         let o = fake_orb("up", "running", "exec bash -s");
@@ -486,6 +497,7 @@ mod tests {
         let t = Instant::now();
         assert!(o.script_within("m", "echo a; sleep 9", Some(Duration::from_millis(300)), &mut |_| {}).unwrap_err().contains("no answer"));
         assert!(t.elapsed() < Duration::from_secs(3));
+        assert_eq!((o.check("m", "true"), o.check("m", "exit 3")), (Ok(true), Ok(false)));
         let mark = std::env::temp_dir().join(format!("gnomac-booted-{}", std::process::id()));
         let down = fake_orb("down", "stopped", &format!("touch {}", mark.display()));
         assert!(down.peek("m", "true", QUICK).unwrap_err().contains("not running") && !mark.exists());

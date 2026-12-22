@@ -80,7 +80,7 @@ r "keys: a key sent through the bridge reaches GNOME" "[ '${I1:-0}' -ge 3000 ] &
 setov false; O0=$(ov); setov true; O1=$(ov); setov false
 if [ "$O0" != "$O1" ]; then
   O1=$(ov); bridge_key 56; sleep 1; O2=$(ov); r "keys: Option toggles the overview" "[ '$O1' != '$O2' ]" "OverviewActive $O1 -> $O2"
-else echo "SKIP keys: Option toggles the overview: GNOME draws no frames (is the Mac's screen asleep?)"; fi
+else echo "SKIP keys: Option toggles the overview: GNOME draws no frames (is the Mac's screen asleep?) [1 checks]"; fi
 r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
 fi
 if [ "$DESK" = gnome ]; then

@@ -57,7 +57,7 @@ open a PAM/logind session and move GNOME into a new `session-*.scope`, outside t
 would leave GNOME running; a sudoers drop-in sets `!pam_session` for `unshare`.
 
 ## GUI
-`objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a ~0.7 MB app, no web view.
+`objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a 1.5 MB app, no web view.
 `egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.
 The cost is some `unsafe` and verbose constructors, contained in `src/gui/`. The look (sidebar of colored symbol tiles,
 a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.
@@ -75,8 +75,19 @@ is about one machine, and dropped when another one is selected. A panicking acti
 the app busy. Settings are read from disk for every change (`gnomac set` in a terminal changes
 them too), read again right before a write, and written atomically; a `GNOMAC_MACHINE` or `GNOMAC_DESKTOP` override is
 never saved. Turning a bridge on or off while the
-machine is stopped only saves the setting: opening the desktop brings the units and preferences in line, and refreshes the saved GUI
+machine is stopped only saves the setting: opening the desktop brings the units in line and refreshes the saved GUI
 environment (`session.env`) from OrbStack's current one.
+
+**Preferences** (dark, text size, keyboard layout) are applied one by one, and only when Gnomac's value differs from what it
+last applied in that machine (`~/.local/state/gnomac/prefs`, `guest/pref.sh`), on every open, also when the desktop
+already started with the machine. So what you change inside Linux stays until you change that preference in Gnomac. A
+machine from 0.2.0 or older has no such record: the first open or setup records the current values without applying
+them (a switch flipped at that moment is applied). Immersive Mode is read when the desktop starts: an open desktop is
+never restarted for it, the app says to reopen it.
+
+**A new mutter needs a new viewer.** Update System builds it before upgrading; if that fails, `mutter` and `gnome-shell`
+stay at their versions that time, and the rest is updated. When mutter moved some other way and the viewer doesn't build,
+setup still does all its other steps, then reports it.
 
 ## Finding the desktop's window
 OrbStack's `apps list` gives titles but not machines. The viewer patch sets the title from `MDK_WINDOW_TITLE`
@@ -138,7 +149,7 @@ machine's side in CI, `clip::tests` the Mac's.
 
 ## Releases, signing and notarization
 `scripts/bundle.sh` → `scripts/sign.sh app` → `scripts/dmg.sh` → `scripts/sign.sh dmg`, driven by
-`.github/workflows/release.yml` on a `v*` tag. Signing (hardened runtime; the helper gets the camera and audio-input
+`.github/workflows/release.yml` on a `v*` tag. Signing (hardened runtime; the app gets the camera and audio-input
 entitlements) and notarization run only when their secrets exist; until then releases are signed with Gnomac's own certificate and users
 allow them once in System Settings → Privacy & Security → Open Anyway. The same workflow bumps the Homebrew cask in `<owner>/homebrew-tap` when
 `TAP_GITHUB_TOKEN` is set. Details: [docs/releasing.md](docs/releasing.md).

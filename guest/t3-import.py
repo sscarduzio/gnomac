@@ -5,7 +5,7 @@
 import base64, glob, json, os, random, socket, struct, subprocess, sys, time, urllib.request
 
 if subprocess.run(["pgrep", "-xu", str(os.getuid()), "t3code"], capture_output=True).returncode == 0:
-    sys.exit("T3 Code is open in GNOME: quit it there, then import again")
+    sys.exit("T3 Code is open in Linux: quit it there, then import again")
 data = json.load(sys.stdin)
 
 d = os.path.expanduser("~/.t3/userdata"); p = os.path.join(d, "client-settings.json")
@@ -52,7 +52,7 @@ class WS:  # just enough WebSocket for the DevTools protocol on localhost
                 return r.get("result", {})
 
 app = (glob.glob(os.path.expanduser("~/Applications/t3code/*.AppImage")) or [None])[0]
-if not app: sys.exit("T3 Code isn't installed in GNOME: turn it on in Apps first")
+if not app: sys.exit("T3 Code isn't installed in Linux: turn it on in Apps first")
 port = random.randint(20000, 60000)
 env = dict(os.environ, T3CODE_DISABLE_AUTO_UPDATE="1")
 proc = subprocess.Popen([app, "--ozone-platform=headless", f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1"],

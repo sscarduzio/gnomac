@@ -7,6 +7,7 @@
 //! drift inside the machine (a mutter update, NetworkManager re-enabled) is repaired on the next run.
 use crate::orb::Orb;
 use std::collections::BTreeMap;
+use std::time::Duration;
 
 pub const GUEST_DIR: &str = "/opt/gnomac";
 const STATE_FILE: &str = "~/.local/state/gnomac/steps";
@@ -20,6 +21,7 @@ macro_rules! assets {
 /// desktop's machine gets the ones its steps use in GUEST_DIR (`assets_for`); APP_SIDE ones are piped in by the app.
 pub const ASSETS: &[(&str, &str)] = assets![
     "steps.sh",
+    "pref.sh",
     "prefs.sh",
     "gnome-session.sh",
     "flatpak-venus.sh",
@@ -70,7 +72,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
 
 /// Scripts the app pipes into the machine; never copied there.
 #[cfg(test)]
-const APP_SIDE: &[&str] = &["steps.sh", "prefs.sh", "kde/prefs.sh"];
+const APP_SIDE: &[&str] = &["steps.sh", "pref.sh", "prefs.sh", "kde/prefs.sh"];
 
 /// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
 /// level; KDE Plasma: kde/) and in the steps marked with the desktop below.
@@ -398,7 +400,7 @@ fn desktop_of(text: &str) -> Option<Desktop> {
 
 /// An error when the running machine was set up for another desktop than `want`.
 pub fn refuse_other_desktop(orb: &Orb, machine: &str, want: Desktop) -> Result<(), String> {
-    match desktop_of(&orb.peek(machine, LOOK, crate::orb::QUICK)?).filter(|d| *d != want) {
+    match desktop_of(&orb.peek(machine, LOOK, crate::orb::SLOW)?).filter(|d| *d != want) {
         None => Ok(()),
         Some(d) => Err(other_desktop(machine, d, want)),
     }
@@ -417,15 +419,27 @@ pub struct Done {
     pub warning: Option<String>,
 }
 
+/// Desktop files written by this Gnomac, for what runs before setup does (Update System builds the viewer).
+pub fn refresh_files(orb: &Orb, machine: &str, desktop: Desktop) -> Result<(), String> {
+    if orb.check(machine, &assets_check(desktop))? { Ok(()) } else { orb.ask(machine, &assets_script(desktop)).map(drop) }
+}
+
 /// Run every selected step in order. Stops at the first failure (a rerun resumes there), except that a viewer which
-/// can't be rebuilt doesn't hold up the rest while the one there still matches the installed mutter.
+/// can't be built never holds up the rest: a warning while the one there matches the installed mutter, else an error at
+/// the end (GNOME can't open).
 pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
     refuse_other_desktop(orb, machine, desktop)?;
     let steps = selected(desktop, extras);
-    let mark = format!("mkdir -p ~/.config/gnomac && echo {} > ~/.config/gnomac/desktop\n{LOOK}", desktop.id());
-    let state = parse_state(&orb.script(machine, &mark, &mut |_| {})?);
+    // A machine without a finished session is new: an empty record has every preference applied (guest/pref.sh)
+    let mark = format!(
+        "mkdir -p ~/.config/gnomac ~/.local/state/gnomac && echo {} > ~/.config/gnomac/desktop
+grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnomac/prefs\n{LOOK}",
+        desktop.id()
+    );
+    let state = parse_state(&orb.ask(machine, &mark)?);
     let total = steps.len();
     let mut done = Done::default();
+    let mut no_viewer = None;
     for (index, s) in steps.into_iter().enumerate() {
         let want = step_version(s, desktop);
         let (check, apply) = if s.id == "assets" {
@@ -435,7 +449,7 @@ pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &
         };
         let recorded = state.get(s.id).map(String::as_str);
         // Skip the check when the version is stale anyway: it saves a round trip.
-        let check_ok = recorded == Some(want.as_str()) && orb.check(machine, &check);
+        let check_ok = recorded == Some(want.as_str()) && orb.check(machine, &check)?;
         if decide(recorded, &want, check_ok) == Action::Skip {
             on(Event::Step { index, total, title: s.title, skipped: true });
             continue;
@@ -444,20 +458,27 @@ pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &
         let r = orb
             .script(machine, &apply, &mut |l| on(Event::Line(l)))
             .map_err(|e| format!("{}: {e}", s.title))
-            .and_then(|_| if orb.check(machine, &check) { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) });
+            .and_then(|_| if orb.check(machine, &check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) });
         match r {
-            Err(e) if s.id == "viewer" && orb.check(machine, &viewer_current()) => {
+            Err(e) if s.id == "viewer" => {
                 on(Event::Line(&e));
-                done.warning = Some(format!("The window viewer was not rebuilt and stays as it was (Repair tries again). {e}"));
+                if orb.check(machine, &viewer_current())? {
+                    done.warning = Some(format!("The window viewer was not rebuilt and stays as it was (Repair tries again). {e}"));
+                } else {
+                    no_viewer = Some(e);
+                }
                 continue;
             }
             r => r?,
         }
-        orb.script(machine, &record_script(s.id, &want), &mut |_| {})?;
+        orb.ask(machine, &record_script(s.id, &want))?;
         done.reopen |= !QUIET.contains(&s.id);
     }
+    if let Some(e) = no_viewer {
+        return Err(format!("{e}\nEverything else is set up, but {} can't open without its window viewer: Repair tries again.", desktop.name()));
+    }
     // which Gnomac last set the machine up: the app offers a setup upgrade only when this differs from itself
-    orb.script(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")), &mut |_| {})?;
+    orb.ask(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")))?;
     Ok(done)
 }
 
@@ -491,10 +512,10 @@ impl Recorded {
     }
 }
 
-pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, extras: &[String]) -> Result<Recorded, String> {
+pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, extras: &[String], limit: Duration) -> Result<Recorded, String> {
     let stale = if desktop.has_viewer() { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
     let look = format!("{LOOK}; rpm -q --qf 'VERSION=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}", desktop.version_pkg());
-    Ok(parse_recorded(&orb.peek(machine, &look, crate::orb::QUICK)?, desktop, extras))
+    Ok(parse_recorded(&orb.peek(machine, &look, limit)?, desktop, extras))
 }
 
 fn parse_recorded(out: &str, desktop: Desktop, extras: &[String]) -> Recorded {
@@ -678,5 +699,28 @@ mod tests {
         let s = step_script("check_files", "/Users/a b");
         assert!(s.starts_with("GNOMAC_MAC_HOME='/Users/a b'\n") && s.ends_with("\ncheck_files\n"));
         assert!(record_script("layer", "1.ab").contains("echo 'layer 1.ab'"));
+    }
+
+    #[test]
+    fn a_viewer_that_does_not_build_holds_up_nothing_else() {
+        let log = std::env::temp_dir().join(format!("gnomac-steps-{}", std::process::id()));
+        // a machine where everything works but the viewer: notes each step applied and recorded
+        let body = format!(
+            r#"s=$(cat); case "$s" in *$'\n'apply_viewer$'\n'*|*$'\n'check_viewer$'\n'*|*"[ -x /opt/gnomac/mdk/mutter-devkit ]"*) case "$s" in *VIEWER_OK*) ;; *) echo no source; exit 1;; esac;; esac
+               grep -oE "^apply_[a-z0-9]+$|echo '[a-z0-9]+ [^']*'" <<<"$s" | grep -v '()' >> {}"#,
+            log.display()
+        );
+        let orb = crate::orb::fake_orb("steps", "running", &format!("{body}; true"));
+        let err = run(&orb, "m", Desktop::Gnome, "/Users/me", &[], &mut |_| {}).unwrap_err();
+        assert!(err.contains("no source") && err.contains("Everything else is set up"), "{err}");
+        let seen = std::fs::read_to_string(&log).unwrap();
+        let after: Vec<_> = STEPS.iter().filter(|s| !s.extra && s.desktop != Some(Desktop::Kde)).skip_while(|s| s.id != "viewer").skip(1).collect();
+        assert!(after.len() > 3);
+        for s in after {
+            assert!(seen.contains(&format!("apply_{}\n", s.id)) && seen.contains(&format!("echo '{} ", s.id)), "{}: {seen}", s.id);
+        }
+        // neither the viewer nor the whole setup counts as done
+        assert!(!seen.contains("echo 'viewer ") && !seen.contains("echo 'gnomac "), "{seen}");
+        [log, orb.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
 }

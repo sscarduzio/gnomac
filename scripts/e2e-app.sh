@@ -7,7 +7,8 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
-G=$1; K=$2; APP=${APP:-$PWD/dist/Gnomac.app}; GLOG=~/Library/Logs/gnomac.log
+G=$1; K=$2; [ "$G" != gnome ] && [ "$K" != gnomac-kde ] || { echo "use machines whose names are not the default ones: a forgotten name must show" >&2; exit 1; }
+APP=${APP:-$PWD/dist/Gnomac.app}; GLOG=~/Library/Logs/gnomac.log
 BIN=$APP/Contents/MacOS/Gnomac; export GNOMAC_PASTEBOARD=gnomac-e2e-app-$$
 if pgrep -xq Gnomac; then echo "quit Gnomac first: two of them would fight over the keyboard" >&2; exit 1; fi
 use() { printf 'desktop=%s\nmachine=%s\nmachine.gnome=%s\nmachine.kde=%s\ncamera=1\nmic=1\nclipboard=1\ncmd_capture=1\nimmersive=0\nupdate_check=0\n' "$1" "$2" "$G" "$K" > "$GNOMAC_SUPPORT_DIR/settings"; M=$2; }
@@ -31,7 +32,7 @@ none() { [ "$(in_state running "$1" && ports "$1")" = "" ]; }
 logged() { grep -q "$1" <<<"$(tail -n "+$FROM" "$GLOG")"; }
 bridges() { # machine: camera and mic are connected there
   for p in "5600 camera" "5601 microphone"; do read -r port what <<<"$p"
-    if logged "$what access denied"; then echo "SKIP $what follows the selected machine: macOS has not allowed Gnomac to use it"
+    if logged "$what access denied"; then skip 1 "$what follows the selected machine: macOS has not allowed Gnomac to use it"
     else ok "$what connected to $1" within 45 has "$1" "$port"; fi; done
 }
 {
@@ -50,7 +51,7 @@ open -n -g --env GNOMAC_SUPPORT_DIR="$GNOMAC_SUPPORT_DIR" --env GNOMAC_PASTEBOAR
 ok "the app runs" test -n "$PID"; ok "clipboard connected to $K" within 20 has "$K" 5603; bridges "$K"; ok "nothing connected to $G" none "$G"
 echo "== 2. GNOME selected"; use gnome "$G"; bridges "$G"; ok "nothing left connected to $K" within 20 none "$K"
 echo "== 3. KDE again"; use kde "$K"; ok "clipboard back" within 45 has "$K" 5603; bridges "$K"; ok "nothing left connected to $G" within 20 none "$G"
-if screen_locked; then echo "SKIP keys follow the front window, clipboard only read with Linux in front: the Mac's screen is locked"; else
+if screen_locked; then skip 8 "keys follow the front window, clipboard only read with Linux in front: the Mac's screen is locked"; else
   echo "== 4. the front window"; "$T/tool" finder; sleep 1; F=$("$T/tool" front)
   "$T/tool" text "copied in $$"; sleep 3; is "a Mac app is in front" com.apple.finder "$F"
   plasma_is() { [ "$(guest 'timeout 5 wl-paste -n 2>/dev/null')" = "$1" ]; }
@@ -61,7 +62,7 @@ if screen_locked; then echo "SKIP keys follow the front window, clipboard only r
     use gnome "$G"; "$BIN" open; ok "keys follow to $G" within 15 has "$G" 5602; ok "keys left $K" within 10 not has "$K" 5602
     use kde "$K"; "$BIN" open; ok "keys back to $K" within 15 has "$K" 5602
     guest 'systemctl --user restart gnomac-session'; within 30 opened; "$BIN" open; ok "keys reconnect after Plasma restarts" within 20 has "$K" 5602
-  else echo "SKIP keys follow the selected machine: Gnomac has no Accessibility permission"; fi
+  else skip 5 "keys follow the selected machine: Gnomac has no Accessibility permission"; fi
 fi
 echo "== 5. Plasma's Shut Down while the app is hidden (it then looks only every 30 s)"
 "$T/tool" hide "$PID"; sleep 2; plasma logoutAndShutdown; ok "stopped" within 60 in_state stopped

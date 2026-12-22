@@ -4,7 +4,7 @@
 import json, os, sqlite3, subprocess, sys
 
 if subprocess.run(["pgrep", "-xu", str(os.getuid()), "chrome"], capture_output=True).returncode == 0:
-    sys.exit("Chrome is open in GNOME: quit it there, then import again")
+    sys.exit("Chrome is open in Linux: quit it there, then import again")
 inp = sys.stdin.buffer
 hdr = json.loads(inp.readline())
 d = os.path.expanduser("~/.config/google-chrome/Default")

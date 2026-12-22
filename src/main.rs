@@ -36,6 +36,13 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   set immersive|keyboard|cmd-capture|dark|large-text|clipboard|autostart|launch-on-open|update-check on|off
 GNOMAC_DESKTOP and GNOMAC_MACHINE choose another desktop or machine for one command; neither is saved.";
 
+/// Print a note, if there is one.
+fn say(note: String) {
+    if !note.is_empty() {
+        println!("{note}");
+    }
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // Finder/LaunchServices may pass -psn_...; anything else that is not a command is an error.
@@ -85,7 +92,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             }
             println!("[{:>4.0}s] setup complete", t0.elapsed().as_secs_f64());
         }
-        ["open"] => app::open_window(&orb()?, &cfg)?,
+        ["open"] => say(app::open_window(&orb()?, &cfg)?),
         ["close"] => app::close_window(&orb()?, &cfg)?,
         // For the e2e tests (scripts/e2e-clip.sh): the app's clipboard bridge without the app, on a private pasteboard
         ["clipboard"] if std::env::var("GNOMAC_PASTEBOARD").is_ok_and(|n| !n.is_empty()) => loop {
@@ -129,7 +136,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             // applied now in a running machine; else when the desktop next opens
             let o = orb()?;
             if p.in_guest && o.running(c.machine())? {
-                app::apply_prefs(&o, &c)?;
+                say(app::apply_prefs(&o, &c, p.key)?);
             }
         }
         ["version" | "--version"] => println!("{}", env!("CARGO_PKG_VERSION")),

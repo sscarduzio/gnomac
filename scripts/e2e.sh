@@ -14,7 +14,7 @@ WINID=${TMPDIR:-/tmp}/gnomac-winid2-$M  # one each: two runs may go side by side
 for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where ((w["kCGWindowName"] as? String) ?? "").contains(CommandLine.arguments[1]) { print(w["kCGWindowNumber"]!); break }' > "$WINID.swift" && swiftc -O -o "$WINID" "$WINID.swift"; }
 winshot() { # screenshot the desktop's window (needs Screen Recording for the terminal, and an unlocked screen)
   local id; id=$("$WINID" "$([ "$GNOMAC_DESKTOP" = kde ] && echo WL-0 || echo "GNOME — $M")")
-  if [ -n "$id" ] && screencapture -x -o -l"$id" "$1"; then echo "  screenshot $1"; else echo "SKIP screenshot (window not on screen, or no permission)"; fi
+  if [ -n "$id" ] && screencapture -x -o -l"$id" "$1"; then echo "  screenshot $1"; else skip 0 "screenshot (window not on screen, or no permission)"; fi
 }
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
@@ -30,14 +30,36 @@ echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD'"; cat scripts
 echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi
 echo "== 5. machine restart: the desktop autostarts"; B=$(boot_id); t $ORB restart "$M"
 ok "machine really restarted" within 60 rebooted_since "$B"; ok "window back by itself" within 180 opened
+MDK=/opt/gnomac/mdk; mutter() { guest "rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit"; }
+if [ "$GNOMAC_DESKTOP" = gnome ]; then
+  echo "== 5b. an update whose new window viewer does not build"; NEW=$(mutter)
+  guest "sudo -n dnf downgrade -y -q mutter mutter-devkit gnome-shell" | tail -3; HAVE=$(mutter)
+  if [ "$NEW" = "$HAVE" ]; then skip 6 "an update of mutter: Fedora has no older one to come from"; else
+    t "$BIN" setup | tail -2; guest "sudo -n cp $MDK/build.sh $MDK/build.good; echo 'exit 1' | sudo -n tee $MDK/build.sh >/dev/null"
+    O=$("$BIN" update 2>&1); tail -2 <<<"$O"; ok "update says GNOME was left as it is" grep -q 'left at its version' <<<"$O"
+    is "mutter was not moved" "$HAVE" "$(mutter)"; t "$BIN" close; t "$BIN" open; ok "GNOME still opens" opened
+    echo "== 5c. Fedora moves mutter by itself, and the viewer does not build"
+    guest "sudo -n dnf upgrade -y -q mutter mutter-devkit gnome-shell; sed -i '/^files /d' ~/.local/state/gnomac/steps"; O=$("$BIN" setup 2>&1); tail -2 <<<"$O"
+    ok "setup says so" grep -q 'Everything else is set up' <<<"$O"; ok "a later step ran" guest "grep -q '^files ' ~/.local/state/gnomac/steps"
+    guest "sudo -n mv $MDK/build.good $MDK/build.sh"; t "$BIN" setup | tail -2; t "$BIN" open; ok "opens once it builds" opened
+    guest "sudo -n dnf downgrade -y -q mutter mutter-devkit gnome-shell" | tail -3; t "$BIN" setup | tail -2   # for the real update
+  fi
+fi
 echo "== 6. update: a snapshot, then Fedora, Flatpak and setup"
 for n in 20200101-000000 20200102-000000; do $ORB snapshot create "$M" "pre-update-$n" >/dev/null; done
 t "$BIN" update | tail -4
 is "the new snapshot and one older one are kept" "pre-update-20200102-000000 1" "$("$BIN" snapshots | awk '/^pre-update-2020/{o=o $1} /^pre-update-20[3-9]|^pre-update-202[1-9]/{n++} END{print o, n+0}')"
+[ "$GNOMAC_DESKTOP" = kde ] || is "mutter is the newest again" "$NEW" "$(mutter)"
 t "$BIN" close; t "$BIN" open; ok "the updated desktop opens" opened
+echo "== 6b. what is changed inside Linux stays"; SIZE=$([ "$GNOMAC_DESKTOP" = kde ] && echo 11 || echo 1.1); linux_text $SIZE
+t "$BIN" close; ok "closed" within 30 closed; t "$BIN" open; is "a text size set in Linux survives closing and opening" "light $SIZE" "$(looks)"
 echo "== 7. a stopped machine is left alone"; t "$BIN" stop; ok "stopped" within 30 in_state stopped
-t "$BIN" close; "$BIN" set dark on; "$BIN" set dark off; ok "status says stopped, no window" closed; sleep 3; ok "close, set and status didn't start it" in_state stopped
-t "$BIN" open; ok "open starts it" opened
+t "$BIN" close; "$BIN" set dark on; ok "status says stopped, no window" closed; sleep 3; ok "close, set and status didn't start it" in_state stopped
+echo "== 7b. a preference changed while it was stopped, and the desktop starts with the machine"
+$ORB start "$M"; ok "the desktop starts by itself" within 60 guest 'systemctl --user is-active -q gnomac-session'
+t "$BIN" open; ok "opens" opened; is "dark is applied, the text size left alone" "dark $SIZE" "$(looks)"
+"$BIN" set dark off; is "and back, live" "light $SIZE" "$(looks)"
+t "$BIN" stop; ok "stopped again" within 30 in_state stopped; t "$BIN" open; ok "open starts it" opened
 echo "== 8. the other desktop's setup is refused"
 O=$(GNOMAC_DESKTOP=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde) "$BIN" setup 2>&1); ok "setup refuses this machine for the other desktop" grep -q 'needs a machine of its own' <<<"$O"
 if [ "$GNOMAC_DESKTOP" = kde ]; then

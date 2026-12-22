@@ -30,7 +30,7 @@ encoded, streamed or decoded anywhere between GNOME Shell and your display.
 | Files, sound, network | Redirection channels | Shared folders, guest drivers | **Your Mac home at the same path; sound and `*.orb.local` work as is** |
 
 What that gives you: 60 Hz animations in the overview, text as sharp as any Mac app, typing with no perceptible delay,
-GNOME Shell and GTK 4 apps on real hardware acceleration, in a ~0.7 MB native AppKit app that only
+GNOME Shell and GTK 4 apps on real hardware acceleration, in a 1.5 MB native AppKit app that only
 orchestrates. Check it yourself in a GNOME terminal (it prints the GPU driver GNOME Shell has loaded):
 
 ```bash
@@ -57,7 +57,7 @@ right-click → Open also works); after that it opens normally. With Homebrew yo
 `brew install --cask --no-quarantine sscarduzio/tap/gnomac` (your call: it turns off that check for this app).
 
 ## Use
-Open `Gnomac.app` and click **Set Up GNOME** (about 3–10 minutes the first time, mostly package downloads), then
+Open `Gnomac.app` and click **Set Up GNOME** (about 5–10 minutes the first time, mostly package downloads), then
 **Launch GNOME**. A menu-bar item launches and closes the desktop, updates the system and toggles the bridges.
 
 ![Gnomac](docs/screenshots/settings-home.png)

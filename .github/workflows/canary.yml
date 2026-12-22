@@ -13,6 +13,7 @@ permissions:
 jobs:
   gnome:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -24,8 +25,9 @@ jobs:
         run: |
           # shellcheck disable=SC1091 # steps.sh only defines functions and package lists at the top level
           . guest/steps.sh
+          sudo() { shift; "$@"; }  # for dnf_install, setup's own retries: root here, and no sudo yet
           # shellcheck disable=SC2086
-          dnf install -y -q $BUILD_PKGS mutter-devkit gnome-shell
+          dnf_install $BUILD_PKGS mutter-devkit gnome-shell
           rpm -q mutter-devkit gnome-shell
       - name: Build the patched viewer (guest/mdk/build.sh, as setup does)
         run: bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
@@ -35,6 +37,7 @@ jobs:
         run: bash guest/layer/install.sh && test -f ~/.local/lib/orb-uint8-layer/liborb_uint8_layer.so
   kde:
     runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -48,8 +51,9 @@ jobs:
         run: |
           # shellcheck disable=SC1091
           . guest/steps.sh
+          sudo() { shift; "$@"; }  # for dnf_install, setup's own retries: root here, and no sudo yet
           # shellcheck disable=SC2086
-          dnf install -y -q $KDE_PKGS sudo; rpm -q kwin plasma-workspace
+          dnf_install $KDE_PKGS sudo; rpm -q kwin plasma-workspace
       - name: Build the key helper (guest/kde/build-keys.sh, as setup does)
         run: bash guest/kde/build-keys.sh && test -x guest/kde/kde-keys
       - name: KWin still takes the options we start it with (guest/kde/kwin.conf, prefs.sh)

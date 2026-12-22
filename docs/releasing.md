@@ -26,8 +26,8 @@ SRPM with `guest/mdk/build.sh` (also with the source from Fedora's build system)
 installs setup's packages, builds the key helper and checks that KWin still takes the options Gnomac starts it with. Red means the next Repair on that Fedora would fail:
 refresh the patches. When adding a Fedora, add it there and to `steps_well_formed` (the extension's shell-version).
 
-CI runs `cargo clippy -- -D warnings` on the newest stable Rust; run `rustup update` before pushing, since a newer
-clippy adds lints (a 1.97 → 1.100 gap broke CI once).
+CI runs `cargo clippy -- -D warnings` with the Rust version pinned in `rust-toolchain.toml` (1.100.1), which rustup
+also uses locally. To move to a newer Rust, change it there and fix the lints it adds in the same commit.
 
 ## Optional secrets (Settings → Secrets and variables → Actions)
 Each step is skipped when its secrets are missing.
