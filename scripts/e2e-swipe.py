@@ -105,6 +105,7 @@ def check(what, want, got):
 
 here = lambda: js(p, 'document.title')
 # As OrbStack passes it on: a negative distance is content moving right, the way to the page before
+swipe(0, 0)  # the pointer arrives: Chrome learns of it while the page is still settling
 go('two')
 go('three')
 swipe(-700, 0); check('two fingers, content to the right: the page before', lambda g: g == 'two', here())
