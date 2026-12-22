@@ -32,6 +32,8 @@ pub struct Config {
     /// Bridges the user turned on: resumed whenever the desktop opens (after a logout, reboot or machine stop)
     pub camera: bool,
     pub mic: bool,
+    /// Phone passkeys: Linux Chrome hears the passkey advertisements the Mac hears
+    pub passkey: bool,
     /// Text and images copied on the Mac paste in Linux and back (KDE Plasma)
     pub clipboard: bool,
     /// once a day, ask GitHub whether a newer Gnomac exists
@@ -56,6 +58,7 @@ impl Default for Config {
             launch_on_open: false,
             camera: false,
             mic: false,
+            passkey: false,
             clipboard: true,
             update_check: true,
             switched: vec![],
@@ -86,6 +89,7 @@ pub const PREFS: &[Pref] = &[
     pref("launch_on_open", "launch-on-open", false, |c| &mut c.launch_on_open),
     pref("camera", "camera", false, |c| &mut c.camera),
     pref("mic", "mic", false, |c| &mut c.mic),
+    pref("passkey", "passkey", false, |c| &mut c.passkey),
     pref("clipboard", "clipboard", false, |c| &mut c.clipboard),
     pref("update_check", "update-check", false, |c| &mut c.update_check),
 ];
@@ -503,15 +507,17 @@ pub fn set_bridge(o: &Orb, cfg: &Config, kind: Kind, on: bool) -> Result<(), Str
         *match kind {
             Kind::Camera => &mut c.camera,
             Kind::Mic => &mut c.mic,
+            Kind::Passkey => &mut c.passkey,
         } = on
     })
     .map(drop)
 }
 
 /// Capture exactly the bridges the saved setting has on, into the current machine, while it runs. Called by the app's
-/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started.
-pub fn reconcile_bridges(cfg: &Config, machine_running: bool, busy: bool) {
-    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic)] {
+/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started. Passkeys: only while the
+/// desktop is open.
+pub fn reconcile_bridges(cfg: &Config, machine_running: bool, open: bool, busy: bool) {
+    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic), (Kind::Passkey, cfg.passkey && open)] {
         let want = on && machine_running;
         let current = bridge::capturing(k);
         if current.as_deref().is_some_and(|m| !want || m != cfg.machine() || bridge::state(k) == bridge::State::Refused) {
@@ -524,7 +530,7 @@ pub fn reconcile_bridges(cfg: &Config, machine_running: bool, busy: bool) {
 }
 
 fn pause_bridges() {
-    [Kind::Camera, Kind::Mic].into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
+    Kind::ALL.into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
 }
 
 pub fn stop_machine(o: &Orb, machine: &str) -> Result<(), String> {
@@ -544,10 +550,11 @@ pub fn open_window(o: &Orb, cfg: &Config) -> Result<String, String> {
     // Before the desktop starts: OrbStack's environment. Then, also when it started with the machine, the preferences
     // changed since they were last applied (the machine was stopped, or the other desktop selected) and the bridges.
     let start = format!(
-        "{viewer} || {{ echo VIEWER_STALE; exit 0; }}\nuserbus\nsystemctl --user is-active -q gnomac-session || session_env\n(set +e; trap - ERR\n{}\n)\n{}{}systemctl --user start gnomac-session",
+        "{viewer} || {{ echo VIEWER_STALE; exit 0; }}\nuserbus\nsystemctl --user is-active -q gnomac-session || session_env\n(set +e; trap - ERR\n{}\n)\n{}{}{}systemctl --user start gnomac-session",
         prefs_script(cfg, ""),
         unit(cfg.camera, Kind::Camera),
-        unit(cfg.mic, Kind::Mic)
+        unit(cfg.mic, Kind::Mic),
+        unit(cfg.passkey, Kind::Passkey)
     );
     // the unit itself waits up to 120 s for OrbStack's display
     let out = o.script_within(machine, &provision::step_script(&start, &mac_home()), Some(orb::SLOW * 2), &mut |_| {})?;

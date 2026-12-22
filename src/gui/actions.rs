@@ -135,6 +135,20 @@ impl Controller {
                     Ok(format!("Backup written: {}", f.display()))
                 }),
             ),
+            act::PASSKEY => {
+                let on = c.passkey;
+                with_orb(
+                    if on { "Turning phone passkeys off" } else { "Turning phone passkeys on" },
+                    Box::new(move |o, c| {
+                        app::set_bridge(o, c, Kind::Passkey, !on)?;
+                        Ok(match (on, crate::bridge::chrome_runs(o, c.machine())) {
+                            (true, _) => "Phone passkeys are off.".into(),
+                            (_, true) => "⚠️ Chrome is open in Linux: quit it there and open it again, it looks for Bluetooth only when it starts.".into(),
+                            _ => "Phone passkeys are on. macOS asks once whether Gnomac may use Bluetooth.".into(),
+                        })
+                    }),
+                )
+            }
             act::CAMERA | act::MIC => {
                 let (k, on) = if tag == act::CAMERA { (Kind::Camera, c.camera) } else { (Kind::Mic, c.mic) };
                 with_orb(
@@ -281,7 +295,7 @@ impl View {
             act::T3_IMPORT => act && self.st.installed() && self.has("t3code"),
             act::SSH_IMPORT | act::GH_IMPORT => act && self.st.installed(),
             k if k >= act::EXTRA => self.idle() && (self.before_setup() || act && self.st.installed()),
-            act::CAMERA | act::MIC => act && st.running() && st.installed(),
+            act::CAMERA | act::MIC | act::PASSKEY => act && st.running() && st.installed(),
             _ => act && st.machine.is_some(),
         }
     }
@@ -291,6 +305,7 @@ impl View {
             act::LOGIN => self.st.login_item,
             act::CAMERA => self.c.camera,
             act::MIC => self.c.mic,
+            act::PASSKEY => self.c.passkey,
             k if k >= act::PREF => app::PREFS.get((k - act::PREF) as usize).is_some_and(|p| self.c.get(p.key)),
             _ => false,
         }
@@ -331,6 +346,7 @@ impl View {
             lbl::CMD => keys::tap::status(c),
             lbl::CAMERA => text::bridge_text(Kind::Camera, c.camera, crate::bridge::last_state(Kind::Camera)),
             lbl::MIC => text::bridge_text(Kind::Mic, c.mic, crate::bridge::last_state(Kind::Mic)),
+            lbl::PASSKEY => text::bridge_text(Kind::Passkey, c.passkey, crate::bridge::last_state(Kind::Passkey)),
             lbl::CLIPBOARD => crate::clip::status(c, st.open()),
             lbl::MACHINE => text::machine_text(st, c.machine()),
             lbl::SNAPSHOTS => text::snapshots_text(st),
@@ -390,7 +406,7 @@ impl Ui {
             sw.setState(state(v.on(*k)));
             sw.setEnabled(match *k {
                 act::LOGIN => true,
-                act::CAMERA | act::MIC => v.enabled(*k),
+                act::CAMERA | act::MIC | act::PASSKEY => v.enabled(*k),
                 k if k == pref("launch_on_open") || k == pref("update_check") => true,
                 _ => v.idle() && v.ready(),
             });

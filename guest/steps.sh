@@ -188,10 +188,13 @@ apply_files() {
 UNITS=~/.config/systemd/user
 # The session, shared by both desktops. $1: the desktop's session unit; the rest: units of the bridges that always
 # listen (they idle until Gnomac connects with the bridge token, see sinkauth.py). Camera and mic are the user's choice.
+PASSKEY_BUS=/etc/dbus-1/system.d/gnomac-passkey.conf
+passkey_bus() { sed "s/@USER@/$(id -un)/" $D/passkey-bus.conf; }
 same_session() {
   same "$1" $UNITS/gnomac-session.service && shift &&
   for u in "$@"; do same "$u" $UNITS/"${u##*/}" && systemctl --user is-enabled -q "${u##*/}" || return 1; done &&
   same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
+  same $D/units/mac-passkey.service $UNITS/mac-passkey.service && passkey_bus | cmp -s - $PASSKEY_BUS &&
   [ -s ~/.config/gnomac/session.env ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
   sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
@@ -199,13 +202,15 @@ same_session() {
 install_session() {
   mkdir -p $UNITS
   install -m 644 "$1" $UNITS/gnomac-session.service; shift
-  install -m 644 "$@" $D/units/mac-camera.service $D/units/mac-mic.service $UNITS/
+  install -m 644 "$@" $D/units/mac-camera.service $D/units/mac-mic.service $D/units/mac-passkey.service $UNITS/
+  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
+  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
   session_env
   systemctl --user daemon-reload
   systemctl --user enable gnomac-session.service "${@##*/}"
   systemctl --user restart "${@##*/}"
-  # Camera/mic bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
-  for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
+  # Camera/mic/passkey bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
+  for u in mac-camera mac-mic mac-passkey; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }

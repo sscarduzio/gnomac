@@ -31,7 +31,8 @@ plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>pub
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Gnomac</string><key>CFBundleURLSchemes</key><array><string>gnomac</string></array></dict></array>
 <key>NSCameraUsageDescription</key><string>Streams the Mac camera into Linux.</string>
-<key>NSMicrophoneUsageDescription</key><string>Streams the Mac microphone into Linux.</string>' > "$C/Info.plist"
+<key>NSMicrophoneUsageDescription</key><string>Streams the Mac microphone into Linux.</string>
+<key>NSBluetoothAlwaysUsageDescription</key><string>Hears your phone when you sign in to a website in Linux Chrome with a passkey on it.</string>' > "$C/Info.plist"
 # Without the usage strings macOS kills the app (SIGABRT) on its first camera/mic access.
 # Signed with the project's self-signed certificate when its key is in a keychain (login keychain here, a temporary
 # one in CI from the GNOMAC_SIGN_P12 secret): macOS ties camera/mic/Accessibility/data grants to that certificate,

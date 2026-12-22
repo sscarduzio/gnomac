@@ -1,0 +1,9 @@
+[Unit]
+Description=Phone passkeys: advertisements the Mac hears, on TCP 5604 -> a stand-in for BlueZ that only Chrome sees
+ConditionPathExists=!/sys/class/bluetooth
+[Service]
+ExecStart=/usr/bin/python3 /opt/gnomac/passkey-sink.py 5604
+Restart=always
+RestartSec=2
+[Install]
+WantedBy=default.target

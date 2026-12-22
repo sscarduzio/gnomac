@@ -17,6 +17,7 @@ app)
 <plist version="1.0"><dict>
 <key>com.apple.security.device.camera</key><true/>
 <key>com.apple.security.device.audio-input</key><true/>
+<key>com.apple.security.device.bluetooth</key><true/>
 </dict></plist>
 P
   codesign -f -s "$SIGN_IDENTITY" -o runtime --timestamp --entitlements "$E" dist/Gnomac.app  # the capture runs in-process

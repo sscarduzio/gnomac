@@ -302,6 +302,7 @@ impl Builder<'_> {
         let rows = [
             self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", lbl::CAMERA, act::CAMERA),
             self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", lbl::MIC, act::MIC),
+            self.switch_row("person.badge.key.fill", NSColor::systemBlueColor(), "Phone Passkeys", lbl::PASSKEY, act::PASSKEY),
             self.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None),
             self.row(
                 "lock.open.fill",

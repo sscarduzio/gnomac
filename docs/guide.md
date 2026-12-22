@@ -90,6 +90,15 @@ account is the security boundary.
 Each row says what its bridge is doing: waiting for the machine, ready, in use, or not allowed by macOS (then allow it in
 System Settings → Privacy & Security, and turn the switch off and on).
 
+**Phone Passkeys** (off at first) let you sign in to a website in Linux Chrome with a passkey on your phone, as on the Mac: choose
+**Use a phone or tablet** in Chrome's passkey window and scan the QR code with the phone. Your phone has to be near: it proves that with a
+short Bluetooth message, which the Mac hears and Gnomac passes on.
+- The first time, macOS asks whether Gnomac may use Bluetooth. Bluetooth has to be on, on the Mac and on the phone.
+- If Chrome was open in Linux when you turned the switch on, quit it and open it again: it looks for Bluetooth only when it starts.
+- The Mac listens only while Chrome waits for your phone, 10 minutes at most, and never with the desktop closed or the switch off. Only
+  passkey messages reach Linux; nothing about your other Bluetooth devices does. Linux gets no other use of Bluetooth.
+- It works in Google Chrome. Firefox on Linux can't use a phone for passkeys, and other browsers aren't shown the Mac's Bluetooth.
+
 ## Sharing
 
 ![Sharing page](screenshots/settings-sharing.png)

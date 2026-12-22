@@ -33,6 +33,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   snapshot [NAME] | snapshots | restore NAME
   export                    full backup to ~/gnomac backups/
   delete                    delete the machine and all its files
+  set passkey on|off        sign in to websites in Linux Chrome with a passkey on your phone
   set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when the desktop opens
   set immersive|keyboard|cmd-capture|dark|large-text|clipboard|autostart|launch-on-open|update-check on|off
 GNOMAC_DESKTOP and GNOMAC_MACHINE choose another desktop or machine for one command; neither is saved.";
@@ -139,8 +140,12 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["restore", name] => app::restore(&orb()?, cfg.machine(), name)?,
         ["export"] => println!("{}", app::export(&orb()?, cfg.machine())?.display()),
         ["delete"] => app::delete(&orb()?, cfg.machine())?,
-        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] | ["set", kind @ ("camera" | "mic"), onoff @ ("on" | "off")] => {
-            let k = if *kind == "camera" { bridge::Kind::Camera } else { bridge::Kind::Mic };
+        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] | ["set", kind @ ("camera" | "mic" | "passkey"), onoff @ ("on" | "off")] => {
+            let k = match *kind {
+                "camera" => bridge::Kind::Camera,
+                "mic" => bridge::Kind::Mic,
+                _ => bridge::Kind::Passkey,
+            };
             app::set_bridge(&orb()?, &cfg, k, *onoff == "on")?
         }
         ["set", key, onoff @ ("on" | "off")] => {

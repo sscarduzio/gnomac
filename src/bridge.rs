@@ -1,4 +1,4 @@
-//! Camera and microphone bridges. OrbStack has no camera passthrough, and its own microphone records silence
+//! Camera, microphone and passkey bridges. Passkeys: see guest/passkey-sink.py. OrbStack has no camera passthrough, and its own microphone records silence
 //! (it never asks macOS for mic access). So Gnomac captures with AVFoundation itself (src/capture.swift, linked
 //! into this binary) and streams over TCP to <machine>.orb.local, where a user unit turns the stream into a
 //! PipeWire camera ("Mac Camera") or source ("Mac Microphone"). Same process: macOS asks permission for Gnomac.
@@ -23,10 +23,38 @@ extern "C" fn gnomac_capture_log(line: *const std::ffi::c_char) {
     crate::app::log(&format!("capture: {}", unsafe { CStr::from_ptr(line) }.to_string_lossy()));
 }
 
+/// What the machine gets for a Bluetooth service's data: the UUID's 2 bytes and the advertisement, for a passkey one
+/// (FIDO's 0xFFF9 and Google's older 0xFDE2, exactly 20 bytes). Nothing else the Mac hears leaves it.
+fn passkey_frame(uuid: &str, data: &[u8]) -> Option<[u8; 22]> {
+    let id: [u8; 2] = match uuid.to_ascii_uppercase().as_str() {
+        "FFF9" | "0000FFF9-0000-1000-8000-00805F9B34FB" => [0xFF, 0xF9],
+        "FDE2" | "0000FDE2-0000-1000-8000-00805F9B34FB" => [0xFD, 0xE2],
+        _ => return None,
+    };
+    let data: &[u8; 20] = data.try_into().ok()?;
+    let mut frame = [0; 22];
+    frame[..2].copy_from_slice(&id);
+    frame[2..].copy_from_slice(data);
+    Some(frame)
+}
+
+/// For src/capture.swift. `out` holds 22 bytes.
+#[unsafe(no_mangle)]
+extern "C" fn gnomac_passkey_frame(uuid: *const std::ffi::c_char, data: *const u8, len: usize, out: *mut u8) -> bool {
+    if data.is_null() {
+        return false;
+    }
+    let (uuid, data) = unsafe { (CStr::from_ptr(uuid).to_string_lossy(), std::slice::from_raw_parts(data, len)) };
+    let Some(f) = passkey_frame(&uuid, data) else { return false };
+    unsafe { out.copy_from_nonoverlapping(f.as_ptr(), f.len()) };
+    true
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Kind {
     Camera,
     Mic,
+    Passkey,
 }
 
 /// TCP ports of the guest's bridge services (their units pass the same number; a test checks).
@@ -34,10 +62,12 @@ pub const CAMERA_PORT: u16 = 5600;
 pub const MIC_PORT: u16 = 5601;
 pub const KEYS_PORT: u16 = 5602;
 pub const CLIP_PORT: u16 = 5603;
+pub const PASSKEY_PORT: u16 = 5604;
 /// The bridges' shared secret in the machine, relative to the user's home (guest/sinkauth.py makes it).
 pub const TOKEN_PATH: &str = ".config/gnomac/bridge.token";
 
 impl Kind {
+    pub const ALL: [Kind; 3] = [Kind::Camera, Kind::Mic, Kind::Passkey];
     fn id(self) -> i32 {
         self as i32
     }
@@ -45,12 +75,14 @@ impl Kind {
         match self {
             Kind::Camera => CAMERA_PORT,
             Kind::Mic => MIC_PORT,
+            Kind::Passkey => PASSKEY_PORT,
         }
     }
     pub fn unit(self) -> &'static str {
         match self {
             Kind::Camera => "mac-camera",
             Kind::Mic => "mac-mic",
+            Kind::Passkey => "mac-passkey",
         }
     }
 }
@@ -73,6 +105,7 @@ pub enum State {
     InUse,
     /// macOS doesn't let Gnomac use the device
     Denied,
+    /// none connected; for passkeys: the Mac's Bluetooth is off
     NoDevice,
     /// the service hangs up on us again and again: wrong token
     Refused,
@@ -85,7 +118,7 @@ pub fn state(kind: Kind) -> State {
     LAST.lock().unwrap()[kind as usize] = s;
     s
 }
-static LAST: Mutex<[State; 2]> = Mutex::new([State::Off, State::Off]);
+static LAST: Mutex<[State; 3]> = Mutex::new([State::Off; 3]);
 
 /// The answer the poller last got, for the window.
 pub fn last_state(kind: Kind) -> State {
@@ -97,7 +130,7 @@ pub fn capturing(kind: Kind) -> Option<String> {
     let c = CAPTURING.lock().unwrap();
     c[kind as usize].clone()
 }
-static CAPTURING: Mutex<[Option<String>; 2]> = Mutex::new([None, None]);
+static CAPTURING: Mutex<[Option<String>; 3]> = Mutex::new([None, None, None]);
 
 /// Bridge tokens by machine, read once: later connections need no `orbctl run`.
 static TOKENS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
@@ -191,6 +224,11 @@ pub fn pause(kind: Kind) {
     CAPTURING.lock().unwrap()[kind as usize] = None;
 }
 
+/// Is Chrome open in the machine? (It looks for Bluetooth only when it starts.)
+pub fn chrome_runs(o: &Orb, machine: &str) -> bool {
+    o.peek(machine, "pgrep -cxu $(id -u) chrome || true", orb::QUICK).is_ok_and(|n| n.trim() != "0")
+}
+
 /// The machine side: enabled units come back with the machine.
 pub fn guest(o: &Orb, machine: &str, kind: Kind, on: bool) -> Result<(), String> {
     let verb = if on { "enable" } else { "disable" };
@@ -205,13 +243,27 @@ mod tests {
     #[test]
     fn mac_and_guest_agree() {
         use crate::provision::asset;
-        for (unit, sink, port) in [("mac-camera", "cam-sink", CAMERA_PORT), ("mac-mic", "mic-sink", MIC_PORT), ("mac-keys", "key-sink", KEYS_PORT)] {
+        for (unit, sink, port) in [
+            ("mac-camera", "cam-sink", CAMERA_PORT),
+            ("mac-mic", "mic-sink", MIC_PORT),
+            ("mac-keys", "key-sink", KEYS_PORT),
+            ("mac-passkey", "passkey-sink", PASSKEY_PORT),
+        ] {
             let u = asset(&format!("units/{unit}.service"));
             assert!(u.contains(&format!("{}/{sink}.py {port}\n", crate::provision::GUEST_DIR)), "{unit}: {u}");
         }
         assert!(asset("kde/mac-clip.service").contains(&format!("clip-sink.py {CLIP_PORT}\n")));
         assert!(asset("sinkauth.py").contains(&format!("'~/{TOKEN_PATH}'")));
         assert!(asset("gnome-session.sh").contains(&format!("MDK_WINDOW_TITLE=\"{}$(hostname -s)\"", crate::app::WINDOW_TITLE)));
+    }
+
+    #[test]
+    fn only_passkey_advertisements_leave_the_mac() {
+        let ad: Vec<u8> = (1..=20).collect();
+        assert_eq!(passkey_frame("FFF9", &ad).unwrap()[..3], [0xFF, 0xF9, 1]);
+        assert_eq!(passkey_frame("0000fde2-0000-1000-8000-00805f9b34fb", &ad).unwrap()[21], 20);
+        assert!(passkey_frame("FFF9", &ad[1..]).is_none() && passkey_frame("FFF9", &[0; 21]).is_none() && passkey_frame("FFF9", &[]).is_none());
+        assert!(passkey_frame("FEAA", &ad).is_none() && passkey_frame("0000FFF9-0000-1000-8000-000000000000", &ad).is_none());
     }
 
     #[test]

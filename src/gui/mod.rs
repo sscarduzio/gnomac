@@ -102,7 +102,7 @@ fn poller() {
     std::thread::spawn(|| {
         let mut ticks = 0;
         loop {
-            let _ = [Kind::Camera, Kind::Mic].map(crate::bridge::state); // for the window
+            let _ = Kind::ALL.map(crate::bridge::state); // for the window
             // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
             // processes (and a shell in the machine).
             let (busy, prev) = (is_busy(), current(&cfg()));
@@ -126,7 +126,7 @@ fn poller() {
                     }
                 }
                 if !st.unknown() {
-                    app::reconcile_bridges(&c, st.running(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
+                    app::reconcile_bridges(&c, st.running(), st.open(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
                 }
                 shared(|s| s.status = Some(st));
             }
@@ -226,6 +226,7 @@ mod act {
     pub const EXPORT: isize = 11;
     pub const CAMERA: isize = 12;
     pub const MIC: isize = 13;
+    pub const PASSKEY: isize = 14;
     pub const LOGIN: isize = 19;
     pub const RESOURCES: isize = 21;
     pub const REPAIR: isize = 22;
@@ -260,6 +261,7 @@ mod lbl {
     pub const CLIPBOARD: isize = 15;
     pub const APPS: isize = 16;
     pub const IMPORT: isize = 17;
+    pub const PASSKEY: isize = 18;
     pub const DONE: isize = 1000; // + act tag: what stands before a row's button
 }
 

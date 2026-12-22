@@ -15,6 +15,17 @@ says() { # what, text the import must say, seconds it may take, the import
   if [[ $o == *"$want"* ]] && [ $s -le "$most" ] && [[ $o != *Traceback* ]]; then echo "PASS $what (${s} s): $o"; else echo "FAIL $what (${s} s, want '$want' within $most s): $o"; fi
 }
 quit() { guest "pkill -xu \$(id -u) '$1'; for i in \$(seq 20); do pgrep -xu \$(id -u) '$1' >/dev/null || exit 0; sleep 1; done; pkill -9 -xu \$(id -u) '$1'"; sleep 1; }
+# Opening a desktop takes the keyboard: with E2E_IDLE=60 it waits until nobody has used the Mac for that long, half an hour at most.
+# A window without the machine's name could be taken for the user's own: closed at once.
+opens() {
+  local i=0; opened || for ((i = 0; i < 360; i++)); do
+    [ "$(($(ioreg -c IOHIDSystem -d 4 | sed -n 's/.*"HIDIdleTime" = //p' | head -1) / 1000000000))" -ge "${E2E_IDLE:-0}" ] && break; sleep 5
+  done
+  [ $i -lt 360 ] || { echo "FAIL the Mac was in use for half an hour: not opened"; return 1; }
+  t "$BIN" open; ok "$1" within 30 opened; sleep 3
+  [[ $($ORB apps list --format json) == *" — $M\""* ]] && { echo "PASS its window is named after the machine"; return; }
+  "$BIN" close; echo "FAIL its window is not named after the machine: closed again"; return 1
+}
 starts() { ok "$1 starts from its launcher, shows its window and stays" inside launch "$2" "$3"; }
 CHROME=google-chrome.desktop WA=chrome-web.whatsapp.com__-Default.desktop T3=t3code-appimage.desktop
 APPIMAGE='$HOME/Applications/t3code/T3-Code-arm64.AppImage'
@@ -22,8 +33,10 @@ APPIMAGE='$HOME/Applications/t3code/T3-Code-arm64.AppImage'
 about "imports and apps: $GNOMAC_DESKTOP on '$M'"
 rm -rf "$MAC"; mkdir -p "$MAC"; python3 scripts/e2e-mac-profile.py "$MAC" || exit 1
 for a in chrome telegram whatsapp t3code; do "$BIN" install $a >/dev/null || echo "FAIL install $a"; done
+guest "[ ! -e /tmp/t3.real ] || mv /tmp/t3.real $APPIMAGE"   # a run that was stopped left its stand-in
+guest 'pkill -fx "sleep 600"'
 guest 'rm -rf ~/.config/google-chrome ~/.t3 ~/.config/T3* ~/.config/t3* ~/.ssh ~/.config/gh; mkdir -p ~/.config/google-chrome; touch ~/.config/google-chrome/First\ Run'  # no first-start questions
-t "$BIN" open; ok "open" within 30 opened; sleep 8
+opens open || exit 1; sleep 5
 echo "== 1. the apps, before any import"
 starts Chrome $CHROME google-chrome
 says "importing while Chrome is open in Linux" "Chrome is open in Linux" 20 chrome-import Default
@@ -39,7 +52,8 @@ READ='{"bookmarks": ["https://account-bookmark.e2e.example/", "https://bookmark.
 is "Linux Chrome has all of it, but no Google sign-in" "$READ" "$(inside chrome | tail -1)"
 inside google "$MAC/linux-cookie"   # the user signs in to Google in Linux
 says "a second import" "imported 2 cookies, 3 passwords" 60 chrome-import Default
-is "and Linux's own Google sign-in is still there" "${READ/'"cookies": {'/"cookies": {"SID": "google-in-linux", }" "$(inside chrome | tail -1)"
+WITH='{"bookmarks": ["https://account-bookmark.e2e.example/", "https://bookmark.e2e.example/"], "cookies": {"SID": "google-in-linux", "other": "ünïcode", "session": "made-up-cookie"}, "history": true, "logins": {"account.e2e.example": "pw-own", "both.e2e.example": "pw-both", "own.e2e.example": "pw-own"}}'
+is "and Linux's own Google sign-in is still there" "$WITH" "$(inside chrome | tail -1)"
 starts "Chrome with the import" $CHROME google-chrome; quit chrome; starts "WhatsApp with the import" $WA web.whatsapp.com; quit chrome
 says "a profile that isn't there" "no Chrome profile 'Nobody'" 20 chrome-import Nobody
 echo "== 3. T3 Code's settings"
@@ -62,7 +76,7 @@ is "Linux reads the Mac's config, Apple's words in it included" "127.0.0.1 e2e-u
 is "and its key" "$(cut -d' ' -f2 "$MAC/.ssh/id_e2e.pub")" "$(guest 'ssh-keygen -y -f ~/.ssh/id_e2e' | cut -d' ' -f2)"
 says "SSH again" "imported 3 SSH files" 20 ssh-import
 is "Linux's own file is kept" linux-only "$(guest 'cat ~/.ssh/config.before-import')"
-mv "$MAC/.ssh" "$MAC/.ssh.off"; says "a Mac without ~/.ssh" "no ~/.ssh folder" 20 ssh-import
+mv "$MAC/.ssh" "$MAC/.ssh.off"; sleep 5; says "a Mac without ~/.ssh" "no ~/.ssh folder" 20 ssh-import
 guest "cd $MAC
   sudo -n cp c /etc/pki/ca-trust/source/anchors/e2e-github.pem; sudo -n update-ca-trust; grep -q api.github.com /etc/hosts || echo 127.0.0.1 api.github.com | sudo -n tee -a /etc/hosts >/dev/null
   sudo -n systemd-run --quiet --unit e2e-github python3 $PWD/scripts/e2e-github.py $MAC"
@@ -73,7 +87,7 @@ guest 'sudo -n systemctl stop e2e-github; sudo -n rm /etc/pki/ca-trust/source/an
 echo "== 5. the desktop closed"; t "$BIN" close; ok "closed" within 30 closed
 says "T3 Code's import" "Open the desktop first" 20 t3-import
 says "Chrome's needs no desktop" "imported 2 cookies" 60 chrome-import Default
-t "$BIN" open; ok "opens again" opened
+opens "opens again"; "$BIN" close
 } 2>&1 | clean | tee "$OUT/$M-import.txt"
 rm -rf "$MAC"
 finish "$OUT/$M-import.txt" 41

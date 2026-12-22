@@ -74,7 +74,7 @@ Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux 
 | Home | Launch / Show GNOME; **Immersive Mode** (the desktop opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
 | Apps | One click installs, or removes, Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned); everything else from Software or Discover inside Linux, with no password |
 | Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts (linked), GitHub sign-in |
-| Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), sound, the no-Linux-passwords trust model |
+| Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, the no-Linux-passwords trust model |
 | Sharing | Clipboard (KDE Plasma), Mac home inside Linux, Linux files in Finder |
 | Network | `<machine>.orb.local` hostname and address |
 | Machine | Start/Stop, Close GNOME, Resources, snapshots (take/restore), full backup export, Repair (reruns setup), Delete |
@@ -116,7 +116,7 @@ overview. Keys without Cmd keep going through OrbStack.
 - Gnomac needs the Accessibility permission for this (an event tap). It never records or logs which keys you press;
   its log only says when capture starts and stops. Turning the switch off, or removing the permission, stops it.
 - Keys reach GNOME through a small helper in the machine (`mac-keys`, TCP 5602). It, and the camera and microphone
-  helpers (TCP 5600, 5601) and KDE's clipboard helper (TCP 5603), accept only clients presenting a token kept in the machine
+  helpers (TCP 5600, 5601) KDE's clipboard helper (TCP 5603) and the passkey helper (TCP 5604), accept only clients presenting a token kept in the machine
   (`~/.config/gnomac/bridge.token`, mode 600), since other machines and containers on OrbStack's network can reach
   those ports. Gnomac takes Cmd from macOS only after the helper confirms GNOME can receive keys, and gives it back
   as soon as the connection drops.
@@ -259,7 +259,7 @@ the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md
 - Cmd alone never reaches Linux; Cmd+key arrives as Ctrl+key.
 - A covered GNOME window is throttled to 1 frame/s by OrbStack.
 - Machines share one sound card. If two desktops start in the same second, one may have no sound until it is reopened.
-- No camera passthrough and a silent microphone in OrbStack itself, hence the bridges.
+- No camera passthrough and a silent microphone in OrbStack itself, hence the bridges. No Bluetooth in Linux either: only passkey sign-in with a phone works, in Google Chrome.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [docs/e2e.md](docs/e2e.md).
 

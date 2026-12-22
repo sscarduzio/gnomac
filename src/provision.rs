@@ -27,6 +27,8 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "flatpak-venus.sh",
     "cam-sink.py",
     "mic-sink.py",
+    "passkey-sink.py",
+    "passkey-bus.conf",
     "key-sink.py",
     "session-manager.py",
     "sinkauth.py",
@@ -48,6 +50,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/gnomac-session.service",
     "units/mac-camera.service",
     "units/mac-mic.service",
+    "units/mac-passkey.service",
     "units/mac-keys.service",
     "gnomac.sudoers",
     "rtkit-orbstack.conf",
@@ -230,7 +233,7 @@ pub const STEPS: &[Step] = &[
     gnome(
         "session",
         "Installing the GNOME autostart unit",
-        &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
+        &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "mic-sink.py", "passkey-", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
     ),
     kde(
         "kdesession",
@@ -241,6 +244,7 @@ pub const STEPS: &[Step] = &[
             "key-sink.py",
             "cam-sink.py",
             "mic-sink.py",
+            "passkey-",
             "sinkauth.py",
             "clip-sink.py",
             "kde/session.sh",

@@ -154,8 +154,21 @@ pub fn version_text(update: Option<&str>, checking: bool) -> String {
     }
 }
 
-/// The camera's or microphone's row: what it is, or what is wrong with it.
+/// The camera's, microphone's or passkeys' row: what it is, or what is wrong with it.
 pub fn bridge_text(kind: Kind, on: bool, state: State) -> String {
+    if kind == Kind::Passkey {
+        return match state {
+            _ if !on => "Sign in to websites in Linux Chrome with a passkey on your phone: scan Chrome's QR code. Uses the Mac's Bluetooth.",
+            State::Off => "On: starts with the desktop.",
+            State::Connecting => "On: waiting for the machine. If macOS asks whether Gnomac may use Bluetooth, allow it.",
+            State::Ready => "On. The Mac listens for your phone only while Chrome shows a passkey QR code.",
+            State::InUse => "Listening for your phone.",
+            State::Denied => "macOS doesn't let Gnomac use Bluetooth. Allow it in System Settings → Privacy & Security → Bluetooth.",
+            State::NoDevice => "The Mac's Bluetooth is off: turn it on to use a phone.",
+            State::Refused => "The machine's helper refuses the connection: use Repair in Machine.",
+        }
+        .into();
+    }
     let (name, pane) = if kind == Kind::Camera { ("camera", "Camera") } else { ("microphone", "Microphone") };
     match state {
         _ if !on && kind == Kind::Camera => "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.".into(),
@@ -229,6 +242,7 @@ mod tests {
         assert!(look(&locked).0.starts_with("Another Gnomac"));
         assert!(look(&Status { orb: Some(Detect::NotInstalled), ..Default::default() }).1 == "Get OrbStack");
         assert!(bridge_text(Kind::Camera, true, State::Denied).contains("Privacy & Security → Camera"));
+        assert!(bridge_text(Kind::Passkey, true, State::NoDevice).contains("Bluetooth is off"));
         assert!(!bridge_text(Kind::Mic, false, State::Denied).contains("macOS doesn't"));
     }
 }
