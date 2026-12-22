@@ -6,7 +6,7 @@
 # Mac -> Plasma: wl-copy. Plasma -> Mac: wl-paste --watch reports each change, for as long as Plasma runs.
 # Never logs contents. Copies marked secret (KWallet, KeePassXC: x-kde-passwordManagerHint) stay in Linux.
 # Usage: clip-sink.py <port>
-import hashlib, os, select, signal, struct, subprocess, sys, threading, time
+import glob, hashlib, os, select, signal, socket, struct, subprocess, sys, threading, time
 import sinkauth
 MAX = 10 * 1024 * 1024
 TEXT = ('text/plain;charset=utf-8', 'UTF8_STRING', 'text/plain')
@@ -91,8 +91,20 @@ class Clipboard:
             if conn is None or self.conn is conn:
                 self.conn = None
 
+def listening(run=f'/run/user/{os.getuid()}'):
+    """Does a compositor answer on a socket of its own (wayland-0 is OrbStack's)? Asked every second while Plasma is closed, so
+    without starting a process. The file alone says nothing: a killed KWin leaves it behind."""
+    for path in glob.glob(f'{run}/wayland-[1-9]*'):
+        with socket.socket(socket.AF_UNIX) as s:
+            if s.connect_ex(path) == 0:
+                return True
+    return False
+
 def watch(board):
     while True:
+        if not listening():
+            time.sleep(1)
+            continue
         try:
             env = sinkauth.plasma_env()
             board.start(env)
