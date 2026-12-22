@@ -82,18 +82,27 @@ def in_use(node):
 
 def watch(node, tell):
     """Calls tell(in use?) when links change, and never returns. `pw-link -m` rings when something changes, but it neither ends nor speaks up
-    again when PipeWire restarts, so it is also looked at without: every 2 s in use, every 5 s idle. The node gone, no answer or any error: the
-    service ends, which closes the Mac's connection (its camera or microphone goes off), and systemd starts it again, with a new node."""
+    again when PipeWire restarts, so it is also looked at without: every 2 s in use, every 5 s idle. The node gone or no answer: the
+    service is told "not in use" at once, so the Mac's camera or microphone goes off, and looks again a second later (a busy machine may miss
+    one answer). Twice in a row, or any other error: it ends, and systemd starts it again, with a new node."""
+    missed = False
     try:
         while True:
             bell, used = subprocess.Popen(['pw-link', '-m', '-l', '-o'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), False
             ended = False
             while not ended:
-                ended = select.select([bell.stdout], [], [], 2 if used else 5)[0] and not os.read(bell.stdout.fileno(), 65536)
-                used = in_use(node)
-                if used is None:
-                    raise RuntimeError(f'{node} is gone')
-                tell(used)
+                if missed:
+                    time.sleep(1)
+                else:
+                    ended = select.select([bell.stdout], [], [], 2 if used else 5)[0] and not os.read(bell.stdout.fileno(), 65536)
+                try:
+                    used, why = in_use(node), 'is gone'
+                except subprocess.TimeoutExpired:
+                    used, why = None, 'gave no answer'
+                tell(bool(used))
+                if used is None and missed:
+                    raise RuntimeError(f'{node} {why}')
+                missed = used is None
             bell.wait()
             time.sleep(.2)
     except Exception as e:

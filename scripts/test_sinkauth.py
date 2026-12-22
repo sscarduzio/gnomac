@@ -45,6 +45,7 @@ put = lambda name, text: open(os.path.join(w, name), 'w').write(text)
 put('pw-link', f'''#!/bin/bash
 cd {w}; [ ! -e hang ] || exec sleep 60
 if [ "$1" = -m ]; then echo start; while :; do [ ! -e bell ] || {{ rm bell; echo x; }}; sleep .05; done; fi
+[ ! -e once ] || {{ o=$(cat once); rm once; [ "$o" = slow ] && exec sleep 60; exit 1; }}
 cat links
 ''')
 os.chmod(os.path.join(w, 'pw-link'), 0o755)
@@ -59,8 +60,24 @@ t = time.time(); put('links', IDLE)
 while (m := told())[1] == 'True':
     pass
 assert float(m[2]) - t < 3, 'without the bell, in use, it looks every 2 s'
+# one answer missing or late, as on a busy machine: off at once, but the service stays, and with it the device
+for how in 'drop', 'slow':
+    put('links', IDLE); put('once', how); put('bell', '')
+    while os.path.exists(os.path.join(w, 'once')):
+        time.sleep(.05)
+    time.sleep(8 if how == 'slow' else 2); assert p.poll() is None, f'idle, one answer ({how}): the service stays'
+    put('links', USED); put('bell', '')
+    while told()[1] != 'True':
+        pass
+    t = time.time(); put('once', how); put('bell', '')
+    while (m := told())[1] == 'True':
+        pass
+    assert m[1] == 'False' and float(m[2]) - t < (6 if how == 'slow' else 1), f'in use, one answer ({how}): off at once'
+    assert (m := told())[1] == 'True' and float(m[2]) - t < 8, f'in use, one answer ({how}): and on again'
 put('links', 'other:out\n'); put('bell', '')
-assert 'mac-camera is gone' in ' '.join(told()) and p.wait(5) == 1, 'without its node the service ends'
+while (m := told())[0] == 'told':
+    pass
+assert 'mac-camera is gone' in ' '.join(m) and p.wait(5) == 1, 'without its node the service ends'
 subprocess.run(['pkill', '-f', w])
 
 print('sinkauth: ok')
