@@ -59,6 +59,8 @@ in Linux). Before Linux is set up, the page is a list of choices for the setup.
 - **WhatsApp**: there is no WhatsApp for Linux, only other people's apps around its website. This is WhatsApp Web itself, in a
   Chrome window of its own, so it brings Chrome along. Sign in by scanning the code; removing Chrome removes it too.
 - **T3 Code**: the official AppImage, checksum-verified.
+- Each desktop's machine has its own apps. One you remove inside Linux (Software, Discover) shows as not installed and doesn't come
+  back by itself. If an app can't be downloaded during setup, setup says so and finishes without it: click Install to try again.
 - Everything else: Software in GNOME or Discover in KDE Plasma (Flathub and Fedora), no password needed.
 
 ## Import

@@ -49,4 +49,6 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 | GLib 2.90 (Fedora 45) asks systemd-resolved whether the network is up | GNOME Software queued installs forever | GLib's netlink monitor |
 | A package with one download host (openh264) refused once | a whole setup failed | `dnf install` is tried three times |
 | OrbStack offers the 10-bit format AB30 to Wayland clients but shows it with red and blue swapped (`weston-simple-dmabuf-egl -f 0x30334241`) | all of Plasma in wrong colors, whenever KWin draws the frame itself | the Vulkan layer hides that format from KWin; a check looks at the picture on the Mac |
+| Two dconf services (`dbus-run-session gsettings` beside a running GNOME) each write the whole file | a wallpaper and a text size set by the test were gone after GNOME's next write | the tests write through the running GNOME's own bus, as its Settings app does |
+| The app's picture (`applicationIconImage`) is changed in place | the Christmas logo changed in the Dock but not on Home while Gnomac ran | the view gets a copy |
 | systemd-coredump records nothing in an OrbStack machine | "no crashes" always passed | the check looks for services killed by a signal, after making one |
