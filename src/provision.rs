@@ -238,13 +238,26 @@ pub const STEPS: &[Step] = &[
         ],
     ),
     extra("chrome", "Installing Google Chrome"),
+    extra("telegram", "Installing Telegram"),
+    extra("whatsapp", "Installing WhatsApp"),
     extra("t3code", "Installing T3 Code"),
 ];
 
 /// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "flatpak", "files", "chrome", "t3code"];
+const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "flatpak", "files", "chrome", "telegram", "whatsapp", "t3code"];
 
-pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("t3code", "T3 Code")];
+/// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
+pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("telegram", "Telegram"), ("whatsapp", "WhatsApp"), ("t3code", "T3 Code")];
+
+/// Does extra `id` need `other`? (WhatsApp is its website in a Chrome window.)
+fn needs(id: &str, other: &str) -> bool {
+    id == "whatsapp" && other == "chrome"
+}
+
+/// The extras that come or go with `id`, itself included: what it needs when installing, what needs it when removing.
+pub fn along_with(id: &str, install: bool) -> impl Iterator<Item = &'static str> {
+    EXTRAS.iter().map(|e| e.0).filter(move |e| *e == id || if install { needs(id, e) } else { needs(e, id) })
+}
 
 const FNV: u64 = 0xcbf29ce484222325;
 
@@ -328,7 +341,7 @@ pub fn step_version(s: &Step, desktop: Desktop) -> String {
 }
 
 pub fn selected<'a>(desktop: Desktop, extras: &[String]) -> Vec<&'a Step> {
-    STEPS.iter().filter(|s| s.desktop.is_none_or(|d| d == desktop) && (!s.extra || extras.iter().any(|e| e == s.id))).collect()
+    STEPS.iter().filter(|s| s.desktop.is_none_or(|d| d == desktop) && (!s.extra || extras.iter().any(|e| e == s.id || needs(e, s.id)))).collect()
 }
 
 /// Parse STATE_FILE: "<id> <version>" per line; later lines win.
@@ -432,6 +445,31 @@ pub fn refresh_files(orb: &Orb, machine: &str, desktop: Desktop) -> Result<(), S
     if orb.check(machine, &assets_check(desktop))? { Ok(()) } else { orb.ask(machine, &assets_script(desktop)).map(drop) }
 }
 
+/// Run a step and see that it worked.
+fn apply_step(orb: &Orb, machine: &str, s: &Step, (check, apply): (&str, &str), on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    orb.script(machine, apply, &mut |l| on(Event::Line(l))).map_err(|e| format!("{}: {e}", s.title))?;
+    if orb.check(machine, check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) }
+}
+
+/// Install or remove one extra (and what must come or go with it) on a machine that is set up, and nothing else.
+pub fn set_extra(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, id: &str, install: bool, on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    refuse_other_desktop(orb, machine, desktop)?;
+    for s in STEPS.iter().filter(|s| along_with(id, install).any(|e| e == s.id)) {
+        let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
+        if install {
+            let check = script("check");
+            if !orb.check(machine, &check)? {
+                apply_step(orb, machine, s, (&check, &script("apply")), on)?;
+            }
+            orb.ask(machine, &record_script(s.id, &step_version(s, desktop)))?;
+        } else {
+            orb.script(machine, &script("remove"), &mut |l| on(Event::Line(l)))?;
+            orb.ask(machine, &format!("sed -i '/^{} /d' {STATE_FILE}", s.id))?;
+        }
+    }
+    Ok(())
+}
+
 /// Run every selected step in order. Stops at the first failure (a rerun resumes there), except that a viewer which
 /// can't be built never holds up the rest: a warning while the one there matches the installed mutter, else an error at
 /// the end (GNOME can't open).
@@ -463,11 +501,7 @@ grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnom
             continue;
         }
         on(Event::Step { index, total, title: s.title, skipped: false });
-        let r = orb
-            .script(machine, &apply, &mut |l| on(Event::Line(l)))
-            .map_err(|e| format!("{}: {e}", s.title))
-            .and_then(|_| if orb.check(machine, &check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) });
-        match r {
+        match apply_step(orb, machine, s, (&check, &apply), on) {
             Err(e) if s.id == "viewer" => {
                 on(Event::Line(&e));
                 if orb.check(machine, &viewer_current())? {
@@ -508,6 +542,8 @@ pub struct Recorded {
     pub viewer_stale: bool,
     /// a session was installed, by this or an older Gnomac: the desktop can be opened
     pub installed: bool,
+    /// the extras installed on it
+    pub extras: Vec<&'static str>,
     /// the machine is another desktop's
     pub other: Option<Desktop>,
     /// the Gnomac version whose setup last finished on the machine (None: before 0.1.7, or never)
@@ -541,6 +577,7 @@ fn parse_recorded(out: &str, desktop: Desktop, extras: &[String]) -> Recorded {
         desktop_version: out.lines().find_map(|l| l.strip_prefix("VERSION=")).map(String::from),
         viewer_stale: installed && out.lines().any(|l| l == "VIEWER_STALE"),
         installed,
+        extras: EXTRAS.iter().map(|e| e.0).filter(|e| state.contains_key(*e)).collect(),
         other: desktop_of(out).filter(|d| *d != desktop),
         by: state.get("gnomac").cloned(),
     }
@@ -566,7 +603,7 @@ mod tests {
         }
         assert!(bash_syntax_ok(&viewer_current()));
         for s in STEPS.iter().filter(|s| s.id != "assets") {
-            for f in ["check", "apply"] {
+            for f in ["check", "apply", "remove"].into_iter().take(if s.extra { 3 } else { 2 }) {
                 assert!(bash_syntax_ok(&step_script(&format!("{f}_{}", s.id), "/Users/a b")), "{f}_{}", s.id);
             }
         }
@@ -633,7 +670,8 @@ mod tests {
         let ids = |e: &[&str]| selected(Desktop::Gnome, &e.iter().map(|s| s.to_string()).collect::<Vec<_>>()).iter().map(|s| s.id).collect::<Vec<_>>();
         assert!(!ids(&[]).contains(&"chrome"));
         assert!(ids(&["chrome"]).contains(&"chrome") && !ids(&["chrome"]).contains(&"t3code"));
-        assert_eq!(ids(&["t3code", "chrome"]).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
+        assert!(ids(&["whatsapp"]).contains(&"chrome"), "WhatsApp runs in Chrome");
+        assert_eq!(ids(&["t3code", "whatsapp", "telegram"]).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
         // per desktop: each gets its own packages, settings and session; shared steps (layer, audio, ...) in both
         let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
         let gn = ids(&[]);

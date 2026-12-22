@@ -72,7 +72,8 @@ Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux 
 | Page | Settings |
 |---|---|
 | Home | Launch / Show GNOME; **Immersive Mode** (the desktop opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
-| Apps | Google Chrome (Google's arm64 repo) and T3 Code (official AppImage, checksum-pinned); everything else from Software inside GNOME, with no password |
+| Apps | One click installs, or removes, Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned); everything else from Software or Discover inside Linux, with no password |
+| Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts (linked), GitHub sign-in |
 | Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), sound, the no-Linux-passwords trust model |
 | Sharing | Clipboard (KDE Plasma), Mac home inside Linux, Linux files in Finder |
 | Network | `<machine>.orb.local` hostname and address |
@@ -87,7 +88,7 @@ The same from a terminal: `gnomac set immersive|keyboard|cmd-capture|dark|large-
 Home → Quick Settings → **Desktop** switches between GNOME and KDE Plasma (`gnomac setup --desktop kde` in a terminal).
 Each desktop has its own machine (`gnome` and `gnomac-kde`, or the ones you name), so switching never touches the other
 one, and Gnomac refuses to set up a machine for a second desktop: pick KDE Plasma, then click **Set Up**. The app's other features work the same: Cmd as Super, dark style, large text, the Mac's
-keyboard layout, Mac folders, camera and mic, Chrome and T3 Code, snapshots, updates, full screen, and Shut Down /
+keyboard layout, Mac folders, camera and mic, apps and imports, snapshots, updates, full screen, and Shut Down /
 Restart from Plasma's menu.
 
 Known limits on KDE Plasma:
@@ -131,7 +132,7 @@ stays on the same Fedora release).
 
 ### Import from Mac Chrome
 
-**Apps → Import from Mac Chrome** (or `gnomac chrome-import [PROFILE]`) copies a Mac Chrome profile's cookies
+**Import → Chrome Profile** (or `gnomac chrome-import [PROFILE]`) copies a Mac Chrome profile's cookies
 (signed-in sessions), saved passwords, bookmarks and history into Chrome in GNOME, so you don't sign in again.
 Quit Chrome in GNOME first; Mac Chrome can stay open. macOS first asks whether Gnomac may access data from
 other apps (or turn Gnomac on under Privacy & Security → Full Disk Access), then whether it may use Chrome's key from your

@@ -6,6 +6,7 @@ Screenshots: GNOME 51 on Fedora 45, OrbStack 2.3.0, macOS 27.
 - [GNOME on the Mac](#gnome-on-the-mac)
 - [Home](#home)
 - [Apps](#apps)
+- [Import](#import)
 - [Permissions](#permissions)
 - [Sharing](#sharing)
 - [Network](#network)
@@ -50,12 +51,26 @@ the main button sets up or launches the chosen desktop. See
 
 ![Apps page](screenshots/settings-apps.png)
 
-Optional installs and imports from the Mac:
-- **Google Chrome** (Google's arm64 build, updated by dnf) and **T3 Code** (official AppImage, checksum-verified).
-- **Import from Mac Chrome**: logins, passwords, bookmarks and history. macOS asks you to allow Gnomac to read
-  Chrome's data (Full Disk Access) the first time.
-- **Import from Mac T3**, **SSH keys and config** (links `~/.ssh`), **GitHub CLI** (installs `gh` with your sign-in).
-- Everything else: GNOME Software inside GNOME (Flathub and Fedora), no password needed.
+One click installs an app in Linux; its row shows how it goes, then **✓ Installed** and a **Remove…** button (the app's data stays
+in Linux). Before Linux is set up, the page is a list of choices for the setup.
+- **Google Chrome**: Google's arm64 build, updated with the system.
+- **Telegram**: Telegram Desktop from Flathub. Sign in by scanning the code with your phone; it can't take over the Mac app's sign-in.
+  If it says it works in Screen Reader mode, click Disable: Telegram misreads Fedora 45 there.
+- **WhatsApp**: there is no WhatsApp for Linux, only other people's apps around its website. This is WhatsApp Web itself, in a
+  Chrome window of its own, so it brings Chrome along. Sign in by scanning the code; removing Chrome removes it too.
+- **T3 Code**: the official AppImage, checksum-verified.
+- Everything else: Software in GNOME or Discover in KDE Plasma (Flathub and Fedora), no password needed.
+
+## Import
+
+![Import page](screenshots/settings-import.png)
+
+What you use on this Mac, brought into Linux. Nothing on the Mac changes.
+- **Chrome Profile**: sign-ins, passwords, bookmarks and history. macOS asks you to allow Gnomac to read Chrome's data (Full Disk
+  Access) the first time.
+- **T3 Code Settings**: from the T3 web app in Mac Chrome.
+- **SSH Keys and Hosts**: links to the Mac's `~/.ssh`.
+- **GitHub Sign-In**: installs `gh` in Linux, signed in as on the Mac.
 
 ## Permissions
 

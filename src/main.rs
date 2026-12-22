@@ -19,11 +19,12 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   version                   Gnomac's version
   status                    OrbStack, machine, setup and window state
   setup [--desktop gnome|kde] [--extras a,b]
-                            create the machine if needed and provision it (extras: chrome, t3code).
+                            create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code).
                             --desktop switches to that desktop and its own machine (gnome / gnomac-kde)
   open | close              open / close the desktop's window
   update                    snapshot, then update Fedora packages and Flatpak apps (same Fedora release)
   fullscreen                switch the desktop's window in or out of macOS full screen (Control-Option-Command-F)
+  install APP | remove APP  one of those apps, in Linux
   start | stop              start / stop the machine
   chrome-import [PROFILE]   copy a Mac Chrome profile's logins, bookmarks and history into Linux Chrome
   t3-import                 copy the T3 web app's preferences (labs, threads, ...) into T3 Code in Linux
@@ -92,6 +93,11 @@ fn cli(args: &[String]) -> Result<(), String> {
             }
             println!("[{:>4.0}s] setup complete", t0.elapsed().as_secs_f64());
         }
+        [what @ ("install" | "remove"), id] if provision::EXTRAS.iter().any(|e| e.0 == *id) => app::set_extra(&orb()?, id, *what == "install", &mut |ev| {
+            if let provision::Event::Line(l) = ev {
+                app::log(l)
+            }
+        })?,
         ["open"] => say(app::open_window(&orb()?, &cfg)?),
         ["close"] => app::close_window(&orb()?, &cfg)?,
         // For the e2e tests (scripts/e2e-clip.sh): the app's clipboard bridge without the app, on a private pasteboard

@@ -74,6 +74,27 @@ pub fn launch_button(st: &Status) -> (&'static str, &'static str) {
     }
 }
 
+pub fn apps_hint(d: Desktop, before_setup: bool) -> String {
+    if before_setup { "Choose now: they are installed when Linux is set up.".into() } else { format!("One click installs them in your {} machine.", d.name()) }
+}
+
+pub fn import_hint(d: Desktop, before_setup: bool) -> String {
+    if before_setup {
+        "Set up Linux first: click Launch on Home. Then bring over what you use on this Mac.".into()
+    } else {
+        format!("Bring what you use on this Mac into your {} machine. Nothing on the Mac changes.", d.name())
+    }
+}
+
+pub fn app_text(id: &str) -> &'static str {
+    match id {
+        "chrome" => "Google's own browser. Works with the Mac's camera.",
+        "telegram" => "Telegram Desktop. Sign in by scanning a code with your phone.",
+        "whatsapp" => "WhatsApp Web in its own window. Comes with Google Chrome.",
+        _ => "Coding agents in one window. Updates itself.",
+    }
+}
+
 pub fn machine_text(st: &Status, name: &str) -> String {
     match &st.machine {
         Some(m) => {

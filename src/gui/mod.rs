@@ -32,9 +32,11 @@ struct Shared {
     busy: Option<String>,
     progress: Option<f64>,
     message: String,
+    /// the row (act tag) the message is about, on the Apps and Import pages. 0: none
+    row: isize,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new() });
+static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0 });
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Gnomac's window is on screen (set by the UI tick): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -64,6 +66,11 @@ use app::log;
 
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
 fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
+    work_in(0, what, f);
+}
+
+/// The same for a row of the Apps or Import page, which shows how it goes and how it went.
+fn work_in(row: isize, what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
     let started = shared(|s| {
         if let Some(b) = &s.busy {
             s.message = format!("Still busy: {b}. Try again when it finishes."); // the click is dropped, say why
@@ -71,6 +78,7 @@ fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static)
         }
         s.busy = Some(what.to_string());
         s.message = format!("{what}…");
+        s.row = row;
         true
     });
     if !started {
@@ -230,6 +238,9 @@ mod lbl {
     pub const CAMERA: isize = 13;
     pub const MIC: isize = 14;
     pub const CLIPBOARD: isize = 15;
+    pub const APPS: isize = 16;
+    pub const IMPORT: isize = 17;
+    pub const DONE: isize = 1000; // + act tag: what stands before a row's button
 }
 
 /// (title, SF Symbol, tile color)
@@ -237,6 +248,7 @@ type Page = (&'static str, &'static str, fn() -> Retained<NSColor>);
 const PAGES: &[Page] = &[
     ("Home", "house.fill", NSColor::systemBlueColor),
     ("Apps", "square.grid.2x2.fill", NSColor::systemOrangeColor),
+    ("Import", "square.and.arrow.down.fill", NSColor::systemIndigoColor),
     ("Permissions", "hand.raised.fill", NSColor::systemBlueColor),
     ("Sharing", "folder.fill", NSColor::systemTealColor),
     ("Network", "network", NSColor::systemBlueColor),
@@ -245,7 +257,7 @@ const PAGES: &[Page] = &[
 ];
 
 const W: f64 = 960.0;
-const H: f64 = 680.0;
+const H: f64 = 710.0;
 const SIDEBAR: f64 = 240.0;
 const CARD: f64 = 640.0;
 
@@ -259,6 +271,8 @@ struct Ui {
     labels: Vec<(isize, Retained<NSTextField>)>,
     switches: Vec<(isize, Retained<NSSwitch>)>,
     buttons: Vec<(isize, Retained<NSButton>)>,
+    /// turning while their row's work runs, in place of its button
+    spinners: Vec<(isize, Retained<NSProgressIndicator>)>,
     menu: Vec<(isize, Retained<NSMenuItem>)>,
     launch: Option<Retained<NSButton>>,
     bar: Option<Retained<NSProgressIndicator>>,

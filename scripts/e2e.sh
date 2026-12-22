@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=108; else M=${1:-gnomac-e2e}; LEAST=69; fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=113; else M=${1:-gnomac-e2e}; LEAST=74; fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
@@ -21,6 +21,17 @@ echo "== 3b. close + reopen (session must really stop)"; t "$BIN" close; sleep 2
 sky_is light light
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
 echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi
+echo "== 4c. the Apps page's installs and removals"
+t "$BIN" install telegram; ok "Telegram is installed" guest 'flatpak info --user org.telegram.desktop >/dev/null 2>&1'
+t "$BIN" install whatsapp; ok "WhatsApp has a launcher and its icon" guest 'desktop-file-validate ~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop && [ -f ~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg ]'
+runs_both() { # 10 s in the desktop; Chrome with a profile of its own, without its first-start questions
+  guest "$([ "$GNOMAC_DESKTOP" = kde ] || echo 'export WAYLAND_DISPLAY=gnome-wl;') flatpak run org.telegram.desktop >/dev/null 2>&1 &
+    google-chrome-stable --user-data-dir=/tmp/e2e-wa --no-first-run --app=https://web.whatsapp.com/ >/dev/null 2>&1 &
+    sleep 10; pgrep -x Telegram >/dev/null && pgrep -f e2e-wa.*type=renderer >/dev/null; r=\$?; flatpak kill org.telegram.desktop; pkill -f user-data-dir=/tmp/e2e-wa; sleep 1; rm -rf /tmp/e2e-wa; exit \$r"
+}
+ok "both start in the desktop" runs_both
+t "$BIN" remove chrome; ok "removing Chrome takes WhatsApp along, not Telegram" guest '! rpm -q google-chrome-stable >/dev/null && ! ls ~/.local/share/applications | grep -q chrome && flatpak info --user org.telegram.desktop >/dev/null 2>&1'
+t "$BIN" remove telegram; ok "Telegram is gone, its data stays" guest '! flatpak info --user org.telegram.desktop >/dev/null 2>&1 && [ -d ~/.var/app/org.telegram.desktop ]'
 echo "== 5. machine restart: the desktop autostarts"; B=$(boot_id); t $ORB restart "$M"
 ok "machine really restarted" within 60 rebooted_since "$B"; ok "window back by itself" within 180 opened
 MDK=/opt/gnomac/mdk; mutter() { guest "rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit"; }

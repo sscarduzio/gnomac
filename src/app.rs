@@ -173,6 +173,15 @@ impl Config {
     }
     /// Change the saved settings: read again right before writing (the app and `gnomac set` both write them), and
     /// written atomically (the app's poller reads them every few seconds). Returns the settings now in force.
+    /// Want an optional app or not, with what must come or go with it.
+    pub fn choose_extra(&mut self, id: &str, install: bool) {
+        for e in provision::along_with(id, install) {
+            self.extras.retain(|x| x != e);
+            if install {
+                self.extras.push(e.into());
+            }
+        }
+    }
     pub fn update(change: impl FnOnce(&mut Config)) -> Result<Config, String> {
         Self::update_file(&Self::path(), &Overrides::from_env(), change)
     }
@@ -444,6 +453,21 @@ fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> 
     let done = provision::run(o, machine, cfg.desktop, &mac_home(), &cfg.extras, on)?;
     apply_prefs(o, cfg, "")?;
     Ok(done)
+}
+
+/// Install or remove one of the optional apps, and remember the choice: a machine not set up yet follows it at setup.
+pub fn set_extra(o: &Orb, id: &str, install: bool, on: &mut dyn FnMut(provision::Event)) -> Result<(), String> {
+    let cfg = Config::update(|c| c.choose_extra(id, install))?;
+    let m = cfg.machine();
+    let Some(there) = o.machine(m)? else { return Ok(()) };
+    let _held = lock_setup(m)?;
+    if !there.running() {
+        o.run(&["start", m])?;
+    }
+    if !provision::recorded(o, m, cfg.desktop, &[], orb::SLOW)?.installed {
+        return Ok(());
+    }
+    provision::set_extra(o, m, cfg.desktop, &mac_home(), id, install, on)
 }
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
@@ -812,6 +836,19 @@ mod tests {
         let text = String::from_utf8_lossy(&out.stdout);
         assert!(out.status.success() && text.contains("dnf upgrade") && text.contains("GNOMAC_FLATPAK_FAILED"), "{text}");
         assert!(!text.contains("GNOMAC_SHELL_CHANGED"));
+    }
+
+    #[test]
+    fn whatsapp_brings_chrome_and_goes_with_it() {
+        let mut c = Config::default();
+        c.choose_extra("whatsapp", true);
+        assert_eq!(c.extras, ["chrome", "whatsapp"]);
+        c.choose_extra("telegram", true);
+        c.choose_extra("whatsapp", false);
+        assert_eq!(c.extras, ["chrome", "telegram"]);
+        c.choose_extra("whatsapp", true);
+        c.choose_extra("chrome", false);
+        assert_eq!(c.extras, ["telegram"]);
     }
 
     #[test]

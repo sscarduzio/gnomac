@@ -59,15 +59,21 @@ pub(super) fn style(v: &NSView, fill: &NSColor, radius: f64, border: bool) {
 }
 
 /// Colored rounded square with a white SF Symbol, like System Settings.
-pub(super) fn tile(mtm: MainThreadMarker, sym: &str, color: &NSColor, side: f64) -> Retained<NSImageView> {
+pub(super) fn tile(mtm: MainThreadMarker, sym: &str, color: &NSColor, side: f64) -> Retained<NSView> {
     let iv = NSImageView::new(mtm);
     if let Some(img) = symbol(sym, side * 0.5) {
         iv.setImage(Some(&img));
     }
     iv.setContentTintColor(Some(&NSColor::whiteColor()));
-    size(&iv, Some(side), Some(side));
-    style(&iv, color, side * 0.24, false);
-    iv
+    // the square is a view of its own: an image view grows by the symbol's own margins
+    let t = NSView::new(mtm);
+    t.addSubview(&iv);
+    iv.setTranslatesAutoresizingMaskIntoConstraints(false);
+    iv.centerXAnchor().constraintEqualToAnchor(&t.centerXAnchor()).setActive(true);
+    iv.centerYAnchor().constraintEqualToAnchor(&t.centerYAnchor()).setActive(true);
+    size(&t, Some(side), Some(side));
+    style(&t, color, side * 0.24, false);
+    t
 }
 
 pub(super) fn card(mtm: MainThreadMarker, rows: &[Retained<NSView>]) -> Retained<NSStackView> {
@@ -123,7 +129,8 @@ impl Builder<'_> {
         let mtm = self.mtm;
         let t = label(mtm, title, 14.0, false, None);
         let s = label(mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
-        s.setPreferredMaxLayoutWidth(CARD - 250.0);
+        let narrow = control.as_ref().is_some_and(|c| c.downcast_ref::<NSSwitch>().is_none());
+        s.setPreferredMaxLayoutWidth(CARD - if narrow { 250.0 } else { 165.0 });
         match sub.into() {
             Sub::Fixed(text) => s.setStringValue(&ns(&text)),
             Sub::Live(key) => self.ui.labels.push((key, s.clone())),
@@ -138,6 +145,8 @@ impl Builder<'_> {
         let r = hstack(mtm, &v, 14.0);
         r.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 16.0, bottom: 12.0, right: 16.0 });
         size(&r, Some(CARD), None);
+        // a stack doesn't grow for its texts by itself: two lines would touch the separators
+        r.heightAnchor().constraintGreaterThanOrEqualToAnchor_constant(&texts.heightAnchor(), 24.0).setActive(true);
         r.into_super()
     }
 
@@ -213,7 +222,7 @@ impl Builder<'_> {
                 "rectangle.stack.fill",
                 NSColor::systemIndigoColor(),
                 "Desktop",
-                "GNOME or KDE Plasma. Each has its own machine: switching keeps the other one as it is.",
+                "Each has a machine of its own: switching keeps the other as it is.",
                 Some(view(&desktops)),
             ),
             self.switch_row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "The desktop and its apps use the dark style.", pref("dark")),
@@ -222,58 +231,60 @@ impl Builder<'_> {
         vec![self.hero(), section(self.mtm, "Quick Settings"), view(&card(self.mtm, &quick))]
     }
 
+    /// A row whose button starts work that the row itself then shows: a spinner in place of the button, and the text.
+    fn work_row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, button: &str, tag: isize) -> Retained<NSView> {
+        let spinner = NSProgressIndicator::new(self.mtm);
+        spinner.setStyle(NSProgressIndicatorStyle::Spinning);
+        spinner.setControlSize(NSControlSize::Small);
+        spinner.setHidden(true);
+        self.ui.spinners.push((tag, spinner.clone()));
+        let state = label(self.mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
+        self.ui.labels.push((lbl::DONE + tag, state.clone()));
+        let control = hstack(self.mtm, &[&spinner, &state, &self.button(button, tag)], 10.0);
+        self.row(sym, color, title, tag, Some(view(&control)))
+    }
+
+    /// The line under a page's title: what the page is for.
+    fn hint(&mut self, key: isize) -> Retained<NSView> {
+        let l = label(self.mtm, "", 13.0, false, Some(NSColor::secondaryLabelColor()));
+        l.setPreferredMaxLayoutWidth(CARD - 8.0);
+        self.ui.labels.push((key, l.clone()));
+        let s = hstack(self.mtm, &[&l], 0.0);
+        s.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 0.0 });
+        size(&s, None, Some(18.0));
+        s.into_super()
+    }
+
+    /// Apps to install in Linux, nothing else: what comes from the Mac is on Import.
     fn apps(&mut self) -> Views {
-        let mut rows = vec![];
-        for (i, (id, name)) in EXTRAS.iter().enumerate() {
-            let tag = act::EXTRA + i as isize;
-            if *id == "chrome" {
-                let sub = "Google's official arm64 build, kept up to date by dnf. GPU-accelerated; sees the Mac camera through the bridge.";
-                rows.push(self.switch_row("globe", NSColor::systemOrangeColor(), name, sub, tag));
-                rows.push(self.button_row(
-                    "key.fill",
-                    NSColor::systemYellowColor(),
-                    "Import from Mac Chrome",
-                    "Your Mac Chrome logins, saved passwords, bookmarks and history, so you don't sign in again in Linux.",
-                    "Import…",
-                    act::CHROME_IMPORT,
-                ));
-            } else {
-                let sub = "The official arm64 AppImage, checksum-verified. Updates itself.";
-                rows.push(self.switch_row("chevron.left.forwardslash.chevron.right", NSColor::systemGreenColor(), name, sub, tag));
-                rows.push(self.button_row(
-                    "slider.horizontal.3",
-                    NSColor::systemPurpleColor(),
-                    "Import from Mac T3",
-                    "Your T3 web app preferences: labs, threads, composer, sidebar, fonts.",
-                    "Import…",
-                    act::T3_IMPORT,
-                ));
-            }
-        }
-        rows.push(self.button_row(
-            "key.horizontal.fill",
-            NSColor::systemGrayColor(),
-            "SSH keys and config",
-            "Links your Mac's ~/.ssh into Linux: same keys and hosts, always current. Optional.",
-            "Import",
-            act::SSH_IMPORT,
-        ));
-        rows.push(self.button_row(
-            "terminal.fill",
-            NSColor::systemIndigoColor(),
-            "GitHub CLI",
-            "Installs gh in Linux with your Mac settings and github.com sign-in. Optional.",
-            "Import…",
-            act::GH_IMPORT,
-        ));
-        rows.push(self.row(
-            "bag.fill",
-            NSColor::systemBlueColor(),
-            "Everything else",
-            "Install from Software or Discover inside Linux (Flathub and Fedora). No password needed. Turning an app off here does not uninstall it.",
-            None,
-        ));
-        vec![view(&card(self.mtm, &rows))]
+        let hint = self.hint(lbl::APPS);
+        let rows: Vec<_> = EXTRAS
+            .iter()
+            .enumerate()
+            .map(|(i, (id, name))| {
+                let (sym, color) = match *id {
+                    "chrome" => ("globe", NSColor::systemOrangeColor()),
+                    "telegram" => ("paperplane.fill", NSColor::systemBlueColor()),
+                    "whatsapp" => ("message.fill", NSColor::systemGreenColor()),
+                    _ => ("chevron.left.forwardslash.chevron.right", NSColor::systemPurpleColor()),
+                };
+                self.work_row(sym, color, name, "Install", act::EXTRA + i as isize)
+            })
+            .collect();
+        let more = "Thousands more are in Linux's own app store: Software in GNOME, Discover in KDE Plasma. Neither asks for a password.";
+        vec![hint, view(&card(self.mtm, &rows)), note(self.mtm, more)]
+    }
+
+    /// What can come from the Mac into Linux.
+    fn import(&mut self) -> Views {
+        let hint = self.hint(lbl::IMPORT);
+        let rows = [
+            self.work_row("globe", NSColor::systemOrangeColor(), "Chrome Profile", "Import…", act::CHROME_IMPORT),
+            self.work_row("chevron.left.forwardslash.chevron.right", NSColor::systemPurpleColor(), "T3 Code Settings", "Import…", act::T3_IMPORT),
+            self.work_row("key.horizontal.fill", NSColor::systemGrayColor(), "SSH Keys and Hosts", "Link", act::SSH_IMPORT),
+            self.work_row("terminal.fill", NSColor::blackColor(), "GitHub Sign-In", "Import…", act::GH_IMPORT),
+        ];
+        vec![hint, view(&card(self.mtm, &rows))]
     }
 
     fn permissions(&mut self) -> Views {
@@ -390,7 +401,7 @@ impl Builder<'_> {
         let content = NSView::new(mtm);
         content.setFrame(NSRect::new(NSPoint::new(SIDEBAR, 0.0), NSSize::new(W - SIDEBAR, H)));
         // in the order of PAGES
-        for page in [self.home(), self.apps(), self.permissions(), self.sharing(), self.network(), self.machine(), self.startup()] {
+        for page in [self.home(), self.apps(), self.import(), self.permissions(), self.sharing(), self.network(), self.machine(), self.startup()] {
             let p = NSStackView::new(mtm);
             p.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             p.setAlignment(NSLayoutAttribute::Leading);
@@ -507,6 +518,15 @@ fn section(mtm: MainThreadMarker, title: &str) -> Retained<NSView> {
     let l = label(mtm, title, 15.0, true, None);
     let s = hstack(mtm, &[&l], 0.0);
     s.setEdgeInsets(NSEdgeInsets { top: 14.0, left: 4.0, bottom: 0.0, right: 0.0 });
+    s.into_super()
+}
+
+/// Small print under a card.
+fn note(mtm: MainThreadMarker, text: &str) -> Retained<NSView> {
+    let l = label(mtm, text, 12.0, false, Some(NSColor::secondaryLabelColor()));
+    l.setPreferredMaxLayoutWidth(CARD - 32.0);
+    let s = hstack(mtm, &[&l], 0.0);
+    s.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 16.0, bottom: 0.0, right: 16.0 });
     s.into_super()
 }
 

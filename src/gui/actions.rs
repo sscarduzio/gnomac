@@ -91,8 +91,8 @@ impl Controller {
             act::REPAIR => work("Checking the setup", repair),
             act::UPDATE => with_orb("Updating the system", Box::new(update_system)),
             act::CHROME_IMPORT | act::SSH_IMPORT | act::GH_IMPORT | act::T3_IMPORT => {
-                if let Some((what, f)) = import(mtm, tag) {
-                    with_orb(what, f);
+                if let (Some(o), Some((what, f))) = (st.orb(), import(mtm, tag)) {
+                    work_in(tag, what, move || f(&o, &c));
                 }
             }
             act::FULLSCREEN if !ax::trusted() => ask_accessibility(mtm, name),
@@ -156,7 +156,7 @@ impl Controller {
             act::SHOW_WINDOW => self.show(),
             t => {
                 if let Some(p) = usize::try_from(t - act::EXTRA).ok().and_then(|i| EXTRAS.get(i)) {
-                    toggle_extra(p.0, st.machine.is_some());
+                    set_extra(mtm, t, p, &st, &c);
                 } else if let Some(p) = usize::try_from(t - act::PREF).ok().and_then(|i| app::PREFS.get(i)) {
                     toggle_pref(p, st.running());
                 }
@@ -250,6 +250,17 @@ impl View {
     fn idle(&self) -> bool {
         !self.busy && !self.st.locked
     }
+    /// Is this extra on the machine? A stopped machine can't be asked, one not set up has none: then, is it chosen?
+    fn has(&self, id: &str) -> bool {
+        match &self.st.setup {
+            Some(r) if r.installed => r.extras.contains(&id),
+            _ => self.c.extras.iter().any(|e| e == id),
+        }
+    }
+    /// No Linux yet: apps are chosen now and installed at setup.
+    fn before_setup(&self) -> bool {
+        self.st.orb.is_some() && !self.st.unknown() && (self.st.machine.is_none() || self.st.setup.as_ref().is_some_and(|r| !r.installed))
+    }
     /// can this button or menu item be used now?
     fn enabled(&self, k: isize) -> bool {
         let (st, act) = (&self.st, self.ready() && self.idle());
@@ -261,6 +272,10 @@ impl View {
             act::CLOSE | act::FULLSCREEN => act && st.open(),
             act::REPAIR => act && !st.unknown(),
             act::DOWNLOAD => self.update.is_some(),
+            act::CHROME_IMPORT => act && !self.before_setup() && self.has("chrome"),
+            act::T3_IMPORT => act && !self.before_setup() && self.has("t3code"),
+            act::SSH_IMPORT | act::GH_IMPORT => act && !self.before_setup(),
+            k if k >= act::EXTRA => self.idle() && (act || self.before_setup()),
             act::CAMERA | act::MIC => act && st.running() && st.setup.as_ref().is_some_and(|r| r.installed),
             _ => act && st.machine.is_some(),
         }
@@ -271,7 +286,6 @@ impl View {
             act::LOGIN => self.st.login_item,
             act::CAMERA => self.c.camera,
             act::MIC => self.c.mic,
-            k if k >= act::EXTRA => EXTRAS.get((k - act::EXTRA) as usize).is_some_and(|(id, _)| self.c.extras.iter().any(|e| e == id)),
             k if k >= act::PREF => app::PREFS.get((k - act::PREF) as usize).is_some_and(|p| self.c.get(p.key)),
             _ => false,
         }
@@ -279,7 +293,30 @@ impl View {
     fn label(&self, k: isize) -> Option<String> {
         let (st, c) = (&self.st, &self.c);
         let update = self.update.as_deref();
+        let (row, message) = shared(|s| (s.row, s.message.clone()));
+        if k == row && !message.is_empty() {
+            return Some(message);
+        }
         Some(match k {
+            lbl::APPS => text::apps_hint(c.desktop, self.before_setup()),
+            lbl::IMPORT => text::import_hint(c.desktop, self.before_setup()),
+            act::CHROME_IMPORT | act::T3_IMPORT if !self.before_setup() && !self.enabled(k) && self.idle() && self.ready() => {
+                format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
+            }
+            act::CHROME_IMPORT => "Your sign-ins, saved passwords, bookmarks and history.".into(),
+            act::T3_IMPORT => "Labs, threads, composer, sidebar and fonts, from the T3 web app.".into(),
+            act::SSH_IMPORT => "The Mac's own ~/.ssh, linked: always the same in both.".into(),
+            act::GH_IMPORT => "The GitHub CLI (gh) in Linux, signed in as you are on the Mac.".into(),
+            k if k >= lbl::DONE + act::EXTRA => match EXTRAS.get((k - lbl::DONE - act::EXTRA) as usize) {
+                _ if k - lbl::DONE == row && self.busy => String::new(), // the spinner's place
+                Some((id, _)) if self.has(id) => if self.before_setup() { "✓ Will be installed" } else { "✓ Installed" }.into(),
+                _ => String::new(),
+            },
+            k if k >= lbl::DONE => return None,
+            k if k >= act::EXTRA => {
+                let id = EXTRAS[(k - act::EXTRA) as usize].0;
+                text::app_text(id).into()
+            }
             lbl::STATUS => {
                 let message = shared(|s| s.message.clone());
                 if !message.is_empty() && (self.busy || message.starts_with('⚠')) { message } else { text::status_text(st, c.desktop) }
@@ -333,6 +370,14 @@ impl Ui {
             bar.setHidden(progress.is_none());
             bar.setDoubleValue(progress.unwrap_or(0.0) * 100.0);
         }
+        let row = shared(|s| if s.busy.is_some() { s.row } else { 0 });
+        for (k, s) in &self.spinners {
+            let on = *k == row;
+            if s.isHidden() == on {
+                s.setHidden(!on);
+                unsafe { if on { s.startAnimation(None) } else { s.stopAnimation(None) } };
+            }
+        }
         for (k, sw) in &self.switches {
             sw.setState(state(v.on(*k)));
             sw.setEnabled(match *k {
@@ -346,6 +391,14 @@ impl Ui {
             match *k {
                 act::START_STOP => b.setTitle(&ns(if v.st.running() { "Stop" } else { "Start" })),
                 act::CLOSE => b.setTitle(&ns(&format!("Close {name}"))),
+                k if k >= act::EXTRA => {
+                    let has = v.has(EXTRAS[(k - act::EXTRA) as usize].0);
+                    b.setTitle(&ns(match (has, v.before_setup()) {
+                        (false, _) => "Install",
+                        (true, true) => "Cancel",
+                        (true, false) => "Remove…",
+                    }));
+                }
                 _ => {}
             }
             b.setEnabled(v.enabled(*k));
@@ -398,17 +451,30 @@ fn toggle_pref(p: &'static app::Pref, running: bool) {
     REFRESH.store(true, Ordering::SeqCst);
 }
 
-fn toggle_extra(id: &'static str, exists: bool) {
-    let Some(c) = save(|c| match c.extras.iter().position(|e| e == id) {
-        Some(i) => drop(c.extras.remove(i)),
-        None => c.extras.push(id.into()),
-    }) else {
+/// An app's button: install it, or remove it after asking.
+fn set_extra(mtm: MainThreadMarker, tag: isize, (id, name): &'static (&'static str, &'static str), st: &Status, c: &Config) {
+    let v = View { st: st.clone(), c: c.clone(), busy: false, update: None };
+    let install = !v.has(id);
+    if v.before_setup() {
+        shared(|s| s.row = 0);
+        save(|c| c.choose_extra(id, install));
         return;
-    };
-    if exists && c.extras.iter().any(|e| e == id) {
-        work("Installing", repair);
     }
-    REFRESH.store(true, Ordering::SeqCst);
+    if !install {
+        let with = if *id == "chrome" && v.has("whatsapp") { " WhatsApp runs in Chrome and is removed with it." } else { "" };
+        let text = format!("Its data stays in Linux, sign-ins included, and is there again if you reinstall it.{with}");
+        if !confirm(mtm, &format!("Remove {name} from Linux?"), &text, "Remove") {
+            return;
+        }
+    }
+    work_in(tag, &format!("{} {name}", if install { "Installing" } else { "Removing" }), move || {
+        app::set_extra(&orb::require()?, id, install, &mut |ev| {
+            if let provision::Event::Line(l) = ev {
+                log(l)
+            }
+        })
+        .map(|_| String::new())
+    });
 }
 
 fn update_system(o: &orb::Orb, c: &Config) -> Result<String, String> {
