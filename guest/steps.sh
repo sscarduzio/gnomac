@@ -29,8 +29,10 @@ same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots
 userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
 
-# Some packages come from a single host (openh264): one refused download must not end a whole setup
-dnf_install() { for i in 1 2 3; do sudo -n dnf install -y -q "$@" && return; sleep $((i * 5)); done; return 1; }
+# Some packages come from a single host (openh264): one refused download, or a moment
+# without network, must not end a whole setup
+retry() { for i in 1 2 3; do "$@" && return; sleep $((i * 5)); done; return 1; }
+dnf_install() { retry sudo -n dnf install -y -q "$@"; }
 
 check_desktop() { rpm -q $DESKTOP_PKGS >/dev/null; }
 apply_desktop() { dnf_install $DESKTOP_PKGS; }
@@ -80,7 +82,8 @@ check_flatpak() {
   done
 }
 apply_flatpak() {
-  flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
+  # not asked for again when it is there: --if-not-exists downloads the file all the same
+  grep -qx flathub <<<"$(flatpak remotes --user --columns=name)" || retry flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
   BRANCHES="$FP_BRANCHES" bash $D/flatpak-venus.sh
 }
 
