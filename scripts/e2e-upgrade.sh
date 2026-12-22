@@ -47,4 +47,4 @@ O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "one never touched by this version is refused too" grep -q 'needs a machine of its own' <<<"$O"
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
 rm -rf "$H"
-finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 50 || echo 48)"
+finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 50 || echo 49)"

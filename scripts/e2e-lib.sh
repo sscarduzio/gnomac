@@ -30,7 +30,7 @@ plasma() { guest "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown
 gset() { guest "GIO_USE_VFS=local dbus-run-session gsettings $*"; }
 looks() {
   if [ "$GNOMAC_DESKTOP" = kde ]; then guest 'case $(kreadconfig6 --group General --key ColorScheme) in BreezeDark) echo dark;; *) echo light;; esac; kreadconfig6 --group General --key font | cut -d, -f2'
-  else gset get org.gnome.desktop.interface color-scheme | sed "s/.*dark.*/dark/; s/'default'/light/"; gset get org.gnome.desktop.interface text-scaling-factor | cut -c1-4; fi | xargs
+  else gset get org.gnome.desktop.interface color-scheme | sed "s/.*dark.*/dark/; s/'default'/light/"; gset get org.gnome.desktop.interface text-scaling-factor | awk "{print \$1 + 0}"; fi | xargs
 }
 linux_text() { # what a user does in the desktop's own settings
   if [ "$GNOMAC_DESKTOP" = kde ]; then guest "kwriteconfig6 --group General --key font 'Noto Sans,$1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1'"
