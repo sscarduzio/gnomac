@@ -440,9 +440,10 @@ impl Builder<'_> {
         log.setBordered(false);
         log.setContentTintColor(Some(&NSColor::secondaryLabelColor()));
         let footer = vstack(mtm, &[&version, &log], 2.0);
-        footer.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 12.0, bottom: 0.0, right: 0.0 });
-        side.addView_inGravity(&footer, NSStackViewGravity::Bottom);
+        // a place of its own: as the stack's bottom view it sometimes ended up right under the pages
+        footer.setFrame(NSRect::new(NSPoint::new(28.0, 20.0), NSSize::new(SIDEBAR - 40.0, 40.0)));
         sidebar.addSubview(&side);
+        sidebar.addSubview(&footer);
         sidebar
     }
 
