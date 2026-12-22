@@ -13,7 +13,7 @@ use objc2_app_kit::*;
 use objc2_foundation::*;
 use std::cell::RefCell;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::Duration;
 
 mod actions;
@@ -150,7 +150,7 @@ fn set_up(o: &orb::Orb, c: &Config) -> Result<(bool, String), String> {
         provision::Event::Line(l) => log(l),
     })?;
     shared(|s| s.progress = None);
-    Ok((done.reopen, done.warning.map(|w| format!("⚠️ {w}")).unwrap_or_default()))
+    Ok((done.reopen, done.warnings.iter().map(|w| format!("⚠️ {w}")).collect::<Vec<_>>().join(" ")))
 }
 
 /// Open the desktop, first setting it up if it never was, or if its viewer must be rebuilt. Steps that are only out of
@@ -184,6 +184,26 @@ fn repair() -> Result<String, String> {
 /// Is this day ("MMDD") one of those with the Christmas logo?
 fn christmas(day: &str) -> bool {
     ("1220"..="1227").contains(&day)
+}
+
+/// Another logo than the one shown (Christmas's or not)? Unknown days change nothing.
+fn logo_change(shown: bool, day: &str) -> Option<bool> {
+    (!day.is_empty() && christmas(day) != shown).then_some(!shown)
+}
+
+/// The Dock's icon while the app runs, and Home's picture. Gnomac may run for weeks: `tick` looks again now and then.
+fn show_logo(mtm: MainThreadMarker, picture: Option<&NSImageView>) {
+    static CHRISTMAS: AtomicBool = AtomicBool::new(false);
+    let ns_app = NSApplication::sharedApplication(mtm);
+    if let Some(on) = logo_change(CHRISTMAS.load(Ordering::SeqCst), &today()) {
+        CHRISTMAS.store(on, Ordering::SeqCst);
+        let png = on.then(|| NSData::with_bytes(include_bytes!("../../assets/logo-christmas.png")));
+        let image = png.and_then(|p| NSImage::initWithData(objc2::AnyThread::alloc(), &p));
+        unsafe { ns_app.setApplicationIconImage(image.as_deref()) }; // None: the app's own
+    }
+    if let (Some(p), Some(i)) = (picture, ns_app.applicationIconImage()) {
+        p.setImage(Some(&i.copy())); // AppKit changes its image in place: the view would not notice
+    }
 }
 
 /// The Mac's date as "MMDD" (GNOMAC_DAY: for tests and screenshots).
@@ -275,6 +295,7 @@ struct Ui {
     spinners: Vec<(isize, Retained<NSProgressIndicator>)>,
     menu: Vec<(isize, Retained<NSMenuItem>)>,
     launch: Option<Retained<NSButton>>,
+    logo: Option<Retained<NSImageView>>,
     bar: Option<Retained<NSProgressIndicator>>,
     snapshots: Option<Retained<NSPopUpButton>>,
     desktop: Option<Retained<NSPopUpButton>>,
@@ -317,6 +338,10 @@ define_class!(
             keys::tap::tick(&c, busy, log);
             crate::clip::tick(&c, st.open(), busy, log);
             self.redraw();
+            static TICKS: AtomicU32 = AtomicU32::new(0);
+            if TICKS.fetch_add(1, Ordering::SeqCst) % 1200 == 1199 {
+                show_logo(self.mtm(), self.ivars().borrow().logo.as_deref()); // every 10 minutes
+            }
             if NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
                 // not from here: the timer waits for its callback, and with it keys, clipboard and window would freeze
                 unsafe { self.performSelector_withObject_afterDelay(sel!(prompts), None, 0.0) };
@@ -433,5 +458,9 @@ mod tests {
         assert!(!super::christmas("1219") && super::christmas("1220") && super::christmas("1227") && !super::christmas("1228"));
         assert!(!super::christmas("0120") && !super::christmas(""));
         assert!(super::today().len() == 4);
+        // it comes and goes while Gnomac runs
+        let change = |shown, day| super::logo_change(shown, day);
+        assert_eq!((change(false, "1219"), change(false, "1220"), change(true, "1227"), change(true, "1228")), (None, Some(true), None, Some(false)));
+        assert_eq!((change(true, ""), change(false, "")), (None, None));
     }
 }

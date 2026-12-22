@@ -71,4 +71,4 @@ echo "== 6. Log Out"; "$BIN" open; ok "opens" opened; ok "clipboard reconnects b
 sleep 5; plasma logout; ok "window gone" within 40 closed; sleep 35; ok "stays closed, machine still runs" closed; in_state running || echo "FAIL machine $(state) after Log Out"
 ok "the app is still alive" kill -0 "$PID"
 } 2>&1 | clean | tee $OUT/app-run.txt
-finish $OUT/app-run.txt 25
+finish $OUT/app-run.txt 33

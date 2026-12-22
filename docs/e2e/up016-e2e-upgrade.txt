@@ -1,0 +1,123 @@
+== 2026-12-22 12:22:25 upgrade: gnome on 'up016-e2e'
+commit 0ffb449, Gnomac 0.2.1, binary 43439dd29b83722c, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+from Gnomac v0.1.6 (d3c4df7), binary 9718d75c807823a0; settings: machine=up016-e2e
+== 0. delete 'up016-e2e'
+  -> exit 0 in 5 s
+== 1. set up by the old Gnomac
+[   7s] 1/12 Installing GNOME desktop packages
+[ 238s] 2/12 Installing build tools
+[ 312s] 3/12 Copying setup files into the machine
+[ 313s] 4/12 Building the GPU text fix (Vulkan layer)
+[ 313s] 5/12 Building the patched GNOME window viewer
+[ 348s] 6/12 Trusting the Mac user: no Linux password prompts
+[ 348s] 7/12 Turning off NetworkManager (apps see the network as online)
+[ 348s] 8/12 Setting up Flathub with GPU drivers
+[ 350s] 9/12 GNOME settings: Option key, extension, never locks or sleeps
+[ 350s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
+[ 350s] 11/12 Files: Mac Downloads, Documents and Home
+[ 350s] 12/12 Installing the GNOME autostart unit
+[ 351s] setup complete
+PASS the machine named in the settings file
+  -> exit 0 in 4 s
+  -> exit 0 in 0 s
+PASS a text size set in Linux
+Created snapshot 'as-old'
+The machine was running, so the snapshot is crash-consistent.
+  -> exit 0 in 0 s
+== 2. upgrade while it runs, desktop open
+  -> exit 0 in 4 s
+PASS opens before any upgrade
+PASS the first open leaves Linux's settings alone
+PASS the upgrade is noticed
+[   0s] 1/13 Installing GNOME desktop packages
+[   1s] 2/13 Installing build tools
+[   1s] 3/13 Copying setup files into the machine
+[   3s] 4/13 Building the GPU text fix (Vulkan layer)
+[   3s] 5/13 Building the patched GNOME window viewer
+[  24s] 6/13 Trusting the Mac user: no Linux password prompts
+[  24s] 7/13 Turning off NetworkManager (apps see the network as online)
+[  24s] 8/13 Setting up Flathub with GPU drivers
+[  24s] 9/13 GNOME settings: Option key, extension, never locks or sleeps
+[  25s] 10/13 Gnomac's wallpaper, unless you chose one
+[  25s] 11/13 Audio: larger buffers, volume at 100%, rtkit fix
+[  25s] 12/13 Files: Mac Downloads, Documents and Home
+[  25s] 13/13 Installing the GNOME autostart unit
+[  26s] setup complete
+  -> exit 0 in 26 s
+PASS every step current
+PASS the open desktop was left open
+PASS so does the upgrade
+PASS a preference switched now is applied, alone
+  -> exit 0 in 0 s
+  -> exit 0 in 4 s
+PASS opens again
+PASS setup marked the machine's desktop: gnome
+desktop: gnome, shell pid: 8249
+PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
+PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
+PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
+PASS viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar: 0003 patch: Gnomac buttons + opaque title bar
+PASS session: settings daemons and AT-SPI registry run (custom shortcuts, media keys): started by session-manager.py
+PASS gpu: 8-bit index draws work with the uint8 layer: 0 failing draws
+PASS gpu: OrbStack's uint8 bug still there (layer still needed): 2 failing draws without the layer; 0 would mean OrbStack fixed it
+PASS power: Power Off / Restart answered (session-manager stand-in): CanShutdown -> (uint32 3,)
+PASS quiet first start: no welcome tour, no lock notice: welcome-dialog-last-shown-version set (999 by default), lock-warning-shown
+PASS power: Log Out shown: always-show-log-out
+PASS settings: Gnomac Settings launcher and Quick Settings button: launcher + gnomac@gnomac enabled
+PASS sound: OrbStack card is the default sink: alsa_output.platform-orbsnd.stereo-fallback
+PASS sound: volume 100%: Volume: 1.00
+PASS sound: min quantum 2048: value:'2048'
+PASS sound: 1 s tone plays through PipeWire: pw-cat exit 0
+PASS trust: polkit allows dnf transactions without a prompt: pkcheck yes
+PASS trust: polkit allows other admin actions (timezone): pkcheck yes
+PASS trust: login keyring exists, no password: login.keyring default
+PASS trust: never locks, blanks or sleeps (locked system defaults): false/false false/false true/false uint32 0/false false/false 
+PASS updates: GNOME Software has no offline updates or upgrade banner: false/false false/false 
+PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
+PASS software: NetworkManager off: inactive
+PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 14841 ms (connected, no key) -> 323 ms (key)
+PASS keys: Option toggles the overview: OverviewActive (<false>,) -> (<true>,)
+PASS keys: overlay key is Option: Alt_L
+PASS files: Mac Home bookmark: file:///var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T/tmp.61WzhQjNrO Mac Home
+file:///Users/me Mac Home
+PASS wallpaper: Gnomac's by default, light and dark, and the user can change it: 'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true 
+PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
+PASS autostart: unit enabled + linger: enabled
+PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as me via dnf5daemon, no sudo
+PASS crashes: a crash would be noticed: our own test crash
+PASS crashes: none this boot: none
+e2e-verify: 0 check(s) failed
+  -> exit 0 (checks)
+PASS the upgraded wallpaper is on screen (target/e2e/shots/up016-e2e-upgraded.png)
+== 3. upgrade while it is stopped
+  -> exit 0 in 9 s
+PASS back to the old one, stopped
+PASS with a wallpaper of the user's own
+  -> exit 0 in 8 s
+PASS stopped again
+[   0s] 1/13 Installing GNOME desktop packages
+[   1s] 2/13 Installing build tools
+[   2s] 3/13 Copying setup files into the machine
+[   3s] 4/13 Building the GPU text fix (Vulkan layer)
+[   3s] 5/13 Building the patched GNOME window viewer
+[  25s] 6/13 Trusting the Mac user: no Linux password prompts
+[  25s] 7/13 Turning off NetworkManager (apps see the network as online)
+[  25s] 8/13 Setting up Flathub with GPU drivers
+[  25s] 9/13 GNOME settings: Option key, extension, never locks or sleeps
+[  26s] 10/13 Gnomac's wallpaper, unless you chose one
+[  26s] 11/13 Audio: larger buffers, volume at 100%, rtkit fix
+[  26s] 12/13 Files: Mac Downloads, Documents and Home
+[  26s] 13/13 Installing the GNOME autostart unit
+[  27s] setup complete
+  -> exit 0 in 26 s
+PASS every step current
+  -> exit 0 in 0 s
+PASS opens
+PASS Linux's settings are as they were
+PASS and the wallpaper
+== 4. other desktop
+PASS an upgraded machine is refused for the other desktop
+  -> exit 0 in 5 s
+PASS one never touched by this version is refused too
+== summary: 54 passed, 0 failed, 0 skipped (log: target/e2e/up016-e2e-upgrade.txt)

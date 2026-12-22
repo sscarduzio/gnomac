@@ -6,7 +6,7 @@ machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 | Script | What it proves |
 |---|---|
 | `scripts/e2e.sh [machine]` | **Deletes the machine**, then: setup from zero and again, open, close, every check inside the machine, clipboard both ways, restart, `gnomac update`, that a stopped machine is never started by looking, and that the other desktop is refused. `GNOMAC_DESKTOP=kde` for KDE Plasma, which adds Restart, Log Out, and Shut Down through Plasma's own dialog |
-| `scripts/e2e-upgrade.sh <old tag> <machine>` | A machine set up by an older Gnomac: noticed, upgraded while running and while stopped, every check inside afterwards, settings made in Linux kept |
+| `scripts/e2e-upgrade.sh <old tag> <machine>` | A machine set up by an older Gnomac: noticed, upgraded while running and while stopped, every check inside afterwards, settings made in Linux kept, one switched while it was stopped applied, and still opening after an update that failed |
 | `scripts/e2e-app.sh <GNOME machine> <KDE machine>` | The real app with two running machines: keys, clipboard, camera and microphone follow the selected one; the clipboard is read only with Linux in front; Plasma's Shut Down with the app hidden stays shut down; Log Out |
 
 Each ends with a count and exits non-zero when a check failed **or fewer checks ran than a complete run has**. Logs go to
@@ -26,10 +26,12 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 
 | Run | Passed | Failed | Skipped |
 |---|---|---|---|
-| GNOME from zero ([log](e2e/gnomac-e2e-run.txt)) | 48 | 0 | 1 screenshot |
-| KDE Plasma from zero ([log](e2e/gnomac-kde-e2e-run.txt)) | 93 | 0 | 1 screenshot |
-| Upgrade from 0.1.6 ([log](e2e/gnomac-e2e-old-upgrade.txt)) | 43 | 0 | 0 |
-| The app with two machines ([log](e2e/app-run.txt)) | 28 | 0 | keys following the front window (no Accessibility permission) |
+| GNOME from zero ([log](e2e/gnomac-e2e-run.txt)) | 76 | 0 | 0 |
+| KDE Plasma from zero ([log](e2e/gnomac-kde-e2e-run.txt)) | 115 | 0 | 0 |
+| GNOME, upgrade from 0.1.6 ([log](e2e/up016-e2e-upgrade.txt)) | 60 | 0 | 0 |
+| GNOME, upgrade from 0.2.0 ([log](e2e/up020-e2e-upgrade.txt)) | 60 | 0 | 0 |
+| KDE Plasma, upgrade from 0.2.0 ([log](e2e/up020kde-e2e-upgrade.txt)) | 72 | 0 | 0 |
+| The app with two machines ([log](e2e/app-run.txt)) | 33 | 0 | 0 |
 
 ## Not covered
 - Chrome, T3 Code and GitHub imports need real accounts and Keychain prompts: tested by hand with a throwaway profile.

@@ -71,6 +71,7 @@ fn cli(args: &[String]) -> Result<(), String> {
                     _ => return Err(USAGE.into()),
                 }
             }
+            let asked = extras.clone().unwrap_or_default();
             if !rest.is_empty() {
                 cfg = Config::update(|c| {
                     desktop.into_iter().for_each(|d| c.set_desktop(d));
@@ -88,8 +89,14 @@ fn cli(args: &[String]) -> Result<(), String> {
                 provision::Event::Line(l) => app::log(l),
             });
             app::log(&format!("== setup result: {r:?}"));
-            if let Some(w) = r?.warning {
-                println!("warning: {w}");
+            r?.warnings.iter().for_each(|w| println!("warning: {w}"));
+            // a machine that was set up before goes by its own record: what is asked for now comes on top
+            for id in &asked {
+                app::set_extra(&orb()?, id, true, &mut |ev| {
+                    if let provision::Event::Line(l) = ev {
+                        app::log(l)
+                    }
+                })?;
             }
             println!("[{:>4.0}s] setup complete", t0.elapsed().as_secs_f64());
         }
@@ -162,6 +169,7 @@ fn print_status(cfg: &Config) {
     }
     if let Some(r) = &s.setup {
         println!("setup: {}/{} steps current", r.done, r.total);
+        println!("apps: {}", r.extras.join(", "));
         if let Some(d) = r.other {
             println!("setup: {}", provision::other_desktop(cfg.machine(), d, cfg.desktop));
         }

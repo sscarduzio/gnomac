@@ -1,52 +1,55 @@
-== 2026-12-22 09:04:15 Gnomac e2e: gnome on 'gnomac-e2e'
-commit b22b2d3, Gnomac 0.2.1, binary 884360d6a40a9f6a, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 2026-12-22 12:35:42 Gnomac e2e: gnome on 'gnomac-e2e'
+commit 7c0528f, Gnomac 0.2.1, binary 43439dd29b83722c, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 0. delete old 'gnomac-e2e'
+  -> exit 0 in 6 s
 == 1. setup from zero
-[   6s] 1/14 Installing GNOME desktop packages
-[ 240s] 2/14 Installing build tools
-[ 479s] 3/14 Copying setup files into the machine
-[ 479s] 4/14 Building the GPU text fix (Vulkan layer)
-[ 480s] 5/14 Building the patched GNOME window viewer
-[ 495s] 6/14 Trusting the Mac user: no Linux password prompts
-[ 496s] 7/14 Turning off NetworkManager (apps see the network as online)
-[ 496s] 8/14 Setting up Flathub with GPU drivers
-[ 496s] 9/14 GNOME settings: Option key, extension, never locks or sleeps
-[ 497s] 10/14 Audio: larger buffers, volume at 100%, rtkit fix
-[ 497s] 11/14 Files: Mac Downloads, Documents and Home
-[ 497s] 12/14 Installing the GNOME autostart unit
-[ 497s] 13/14 Installing Google Chrome
-[ 544s] 14/14 Installing T3 Code
-[ 659s] setup complete
-  -> exit 0 in 659 s
+[   6s] 1/15 Installing GNOME desktop packages
+[ 134s] 2/15 Installing build tools
+[ 173s] 3/15 Copying setup files into the machine
+[ 174s] 4/15 Building the GPU text fix (Vulkan layer)
+[ 175s] 5/15 Building the patched GNOME window viewer
+[ 195s] 6/15 Trusting the Mac user: no Linux password prompts
+[ 196s] 7/15 Turning off NetworkManager (apps see the network as online)
+[ 196s] 8/15 Setting up Flathub with GPU drivers
+[ 232s] 9/15 GNOME settings: Option key, extension, never locks or sleeps
+[ 233s] 10/15 Gnomac's wallpaper, unless you chose one
+[ 233s] 11/15 Audio: larger buffers, volume at 100%, rtkit fix
+[ 233s] 12/15 Files: Mac Downloads, Documents and Home
+[ 233s] 13/15 Installing the GNOME autostart unit
+[ 234s] 14/15 Installing Google Chrome
+[ 270s] 15/15 Installing T3 Code
+[ 370s] setup complete
+  -> exit 0 in 370 s
 == 2. setup again
-[   0s] 1/14 Installing GNOME desktop packages (done)
-[   0s] 2/14 Installing build tools (done)
-[   0s] 3/14 Copying setup files into the machine (done)
-[   0s] 4/14 Building the GPU text fix (Vulkan layer) (done)
-[   0s] 5/14 Building the patched GNOME window viewer (done)
-[   0s] 6/14 Trusting the Mac user: no Linux password prompts (done)
-[   0s] 7/14 Turning off NetworkManager (apps see the network as online) (done)
-[   0s] 8/14 Setting up Flathub with GPU drivers (done)
-[   0s] 9/14 GNOME settings: Option key, extension, never locks or sleeps (done)
-[   0s] 10/14 Audio: larger buffers, volume at 100%, rtkit fix (done)
-[   1s] 11/14 Files: Mac Downloads, Documents and Home (done)
-[   1s] 12/14 Installing the GNOME autostart unit (done)
-[   1s] 13/14 Installing Google Chrome (done)
-[   1s] 14/14 Installing T3 Code (done)
+[   0s] 1/15 Installing GNOME desktop packages (done)
+[   0s] 2/15 Installing build tools (done)
+[   0s] 3/15 Copying setup files into the machine (done)
+[   0s] 4/15 Building the GPU text fix (Vulkan layer) (done)
+[   0s] 5/15 Building the patched GNOME window viewer (done)
+[   0s] 6/15 Trusting the Mac user: no Linux password prompts (done)
+[   0s] 7/15 Turning off NetworkManager (apps see the network as online) (done)
+[   0s] 8/15 Setting up Flathub with GPU drivers (done)
+[   1s] 9/15 GNOME settings: Option key, extension, never locks or sleeps (done)
+[   1s] 10/15 Gnomac's wallpaper, unless you chose one (done)
+[   1s] 11/15 Audio: larger buffers, volume at 100%, rtkit fix (done)
+[   1s] 12/15 Files: Mac Downloads, Documents and Home (done)
+[   1s] 13/15 Installing the GNOME autostart unit (done)
+[   1s] 14/15 Installing Google Chrome (done)
+[   1s] 15/15 Installing T3 Code (done)
 [   1s] setup complete
 PASS second setup: every step already done
 == 3. open the desktop
-  -> exit 0 in 5 s
+  -> exit 0 in 4 s
 PASS window open
 == 3b. close + reopen (session must really stop)
   -> exit 0 in 0 s
 PASS window gone
   -> exit 0 in 4 s
 PASS window back
-scripts/e2e.sh: line 16: /var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T//gnomac-winid2: No such file or directory
-SKIP screenshot (window not on screen, or no permission)
+PASS the light wallpaper is on screen (target/e2e/shots/gnomac-e2e-light.png)
 == 4. checks inside the machine
 PASS setup marked the machine's desktop: gnome
-desktop: gnome, shell pid: 5706
+desktop: gnome, shell pid: 5694
 PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
 PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
 PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
@@ -70,13 +73,14 @@ PASS updates: GNOME Software has no offline updates or upgrade banner: false/fal
 PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
 PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
-PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 14346 ms (connected, no key) -> 323 ms (key)
+PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 18836 ms (connected, no key) -> 333 ms (key)
 PASS keys: Option toggles the overview: OverviewActive (<false>,) -> (<true>,)
 PASS keys: overlay key is Option: Alt_L
 PASS files: Mac Home bookmark: file:///Users/me Mac Home
+PASS wallpaper: Gnomac's by default, light and dark, and the user can change it: 'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true 
 PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
 PASS autostart: unit enabled + linger: enabled
-PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as the user via dnf5daemon, no sudo
+PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as me via dnf5daemon, no sudo
 PASS crashes: a crash would be noticed: our own test crash
 PASS crashes: none this boot: none
 e2e-verify: 0 check(s) failed
@@ -84,36 +88,148 @@ e2e-verify: 0 check(s) failed
 == 4b. clipboard, both ways
 PASS clipboard: Mac -> GNOME, Unicode
 PASS clipboard: GNOME -> Mac, Unicode (wl-copy doesn't empty the Mac's clipboard)
+== 4c. the Apps page's installs and removals
+  -> exit 0 in 165 s
+PASS Telegram is installed
+  -> exit 0 in 0 s
+PASS WhatsApp has a launcher and its icon
+PASS both start in the desktop
+  -> exit 0 in 2 s
+PASS removing Chrome takes WhatsApp along, not Telegram
+  -> exit 0 in 0 s
+PASS Telegram is gone, its data stays
 == 5. machine restart: the desktop autostarts
   -> exit 0 in 8 s
 PASS machine really restarted
 PASS window back by itself
-== 6. update: a snapshot, then Fedora, Flatpak and setup
-13/14 Installing Google Chrome (done)
+== 5b. an update whose new window viewer does not build
+[ 1/12] Verify package files            100% | 294.0   B/s |   5.0   B |  00m00s
+[ 2/12] Prepare transaction             100% |  80.0   B/s |  10.0   B |  00m00s
+[ 3/12] Downgrading gnome-shell-common- 100% |   2.0 MiB/s |  16.7 KiB |  00m00s
+[ 4/12] Downgrading mutter-common-0:51. 100% |   6.0 MiB/s |  37.1 KiB |  00m00s
+[ 5/12] Downgrading mutter-0:51.0-1.fc4 100% | 150.9 MiB/s |   9.4 MiB |  00m00s
+[ 6/12] Downgrading mutter-devkit-0:51. 100% |  39.7 MiB/s | 284.6 KiB |  00m00s
+[ 7/12] Downgrading gnome-shell-0:51.0- 100% | 171.3 MiB/s |  15.8 MiB |  00m00s
+[ 8/12] Removing gnome-shell-0:51.2-1.f 100% |   7.5 KiB/s | 201.0   B |  00m00s
+[ 9/12] Removing mutter-devkit-0:51.2-1 100% |   1.6 KiB/s |   8.0   B |  00m00s
+[10/12] Removing gnome-shell-common-0:5 100% |  55.0   B/s |   1.0   B |  00m00s
+[11/12] Removing mutter-0:51.2-1.fc45.a 100% |   7.3 KiB/s | 156.0   B |  00m00s
+[12/12] Removing mutter-common-0:51.2-1 100% |   9.0   B/s |   9.0   B |  00m01s
+ Replacing:          5 packages
+ Downgrading:        5 packages
+
+[  20s] setup complete
+  -> exit 0 in 20 s
 14/14 Installing T3 Code (done)
-Updated.
-  -> exit 0 in 117 s
+Updated. GNOME itself was left at its version: Gnomac can't build its window viewer for the new one yet (details in the log). The next update tries again.
+PASS update says GNOME was left as it is
+PASS mutter was not moved
+  -> exit 0 in 0 s
+  -> exit 0 in 4 s
+PASS GNOME still opens
+== 5c. Fedora moves mutter by itself, and the viewer does not build
+Package                         Arch    Version       Repository      Size
+Upgrading:
+ gnome-shell                    aarch64 0:51.2-1.fc45 updates     15.9 MiB
+   replacing gnome-shell        aarch64 0:51.0-1.fc45 fedora      15.7 MiB
+ gnome-shell-common             noarch  0:51.2-1.fc45 updates     16.4 KiB
+   replacing gnome-shell-common noarch  0:51.0-1.fc45 fedora      16.4 KiB
+ mutter                         aarch64 0:51.2-1.fc45 updates      9.3 MiB
+   replacing mutter             aarch64 0:51.0-1.fc45 fedora       9.3 MiB
+ mutter-common                  noarch  0:51.2-1.fc45 updates     35.5 KiB
+   replacing mutter-common      noarch  0:51.0-1.fc45 fedora      35.5 KiB
+ mutter-devkit                  aarch64 0:51.2-1.fc45 updates    283.1 KiB
+   replacing mutter-devkit      aarch64 0:51.0-1.fc45 fedora     283.0 KiB
+
+Transaction Summary:
+ Upgrading:          5 packages
+ Replacing:          5 packages
+
+[ 1/12] Verify package files            100% | 416.0   B/s |   5.0   B |  00m00s
+[ 2/12] Prepare transaction             100% | 117.0   B/s |  10.0   B |  00m00s
+[ 3/12] Upgrading mutter-common-0:51.2- 100% |   4.0 MiB/s |  37.1 KiB |  00m00s
+[ 4/12] Upgrading mutter-0:51.2-1.fc45. 100% | 199.1 MiB/s |   9.4 MiB |  00m00s
+[ 5/12] Upgrading gnome-shell-common-0: 100% |   3.3 MiB/s |  16.7 KiB |  00m00s
+[ 6/12] Upgrading gnome-shell-0:51.2-1. 100% | 260.9 MiB/s |  15.9 MiB |  00m00s
+[ 7/12] Upgrading mutter-devkit-0:51.2- 100% |  16.3 MiB/s | 284.5 KiB |  00m00s
+[ 8/12] Removing gnome-shell-0:51.0-1.f 100% |  10.2 KiB/s | 199.0   B |  00m00s
+[ 9/12] Removing mutter-devkit-0:51.0-1 100% |   2.9 KiB/s |   9.0   B |  00m00s
+[10/12] Removing gnome-shell-common-0:5 100% |  83.0   B/s |   1.0   B |  00m00s
+[11/12] Removing mutter-0:51.0-1.fc45.a 100% |   8.9 KiB/s | 155.0   B |  00m00s
+[12/12] Removing mutter-common-0:51.0-1 100% |  22.0   B/s |   9.0   B |  00m00s
+error: Building the patched GNOME window viewer: script failed
+Everything else is set up, but GNOME can't open without its window viewer: Repair tries again.
+PASS setup says so
+PASS a later step ran
+[ 163s] setup complete
+  -> exit 0 in 162 s
+  -> exit 0 in 1 s
+PASS opens once it builds
+[ 1/12] Verify package files            100% | 416.0   B/s |   5.0   B |  00m00s
+[ 2/12] Prepare transaction             100% | 117.0   B/s |  10.0   B |  00m00s
+[ 3/12] Downgrading gnome-shell-common- 100% |   1.6 MiB/s |  16.7 KiB |  00m00s
+[ 4/12] Downgrading mutter-common-0:51. 100% |   6.0 MiB/s |  37.1 KiB |  00m00s
+[ 5/12] Downgrading mutter-0:51.0-1.fc4 100% | 146.1 MiB/s |   9.4 MiB |  00m00s
+[ 6/12] Downgrading mutter-devkit-0:51. 100% |  46.3 MiB/s | 284.6 KiB |  00m00s
+[ 7/12] Downgrading gnome-shell-0:51.0- 100% | 204.7 MiB/s |  15.8 MiB |  00m00s
+[ 8/12] Removing gnome-shell-0:51.2-1.f 100% |   8.5 KiB/s | 201.0   B |  00m00s
+[ 9/12] Removing mutter-devkit-0:51.2-1 100% |   1.6 KiB/s |   8.0   B |  00m00s
+[10/12] Removing gnome-shell-common-0:5 100% |  71.0   B/s |   1.0   B |  00m00s
+[11/12] Removing mutter-0:51.2-1.fc45.a 100% |   9.0 KiB/s | 156.0   B |  00m00s
+[12/12] Removing mutter-common-0:51.2-1 100% |   8.0   B/s |   9.0   B |  00m01s
+ Replacing:          5 packages
+ Downgrading:        5 packages
+
+[  35s] setup complete
+  -> exit 0 in 35 s
+== 6. update: a snapshot, then Fedora, Flatpak and setup
+13/14 Installing the GNOME autostart unit (done)
+14/14 Installing T3 Code (done)
+Updated. Close and reopen the desktop to use what changed.
+  -> exit 0 in 194 s
 PASS the new snapshot and one older one are kept
+PASS mutter is the newest again
   -> exit 0 in 0 s
   -> exit 0 in 4 s
 PASS the updated desktop opens
+== 6b. what is changed inside Linux stays
+PASS the dark wallpaper is on screen (target/e2e/shots/gnomac-e2e-dark.png)
+PASS a wallpaper of the user's own
+  -> exit 0 in 0 s
+PASS closed
+  -> exit 0 in 4 s
+PASS a text size set in Linux survives closing and opening
+PASS and the wallpaper
+PASS the own wallpaper is on screen (target/e2e/shots/gnomac-e2e-own.png)
+  -> exit 0 in 1 s
+PASS Repair leaves the wallpaper alone
 == 7. a stopped machine is left alone
   -> exit 0 in 8 s
 PASS stopped
   -> exit 0 in 0 s
 PASS status says stopped, no window
 PASS close, set and status didn't start it
+== 7b. a preference changed while it was stopped, and the desktop starts with the machine
+Failed to connect to user scope bus via local transport: No such file or directory
+Failed to connect to user scope bus via local transport: No such file or directory
+PASS the desktop starts by itself
+  -> exit 0 in 2 s
+PASS opens
+PASS dark is applied, the text size left alone
+PASS and back, live
+  -> exit 0 in 8 s
+PASS stopped again
   -> exit 0 in 4 s
 PASS open starts it
 == 8. the other desktop's setup is refused
 PASS setup refuses this machine for the other desktop
 == last. status
 orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
-machine: gnomac-e2e running (fedora 45, GNOME), 3.4 GiB on disk
+machine: gnomac-e2e running (fedora 45, GNOME), 5.6 GiB on disk
 setup: 14/14 steps current
 window: true
 camera bridge: false
 mic bridge: false (setting; the Gnomac app does the capture)
-snapshot: pre-update-20200102-000000 (2026-12-22 08:16 UTC)
-snapshot: pre-update-20261222-091615 (2026-12-22 08:16 UTC)
-== summary: 48 passed, 0 failed, 1 skipped (log: target/e2e/gnomac-e2e-run.txt)
+snapshot: pre-update-20200102-000000 (2026-12-22 12:36 UTC)
+snapshot: pre-update-20261222-133622 (2026-12-22 12:36 UTC)
+== summary: 74 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-e2e-run.txt)

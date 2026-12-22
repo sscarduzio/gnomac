@@ -1,37 +1,39 @@
-== 2026-12-22 09:04:15 Gnomac e2e: kde on 'gnomac-kde-e2e'
-commit b22b2d3, Gnomac 0.2.1, binary 884360d6a40a9f6a, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 2026-12-22 12:11:14 Gnomac e2e: kde on 'gnomac-kde-e2e'
+commit 9d2fb20, Gnomac 0.2.1, binary 43439dd29b83722c, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
 == 0. delete old 'gnomac-kde-e2e'
-  -> exit 0 in 5 s
+  -> exit 0 in 0 s
 == 1. setup from zero
-[   5s] 1/13 Installing KDE Plasma desktop packages
-[ 332s] 2/13 Copying setup files into the machine
-[ 333s] 3/13 Building the GPU text fix (Vulkan layer)
-[ 333s] 4/13 Building the key helper (Cmd as Super)
-[ 333s] 5/13 Trusting the Mac user: no Linux password prompts
-[ 333s] 6/13 Turning off NetworkManager (apps see the network as online)
-[ 334s] 7/13 Setting up Flathub with GPU drivers
-[ 334s] 8/13 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine
-[ 334s] 9/13 Audio: larger buffers, volume at 100%, rtkit fix
-[ 335s] 10/13 Files: Mac Downloads, Documents and Home
-[ 335s] 11/13 Installing the KDE Plasma autostart unit
-[ 335s] 12/13 Installing Google Chrome
-[ 365s] 13/13 Installing T3 Code
-[ 396s] setup complete
-  -> exit 0 in 397 s
+[   9s] 1/14 Installing KDE Plasma desktop packages
+[ 628s] 2/14 Copying setup files into the machine
+[ 629s] 3/14 Building the GPU text fix (Vulkan layer)
+[ 629s] 4/14 Building the key helper (Cmd as Super)
+[ 629s] 5/14 Trusting the Mac user: no Linux password prompts
+[ 630s] 6/14 Turning off NetworkManager (apps see the network as online)
+[ 630s] 7/14 Setting up Flathub with GPU drivers
+[ 631s] 8/14 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine
+[ 631s] 9/14 Gnomac's wallpaper, unless you chose one
+[ 632s] 10/14 Audio: larger buffers, volume at 100%, rtkit fix
+[ 632s] 11/14 Files: Mac Downloads, Documents and Home
+[ 632s] 12/14 Installing the KDE Plasma autostart unit
+[ 632s] 13/14 Installing Google Chrome
+[ 671s] 14/14 Installing T3 Code
+[ 786s] setup complete
+  -> exit 0 in 787 s
 == 2. setup again
-[   0s] 1/13 Installing KDE Plasma desktop packages (done)
-[   0s] 2/13 Copying setup files into the machine (done)
-[   0s] 3/13 Building the GPU text fix (Vulkan layer) (done)
-[   0s] 4/13 Building the key helper (Cmd as Super) (done)
-[   0s] 5/13 Trusting the Mac user: no Linux password prompts (done)
-[   0s] 6/13 Turning off NetworkManager (apps see the network as online) (done)
-[   0s] 7/13 Setting up Flathub with GPU drivers (done)
-[   0s] 8/13 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine (done)
-[   1s] 9/13 Audio: larger buffers, volume at 100%, rtkit fix (done)
-[   1s] 10/13 Files: Mac Downloads, Documents and Home (done)
-[   1s] 11/13 Installing the KDE Plasma autostart unit (done)
-[   1s] 12/13 Installing Google Chrome (done)
-[   1s] 13/13 Installing T3 Code (done)
+[   0s] 1/14 Installing KDE Plasma desktop packages (done)
+[   0s] 2/14 Copying setup files into the machine (done)
+[   0s] 3/14 Building the GPU text fix (Vulkan layer) (done)
+[   0s] 4/14 Building the key helper (Cmd as Super) (done)
+[   0s] 5/14 Trusting the Mac user: no Linux password prompts (done)
+[   0s] 6/14 Turning off NetworkManager (apps see the network as online) (done)
+[   0s] 7/14 Setting up Flathub with GPU drivers (done)
+[   1s] 8/14 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine (done)
+[   1s] 9/14 Gnomac's wallpaper, unless you chose one (done)
+[   1s] 10/14 Audio: larger buffers, volume at 100%, rtkit fix (done)
+[   1s] 11/14 Files: Mac Downloads, Documents and Home (done)
+[   1s] 12/14 Installing the KDE Plasma autostart unit (done)
+[   1s] 13/14 Installing Google Chrome (done)
+[   1s] 14/14 Installing T3 Code (done)
 [   1s] setup complete
 PASS second setup: every step already done
 == 3. open the desktop
@@ -42,11 +44,10 @@ PASS window open
 PASS window gone
   -> exit 0 in 2 s
 PASS window back
-scripts/e2e.sh: line 16: /var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T//gnomac-winid2: No such file or directory
-SKIP screenshot (window not on screen, or no permission)
+PASS the light wallpaper is on screen (target/e2e/shots/gnomac-kde-e2e-light.png)
 == 4. checks inside the machine
 PASS setup marked the machine's desktop: kde
-desktop: kde, shell pid: 5229
+desktop: kde, shell pid: 5856
 PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
 PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
 PASS gpu: 8-bit index draws work with the uint8 layer: 0 failing draws
@@ -60,6 +61,8 @@ PASS trust: login keyring exists, no password: login.keyring default
 PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
 PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS kwin: the layer that keeps red and blue apart is loaded: mapped
+PASS wallpaper: Gnomac's by default: file:///usr/share/wallpapers/Gnomac/
 PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
 PASS autostart: unit enabled + linger: enabled
 PASS kwin: composites on the GPU: zink Vulkan 1.4(Virtio-GPU Venus (OrbStack GPU) (MESA_VENUS))
@@ -93,14 +96,14 @@ PASS keys: same keys after switching to US, live: -> 'yhA'
 PASS prefs: back to light and normal text: v u 2
 PASS keys: a tap of Option opens the launcher: KEY_LEFTALT
 PASS keys: a tap of Cmd (Super) opens the launcher: KEY_LEFTMETA
-PASS keys: Super+E opens Dolphin: dolphin pid 6278
+PASS keys: Super+E opens Dolphin: dolphin pid 6956
 PASS clipboard: wl-copy / wl-paste inside Plasma: round trip
 PASS bridges: a wrong token is refused: camera and mic ports
 PASS bridges: camera frames reach a PipeWire app: white frames, mean luma 251
 PASS bridges: mic sound reaches an app: 440 Hz tone, rms 8485
-PASS flatpak: an app renders with the Venus driver: /usr/lib/aarch64-linux-gnu/GL/host/lib/libvulkan_virtio.so /dev/dri/renderD128  pid 6653
-PASS chrome: opens, GPU process on Venus, no keyring dialog: Chrome/159.0.8154.112 gpu pid 6767
-PASS smooth: apps animate at the display's full rate: 49 fps on a 48 Hz display
+PASS flatpak: an app renders with the Venus driver: /usr/lib/aarch64-linux-gnu/GL/host/lib/libvulkan_virtio.so /dev/dri/renderD128  pid 7484
+PASS chrome: opens, GPU process on Venus, no keyring dialog: Chrome/159.0.8154.112 gpu pid 7600
+PASS smooth: apps animate at the display's full rate: 48 fps on a 48 Hz display
 PASS crashes: a crash would be noticed: our own test crash
 PASS crashes: none this boot: none
 e2e-verify: 0 check(s) failed
@@ -129,25 +132,57 @@ PASS clipboard: an older Mac copy doesn't replace a newer one in Plasma
 PASS clipboard: a later copy on the Mac does
 PASS clipboard: the service's log is there
 PASS clipboard: nothing copied shows up in the logs
+== 4c. the Apps page's installs and removals
+  -> exit 0 in 45 s
+PASS Telegram is installed
+  -> exit 0 in 0 s
+PASS WhatsApp has a launcher and its icon
+PASS both start in the desktop
+  -> exit 0 in 2 s
+PASS removing Chrome takes WhatsApp along, not Telegram
+  -> exit 0 in 0 s
+PASS Telegram is gone, its data stays
 == 5. machine restart: the desktop autostarts
-  -> exit 0 in 6 s
+  -> exit 0 in 5 s
 PASS machine really restarted
 PASS window back by itself
 == 6. update: a snapshot, then Fedora, Flatpak and setup
-12/13 Installing Google Chrome (done)
+12/13 Installing the KDE Plasma autostart unit (done)
 13/13 Installing T3 Code (done)
 Updated. Close and reopen the desktop to use what changed.
-  -> exit 0 in 99 s
+  -> exit 0 in 177 s
 PASS the new snapshot and one older one are kept
-  -> exit 0 in 15 s
+  -> exit 0 in 16 s
   -> exit 0 in 2 s
 PASS the updated desktop opens
+== 6b. what is changed inside Linux stays
+PASS the dark wallpaper is on screen (target/e2e/shots/gnomac-kde-e2e-dark.png)
+Successfully set the wallpaper for all desktops to the image /home/me/mine.svg
+PASS a wallpaper of the user's own
+  -> exit 0 in 15 s
+PASS closed
+  -> exit 0 in 2 s
+PASS a text size set in Linux survives closing and opening
+PASS and the wallpaper
+PASS the own wallpaper is on screen (target/e2e/shots/gnomac-kde-e2e-own.png)
+  -> exit 0 in 2 s
+PASS Repair leaves the wallpaper alone
 == 7. a stopped machine is left alone
   -> exit 0 in 8 s
 PASS stopped
   -> exit 0 in 0 s
 PASS status says stopped, no window
 PASS close, set and status didn't start it
+== 7b. a preference changed while it was stopped, and the desktop starts with the machine
+Failed to connect to user scope bus via local transport: No such file or directory
+Failed to connect to user scope bus via local transport: No such file or directory
+PASS the desktop starts by itself
+  -> exit 0 in 1 s
+PASS opens
+PASS dark is applied, the text size left alone
+PASS and back, live
+  -> exit 0 in 8 s
+PASS stopped again
   -> exit 0 in 2 s
 PASS open starts it
 == 8. the other desktop's setup is refused
@@ -166,10 +201,10 @@ PASS Shut Down: machine stopped
 PASS Shut Down: still stopped 20 s later
 == last. status
 orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
-machine: gnomac-kde-e2e stopped (fedora 45, KDE Plasma), 6.7 GiB on disk
+machine: gnomac-kde-e2e stopped (fedora 45, KDE Plasma), 6.3 GiB on disk
 window: false
 camera bridge: false
 mic bridge: false (setting; the Gnomac app does the capture)
-snapshot: pre-update-20200102-000000 (2026-12-22 08:17 UTC)
-snapshot: pre-update-20261222-091739 (2026-12-22 08:17 UTC)
-== summary: 93 passed, 0 failed, 1 skipped (log: target/e2e/gnomac-kde-e2e-run.txt)
+snapshot: pre-update-20200102-000000 (2026-12-22 11:34 UTC)
+snapshot: pre-update-20261222-123429 (2026-12-22 11:34 UTC)
+== summary: 113 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-kde-e2e-run.txt)

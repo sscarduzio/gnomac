@@ -180,9 +180,8 @@ impl Builder<'_> {
     fn hero(&mut self) -> Retained<NSView> {
         let mtm = self.mtm;
         let icon = NSImageView::new(mtm);
-        if let Some(img) = NSApplication::sharedApplication(mtm).applicationIconImage() {
-            icon.setImage(Some(&img));
-        }
+        show_logo(mtm, Some(&icon));
+        self.ui.logo = Some(icon.clone());
         size(&icon, Some(150.0), Some(150.0));
         let title = label(mtm, "Gnomac", 34.0, true, None);
         let status = label(mtm, "", 15.0, false, Some(NSColor::secondaryLabelColor()));
@@ -579,11 +578,6 @@ pub fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let ns_app = NSApplication::sharedApplication(mtm);
     ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
-    if christmas(&today()) {
-        // the Dock's icon while the app runs, and Home's picture
-        let png = NSData::with_bytes(include_bytes!("../../assets/logo-christmas.png"));
-        unsafe { ns_app.setApplicationIconImage(NSImage::initWithData(objc2::AnyThread::alloc(), &png).as_deref()) };
-    }
     let window = window(mtm);
     let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };

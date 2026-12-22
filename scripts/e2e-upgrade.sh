@@ -37,8 +37,9 @@ is "the first open leaves Linux's settings alone" "light $SIZE" "$(looks)"
 ok "the upgrade is noticed" not current
 t "$BIN" setup; ok "every step current" current; ok "the open desktop was left open" opened
 is "so does the upgrade" "light $SIZE" "$(looks)"
-"$BIN" set dark on; is "a preference switched now is applied, alone" "dark $SIZE" "$(looks)"; "$BIN" set dark off
-t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; checks; sky_is light upgraded
+t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; sky_is light first   # before anything is switched
+"$BIN" set dark on; is "a preference switched now is applied, alone" "dark $SIZE" "$(looks)"; "$BIN" set dark off; sleep 3
+checks; sky_is light upgraded
 echo "== 3. upgrade while it is stopped"; t "$BIN" restore as-old; ok "back to the old one, stopped" within 30 in_state stopped
 $ORB start "$M"; within 60 opened; sleep 5; pick_wallpaper; ok "with a wallpaper of the user's own" picked; sleep 3; t "$BIN" stop; ok "stopped again" within 30 in_state stopped
 t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"; ok "and the wallpaper" picked
@@ -47,6 +48,14 @@ ok "an upgraded machine is refused for the other desktop" grep -q 'needs a machi
 t "$BIN" restore as-old; $ORB start "$M"
 O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "one never touched by this version is refused too" grep -q 'needs a machine of its own' <<<"$O"
+echo "== 5. a preference switched while it is stopped, before this Gnomac first opens it"; t "$BIN" restore as-old; "$BIN" set dark on
+t "$BIN" open; ok "opens" opened; is "it is applied, the text size left alone" "dark $SIZE" "$(looks)"
+if [ "$GNOMAC_DESKTOP" = gnome ]; then
+  echo "== 6. the upgrade put off, then an update that fails half way"; guest 'sudo -n mv /usr/bin/dnf /usr/bin/dnf.off'
+  O=$("$BIN" update 2>&1); ok "the update fails and names its snapshot" grep -q 'was saved as snapshot' <<<"$O"
+  guest 'sudo -n mv /usr/bin/dnf.off /usr/bin/dnf'; t "$BIN" close; guest 'rm -f $XDG_RUNTIME_DIR/gnomac-session.log'; t "$BIN" open; ok "opens all the same" opened
+  ok "and on the GPU" guest '[ -s $XDG_RUNTIME_DIR/gnomac-session.log ] && ! grep -q "software GL" $XDG_RUNTIME_DIR/gnomac-session.log'
+fi
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
 rm -rf "$H"
-finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 69 || echo 54)"
+finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 72 || echo 60)"

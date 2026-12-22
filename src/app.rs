@@ -15,6 +15,7 @@ pub struct Config {
     pub desktop: Desktop,
     /// each desktop's machine, in the order of provision::DESKTOPS (`machine()` is the current one's)
     pub machines: [String; 2],
+    /// the optional apps for machines not set up yet (a set-up machine's own record says what it has)
     pub extras: Vec<String>,
     /// The desktop opens full screen (macOS full screen of OrbStack's window)
     pub immersive: bool,
@@ -35,6 +36,9 @@ pub struct Config {
     pub clipboard: bool,
     /// once a day, ask GitHub whether a newer Gnomac exists
     pub update_check: bool,
+    /// The in-guest preferences (keys) the user has switched, ever: a machine without a record gets these, and keeps
+    /// its own for the rest (guest/pref.sh)
+    pub switched: Vec<&'static str>,
 }
 
 impl Default for Config {
@@ -54,6 +58,7 @@ impl Default for Config {
             mic: false,
             clipboard: true,
             update_check: true,
+            switched: vec![],
         }
     }
 }
@@ -128,6 +133,7 @@ impl Config {
                 "machine" if valid_machine_name(v) => current = Some(v),
                 "desktop" => c.desktop = Desktop::parse(v).unwrap_or(Desktop::Gnome),
                 "extras" => c.extras = v.split(',').map(str::trim).filter(|e| provision::EXTRAS.iter().any(|(id, _)| id == e)).map(String::from).collect(),
+                "switched" => c.switched = PREFS.iter().map(|p| p.key).filter(|k| v.split(',').any(|s| s.trim() == *k)).collect(),
                 _ => {
                     if let Some(d) = k.strip_prefix("machine.").and_then(Desktop::parse).filter(|_| valid_machine_name(v)) {
                         c.machines[d as usize] = v.into();
@@ -142,6 +148,7 @@ impl Config {
         let mut t = format!("desktop={}\nmachine={}\n", self.desktop.id(), self.machine());
         provision::DESKTOPS.iter().for_each(|d| t += &format!("machine.{}={}\n", d.id(), self.machines[*d as usize]));
         t += &format!("extras={}\n", self.extras.join(","));
+        t += &format!("switched={}\n", self.switched.join(","));
         PREFS.iter().for_each(|p| t += &format!("{}={}\n", p.key, u8::from(self.get(p.key))));
         t
     }
@@ -171,8 +178,6 @@ impl Config {
     pub fn load() -> Config {
         Overrides::from_env().over(Self::read(&Self::path()))
     }
-    /// Change the saved settings: read again right before writing (the app and `gnomac set` both write them), and
-    /// written atomically (the app's poller reads them every few seconds). Returns the settings now in force.
     /// Want an optional app or not, with what must come or go with it.
     pub fn choose_extra(&mut self, id: &str, install: bool) {
         for e in provision::along_with(id, install) {
@@ -182,6 +187,8 @@ impl Config {
             }
         }
     }
+    /// Change the saved settings: read again right before writing (the app and `gnomac set` both write them), and
+    /// written atomically (the app's poller reads them every few seconds). Returns the settings now in force.
     pub fn update(change: impl FnOnce(&mut Config)) -> Result<Config, String> {
         Self::update_file(&Self::path(), &Overrides::from_env(), change)
     }
@@ -192,6 +199,9 @@ impl Config {
         let disk = Self::read(path);
         let mut c = env.over(disk.clone());
         change(&mut c);
+        let new = PREFS.iter().filter(|p| p.in_guest && c.get(p.key) != disk.get(p.key) && !c.switched.contains(&p.key)).map(|p| p.key);
+        let new: Vec<_> = new.collect();
+        c.switched.extend(new);
         let text = env.without(c.clone(), disk).to_text();
         let tmp = path.with_extension(format!("tmp{}", std::process::id()));
         std::fs::write(&tmp, text).and_then(|_| std::fs::rename(&tmp, path)).map_err(|e| format!("settings not saved: {e}"))?;
@@ -235,12 +245,13 @@ fn prefs_script(cfg: &Config, now: &str) -> String {
     let b = |x: bool| if x { "1" } else { "0" };
     let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
     format!(
-        "P_FULLSCREEN={} P_DARK={} P_XKB={} P_LARGE_TEXT={} P_AUTOSTART={} P_NOW={now}\n{}\n{}",
+        "P_FULLSCREEN={} P_DARK={} P_XKB={} P_LARGE_TEXT={} P_AUTOSTART={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
         b(cfg.immersive && cfg.desktop.fills_screen_itself(ax::trusted())),
         b(cfg.dark),
         provision::shq(xkb),
         b(cfg.large_text),
         b(cfg.autostart),
+        provision::shq(&cfg.switched.join(" ")),
         provision::asset("pref.sh"),
         provision::asset(cfg.desktop.prefs())
     )
@@ -459,19 +470,20 @@ fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> 
     Ok(done)
 }
 
-/// Install or remove one of the optional apps, and remember the choice: a machine not set up yet follows it at setup.
+/// Install or remove one of the optional apps. For a machine not set up yet it is a choice, followed at setup.
 pub fn set_extra(o: &Orb, id: &str, install: bool, on: &mut dyn FnMut(provision::Event)) -> Result<(), String> {
-    let cfg = Config::update(|c| c.choose_extra(id, install))?;
+    let cfg = Config::load();
     let m = cfg.machine();
-    let Some(there) = o.machine(m)? else { return Ok(()) };
-    let _held = lock_setup(m)?;
-    if !there.running() {
-        o.run(&["start", m])?;
+    if let Some(there) = o.machine(m)? {
+        let _held = lock_setup(m)?;
+        if !there.running() {
+            o.run(&["start", m])?;
+        }
+        if provision::recorded(o, m, cfg.desktop, &[], orb::SLOW)?.installed {
+            return provision::set_extra(o, m, cfg.desktop, &mac_home(), id, install, on);
+        }
     }
-    if !provision::recorded(o, m, cfg.desktop, &[], orb::SLOW)?.installed {
-        return Ok(());
-    }
-    provision::set_extra(o, m, cfg.desktop, &mac_home(), id, install, on)
+    Config::update(|c| c.choose_extra(id, install)).map(drop)
 }
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
@@ -614,7 +626,7 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
                 .into(),
         );
     }
-    note.extend(done.warning);
+    note.extend(done.warnings);
     if (done.reopen || out.contains("GNOMAC_SHELL_CHANGED")) && matches!(find_window(o, cfg), Ok(Some(_))) {
         note.push("Close and reopen the desktop to use what changed.".into());
     }
@@ -882,12 +894,17 @@ mod tests {
 
     /// Runs the preference script as a machine would, with stubs that note what gets changed. Returns those lines.
     fn apply_in(home: &Path, cfg: &Config, now: &str) -> String {
-        let stubs = "pgrep() { false; }; dbus-send() { :; }; kreadconfig6() { :; }; dbus-run-session() { echo \"SET $*\"; }
-            kwriteconfig6() { echo \"SET $*\"; }; plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x
+        run_prefs(home, &prefs_script(cfg, now), "default")
+    }
+
+    /// `panel`: the Plasma style in the machine's settings
+    fn run_prefs(home: &Path, script: &str, panel: &str) -> String {
+        let stubs = "pgrep() { false; }; dbus-send() { :; }; kreadconfig6() { case $* in *plasmarc*) echo $PANEL;; esac; }
+            dbus-run-session() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
+            plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x
             systemctl() { [ \"$2\" = is-active ] && [ \"$4\" = gnomac-session ]; }\n";
         let mut c = Command::new("/bin/bash");
-        let script = format!("exec 2>&1; {stubs}{}", prefs_script(cfg, now));
-        let out = c.arg("-c").arg(script).env("HOME", home).output().unwrap();
+        let out = c.arg("-c").arg(format!("exec 2>&1; {stubs}{script}")).env("HOME", home).env("PANEL", panel).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
     }
 
@@ -914,6 +931,12 @@ mod tests {
             std::fs::write(&record, "").unwrap();
             let out = apply_in(&home, &c, "");
             assert!(out.contains(dark) && out.contains(text), "{out}");
+            // no record, but switched in Gnomac while the machine was stopped: that one is applied, the rest stays
+            std::fs::remove_file(&record).unwrap();
+            c.switched = vec!["dark"];
+            let out = apply_in(&home, &c, "");
+            assert!(out.contains(dark) && !out.contains(text), "{out}");
+            assert!(!apply_in(&home, &c, "").contains("SET"));
             // Immersive needs a restart of the open session: said once, not done
             c.immersive = true;
             assert_eq!(apply_in(&home, &c, "").contains("GNOMAC_REOPEN"), desktop.fills_screen_itself(ax::trusted()));
@@ -923,12 +946,40 @@ mod tests {
     }
 
     #[test]
+    fn a_keyboard_layout_gnomac_does_not_know_changes_nothing() {
+        for (desktop, set) in [(Desktop::Gnome, "input-sources"), (Desktop::Kde, "LayoutList")] {
+            let home = std::env::temp_dir().join(format!("gnomac-keys-{}-{}", desktop.id(), std::process::id()));
+            std::fs::create_dir_all(home.join(".local/state/gnomac")).unwrap();
+            std::fs::write(home.join(".local/state/gnomac/prefs"), "").unwrap();
+            let script = prefs_script(&Config { desktop, keyboard_match: false, ..Config::default() }, "");
+            let set_by = |xkb: &str| run_prefs(&home, &script.replacen("P_XKB=''", &format!("P_XKB='{xkb}'"), 1), "default").contains(set);
+            // ABC, Russian, ABC: the layouts set in Linux meanwhile stay; German is a change
+            assert_eq!(["us+mac", "", "us+mac", "de+mac"].map(set_by), [true, false, false, true], "{desktop:?}");
+            std::fs::remove_dir_all(&home).unwrap();
+        }
+    }
+
+    #[test]
+    fn plasma_s_panel_follows_the_colors_unless_the_user_picked_a_style() {
+        let home = std::env::temp_dir().join(format!("gnomac-panel-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let script = prefs_script(&Config { desktop: Desktop::Kde, ..Config::default() }, "");
+        // a machine from 0.2.0 has no record: nothing else is applied, this is
+        assert!(run_prefs(&home, &script, "").contains("--file plasmarc --group Theme --key name default"));
+        assert!(!run_prefs(&home, &script, "breeze-dark").contains("plasmarc"));
+        std::fs::remove_dir_all(&home).unwrap();
+    }
+
+    #[test]
     fn a_settings_update_keeps_what_others_wrote() {
         let dir = std::env::temp_dir().join(format!("gnomac-settings-{}", std::process::id()));
         let path = dir.join("settings");
         let none = Overrides::default();
         // no folder yet
         assert!(Config::update_file(&path, &none, |c| c.dark = true).unwrap().dark);
+        // which ones were switched is remembered, also when it is switched back
+        let c = Config::update_file(&path, &none, |c| (c.dark, c.mic) = (false, true)).unwrap();
+        assert_eq!((c.switched.as_slice(), &Config::read(&path)), (["dark"].as_slice(), &c));
         std::fs::write(&path, "machine=desk\ndark=1\n").unwrap();
         let c = Config::update_file(&path, &none, |c| c.mic = true).unwrap();
         assert_eq!((c.machine(), c.dark, c.mic), ("desk", true, true));

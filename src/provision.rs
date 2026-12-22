@@ -143,6 +143,13 @@ impl Desktop {
             Desktop::Kde => "launcher",
         }
     }
+    /// The step that makes the machine one that can be opened.
+    fn session(self) -> &'static str {
+        match self {
+            Desktop::Gnome => "session",
+            Desktop::Kde => "kdesession",
+        }
+    }
     /// GNOME's window is our patched viewer, built for one mutter version.
     pub fn has_viewer(self) -> bool {
         self == Desktop::Gnome
@@ -212,6 +219,11 @@ pub const STEPS: &[Step] = &[
     kde("kdewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/kde-"]),
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
     step("files", "Files: Mac Downloads, Documents and Home", &[]),
+    // before the session: until that is there, setup goes by the apps chosen in Gnomac
+    extra("chrome", "Installing Google Chrome"),
+    extra("telegram", "Installing Telegram"),
+    extra("whatsapp", "Installing WhatsApp"),
+    extra("t3code", "Installing T3 Code"),
     gnome(
         "session",
         "Installing the GNOME autostart unit",
@@ -237,10 +249,6 @@ pub const STEPS: &[Step] = &[
             "kde/portal-name.py",
         ],
     ),
-    extra("chrome", "Installing Google Chrome"),
-    extra("telegram", "Installing Telegram"),
-    extra("whatsapp", "Installing WhatsApp"),
-    extra("t3code", "Installing T3 Code"),
 ];
 
 /// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
@@ -310,13 +318,18 @@ fn definitions() -> Vec<(&'static str, String)> {
     out
 }
 
-/// All of steps.sh that decides what a step does: its check_ and apply_ functions and every variable and helper they
-/// use, directly or through each other. Full-line comments don't count. None: a function is missing.
+/// All of steps.sh that decides what a step does: its check_ and apply_ functions and what they use.
 pub fn step_code(id: &str) -> Option<String> {
+    code_of([format!("check_{id}"), format!("apply_{id}")])
+}
+
+/// These functions of steps.sh with every variable and helper they use, directly or through each other. Full-line
+/// comments don't count. None: a function is missing.
+fn code_of(functions: impl IntoIterator<Item = String>) -> Option<String> {
     let defs = definitions();
     let mut used = std::collections::BTreeSet::new();
     let mut todo: Vec<&str> = vec![];
-    for f in [format!("check_{id}"), format!("apply_{id}")] {
+    for f in functions {
         todo.push(defs.iter().find(|d| d.0 == f)?.0);
     }
     while let Some(name) = todo.pop() {
@@ -410,6 +423,26 @@ pub enum Event<'a> {
 /// KDE machines only), then the recorded steps.
 const LOOK: &str = "echo \"DESKTOP=$(cat ~/.config/gnomac/desktop 2>/dev/null)\"; cat ~/.local/state/gnomac/steps 2>/dev/null || true";
 
+/// After LOOK: "GONE=<id>" for each recorded extra that was removed inside Linux (GNOME Software, Discover, dnf).
+fn look_for_extras() -> String {
+    let ids = EXTRAS.iter().map(|e| e.0);
+    let has = code_of(ids.clone().map(|id| format!("has_{id}"))).expect("has_ functions");
+    let ids = ids.collect::<Vec<_>>().join(" ");
+    format!("{has}\nfor x in {ids}; do ! grep -q \"^$x \" {STATE_FILE} 2>/dev/null || has_$x || echo \"GONE=$x\"; done")
+}
+
+/// The extras gone from the machine, and those it is to have: once it is set up its own record says so, whatever the
+/// other desktop's machine has; before that, what the user `chose`.
+fn extras_of(text: &str, desktop: Desktop, chose: &[String]) -> (Vec<&'static str>, Vec<String>) {
+    let state = parse_state(text);
+    if !state.contains_key(desktop.session()) {
+        return (vec![], chose.to_vec());
+    }
+    let (gone, there): (Vec<_>, Vec<_>) =
+        EXTRAS.iter().map(|e| e.0).filter(|e| state.contains_key(*e)).partition(|e| text.lines().any(|l| l.strip_prefix("GONE=") == Some(e)));
+    (gone, there.into_iter().map(String::from).collect())
+}
+
 /// `text`: LOOK's output. A finished session says more than packages alone: 0.2.0 could start installing Plasma on a
 /// GNOME machine.
 fn desktop_of(text: &str) -> Option<Desktop> {
@@ -436,8 +469,8 @@ pub fn other_desktop(machine: &str, has: Desktop, want: Desktop) -> String {
 pub struct Done {
     /// an open desktop must be reopened to use what changed
     pub reopen: bool,
-    /// not done, though everything still works
-    pub warning: Option<String>,
+    /// what was not done, though everything else works
+    pub warnings: Vec<String>,
 }
 
 /// Desktop files written by this Gnomac, for what runs before setup does (Update System builds the viewer).
@@ -463,26 +496,39 @@ pub fn set_extra(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, id:
             }
             orb.ask(machine, &record_script(s.id, &step_version(s, desktop)))?;
         } else {
-            orb.script(machine, &script("remove"), &mut |l| on(Event::Line(l)))?;
-            orb.ask(machine, &format!("sed -i '/^{} /d' {STATE_FILE}", s.id))?;
+            remove_extra(orb, machine, mac_home, s.id, on)?;
         }
     }
     Ok(())
 }
 
-/// Run every selected step in order. Stops at the first failure (a rerun resumes there), except that a viewer which
-/// can't be built never holds up the rest: a warning while the one there matches the installed mutter, else an error at
-/// the end (GNOME can't open).
-pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, extras: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
+fn remove_extra(orb: &Orb, machine: &str, mac_home: &str, id: &str, on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    orb.script(machine, &step_script(&format!("remove_{id}"), mac_home), &mut |l| on(Event::Line(l)))?;
+    orb.ask(machine, &format!("sed -i '/^{id} /d' {STATE_FILE}")).map(drop)
+}
+
+/// Run every selected step in order. Stops at the first failure (a rerun resumes there), except for two that never hold
+/// up the rest. A viewer that can't be built: a warning while the one there matches the installed mutter, else an error
+/// at the end (GNOME can't open). An extra: a warning, and as it isn't recorded, no later run tries it again unasked.
+/// `chose`: the extras for a machine that was never set up.
+pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, chose: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
     refuse_other_desktop(orb, machine, desktop)?;
-    let steps = selected(desktop, extras);
     // A machine without a finished session is new: an empty record has every preference applied (guest/pref.sh)
     let mark = format!(
         "mkdir -p ~/.config/gnomac ~/.local/state/gnomac && echo {} > ~/.config/gnomac/desktop
-grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnomac/prefs\n{LOOK}",
-        desktop.id()
+grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnomac/prefs\n{LOOK}\n{}",
+        desktop.id(),
+        look_for_extras()
     );
-    let state = parse_state(&orb.ask(machine, &mark)?);
+    let there = orb.ask(machine, &mark)?;
+    let state = parse_state(&there);
+    let (gone, extras) = extras_of(&there, desktop, chose);
+    for id in gone {
+        // removed inside Linux: that stands, and what it left behind (a launcher) goes too
+        on(Event::Line(&format!("{id} was removed in Linux")));
+        remove_extra(orb, machine, mac_home, id, on)?;
+    }
+    let steps = selected(desktop, &extras);
     let total = steps.len();
     let mut done = Done::default();
     let mut no_viewer = None;
@@ -505,10 +551,20 @@ grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnom
             Err(e) if s.id == "viewer" => {
                 on(Event::Line(&e));
                 if orb.check(machine, &viewer_current())? {
-                    done.warning = Some(format!("The window viewer was not rebuilt and stays as it was (Repair tries again). {e}"));
+                    done.warnings.push(format!("The window viewer was not rebuilt and stays as it was (Repair tries again). {e}"));
                 } else {
                     no_viewer = Some(e);
                 }
+                continue;
+            }
+            Err(e) if s.extra => {
+                on(Event::Line(&e));
+                let name = EXTRAS.iter().find(|x| x.0 == s.id).map_or(s.id, |x| x.1);
+                done.warnings.push(if recorded.is_some() {
+                    format!("{name} was not brought up to date (Repair tries again). {e}")
+                } else {
+                    format!("{name} was not installed: try again on the Apps page. {e}")
+                });
                 continue;
             }
             r => r?,
@@ -556,28 +612,26 @@ impl Recorded {
     }
 }
 
-pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, extras: &[String], limit: Duration) -> Result<Recorded, String> {
+/// `chose`: the extras for a machine that was never set up.
+pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, chose: &[String], limit: Duration) -> Result<Recorded, String> {
     let stale = if desktop.has_viewer() { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
-    let look = format!("{LOOK}; rpm -q --qf 'VERSION=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}", desktop.version_pkg());
-    Ok(parse_recorded(&orb.peek(machine, &look, limit)?, desktop, extras))
+    let look = format!("{LOOK}; rpm -q --qf 'VERSION=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}\n{}", desktop.version_pkg(), look_for_extras());
+    Ok(parse_recorded(&orb.peek(machine, &look, limit)?, desktop, chose))
 }
 
-fn parse_recorded(out: &str, desktop: Desktop, extras: &[String]) -> Recorded {
+fn parse_recorded(out: &str, desktop: Desktop, chose: &[String]) -> Recorded {
     let state = parse_state(out);
-    let steps = selected(desktop, extras);
+    let (_, extras) = extras_of(out, desktop, chose);
+    let steps = selected(desktop, &extras);
     let done = steps.iter().filter(|s| state.get(s.id) == Some(&step_version(s, desktop))).count();
-    let session = match desktop {
-        Desktop::Gnome => "session",
-        Desktop::Kde => "kdesession",
-    };
-    let installed = state.contains_key(session);
+    let installed = state.contains_key(desktop.session());
     Recorded {
         done,
         total: steps.len(),
         desktop_version: out.lines().find_map(|l| l.strip_prefix("VERSION=")).map(String::from),
         viewer_stale: installed && out.lines().any(|l| l == "VIEWER_STALE"),
         installed,
-        extras: EXTRAS.iter().map(|e| e.0).filter(|e| state.contains_key(*e)).collect(),
+        extras: EXTRAS.iter().map(|e| e.0).filter(|e| installed && extras.iter().any(|x| x == e)).collect(),
         other: desktop_of(out).filter(|d| *d != desktop),
         by: state.get("gnomac").cloned(),
     }
@@ -687,6 +741,54 @@ mod tests {
         assert!(title_matches(&kde, "KDE-Wayland-Compositor WL-0 — Drücken sie die rechte Strg-Taste, um den Mauszeiger einzufangen"));
         assert!(!title_matches(&kde, "GNOME — gnome"));
         assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
+    }
+
+    #[test]
+    fn a_machine_goes_by_its_own_apps() {
+        let ids = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        let gnome = "DESKTOP=gnome\nsession 1.a\ntelegram 1.b\n";
+        // set up: what was chosen, or installed on the other desktop's machine, is not missing here
+        let (r, bare) = (parse_recorded(gnome, Desktop::Gnome, &ids(&["whatsapp"])), selected(Desktop::Gnome, &[]).len());
+        assert_eq!((r.extras.as_slice(), r.total), (["telegram"].as_slice(), bare + 1));
+        // removed inside Linux: neither installed nor missing
+        let r = parse_recorded(&format!("{gnome}GONE=telegram\n"), Desktop::Gnome, &ids(&["telegram"]));
+        assert_eq!((r.extras.len(), r.total), (0, bare));
+        // never set up: the choice counts
+        let r = parse_recorded("DESKTOP=gnome\ndesktop 1.a\n", Desktop::Gnome, &ids(&["whatsapp"]));
+        assert_eq!((r.extras.len(), r.total), (0, bare + 2));
+        // "set up" comes after the apps: an interrupted first setup still knows what was chosen
+        let pos = |id: &str| STEPS.iter().position(|s| s.id == id).unwrap();
+        assert!(EXTRAS.iter().all(|(id, _)| pos(id) < pos("session") && pos(id) < pos("kdesession")));
+        assert!(bash_syntax_ok(&look_for_extras()) && EXTRAS.iter().all(|(id, _)| look_for_extras().contains(&format!("has_{id}()"))));
+    }
+
+    #[test]
+    fn apps_that_fail_or_are_gone_are_not_tried_again() {
+        let log = std::env::temp_dir().join(format!("gnomac-apps-{}", std::process::id()));
+        // everything works but Telegram's download; notes what is applied, removed, recorded and forgotten
+        let orb = |name, state: &str| {
+            let body = format!(
+                r#"s=$(cat); case "$s" in *DESKTOP=*) printf '{state}';; esac
+                   grep -oE "^(apply|remove)_[a-z0-9]+$|echo '[a-z0-9]+ [^']*'|sed -i '[^']*'" <<<"$s" >> {}
+                   case "$s" in *$'\n'apply_telegram$'\n'*|*$'\n'check_telegram$'\n'*) echo no network; exit 1;; esac"#,
+                log.display()
+            );
+            crate::orb::fake_orb(name, "running", &format!("{body}; true"))
+        };
+        // a first setup: the desktop is there all the same, and the user is told
+        let o = orb("apps-new", r"DESKTOP=\n");
+        let done = run(&o, "m", Desktop::Gnome, "/Users/me", &["telegram".into()], &mut |_| {}).unwrap();
+        assert!(done.warnings.len() == 1 && done.warnings[0].contains("Telegram was not installed") && done.warnings[0].contains("no network"), "{done:?}");
+        let seen = std::fs::read_to_string(&log).unwrap();
+        assert!(seen.contains("echo 'session ") && seen.contains("echo 'gnomac ") && !seen.contains("echo 'telegram "), "{seen}");
+        std::fs::remove_file(&log).unwrap();
+        // set up, T3 Code removed inside Linux: forgotten, not installed again; nor is Telegram, though it was chosen
+        let o2 = orb("apps-gone", r"DESKTOP=gnome\nsession 1.a\nt3code 1.a\nGONE=t3code\n");
+        assert!(run(&o2, "m", Desktop::Gnome, "/Users/me", &["telegram".into()], &mut |_| {}).unwrap().warnings.is_empty());
+        let seen = std::fs::read_to_string(&log).unwrap();
+        assert!(seen.contains("remove_t3code\n") && seen.contains("/^t3code /d"), "{seen}");
+        assert!(!seen.contains("apply_t3code\n") && !seen.contains("apply_telegram\n"), "{seen}");
+        [log, o.bin, o2.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
 
     #[test]

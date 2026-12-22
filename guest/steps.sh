@@ -296,7 +296,9 @@ apply_kdesession() {
 }
 
 # Optional extras
-check_chrome() { rpm -q google-chrome-stable >/dev/null && grep -q WebRTCPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
+# has_<app>: is it still there at all? (Someone may have removed it inside Linux; the app also asks this for its status.)
+has_chrome() { rpm -q google-chrome-stable >/dev/null; }
+check_chrome() { has_chrome && grep -q WebRTCPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
 apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
@@ -309,21 +311,24 @@ apply_chrome() {
 }
 
 remove_chrome() {
-  sudo -n dnf remove -y -q google-chrome-stable
+  ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable
   rm -f ~/.local/share/applications/google-chrome.desktop
 }
 
 TG=org.telegram.desktop
-check_telegram() { flatpak info --user $TG >/dev/null 2>&1; }
+has_telegram() { flatpak info --user $TG >/dev/null 2>&1; }
+check_telegram() { has_telegram; }
 apply_telegram() { retry flatpak install --user -y --noninteractive flathub $TG; }
-remove_telegram() { ! check_telegram || flatpak uninstall --user -y --noninteractive $TG; }
+remove_telegram() { ! has_telegram || flatpak uninstall --user -y --noninteractive $TG; }
 
 # There is no WhatsApp for Linux, only other people's apps around its website: this is the website itself, in Chrome,
 # in a window of its own. Chrome gives that window this name, so the desktop finds its icon.
 WA=~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop
 WAICON=~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg
-check_whatsapp() { [ -f $WA ] && [ -f $WAICON ] && rpm -q google-chrome-stable >/dev/null; }
+has_whatsapp() { [ -f $WA ] && has_chrome; }
+check_whatsapp() { has_whatsapp && [ -f $WAICON ]; }
 apply_whatsapp() {
+  has_chrome || { echo "WhatsApp needs Google Chrome, which is not installed"; return 1; }
   mkdir -p ${WA%/*} ${WAICON%/*}
   printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="8" y="8" width="112" height="112" rx="26" fill="#25b75a"/><path d="M64 28a36 36 0 0 0-31 54.500L28 100l18-4.700A36 36 0 1 0 64 28z" fill="#fff"/><path d="M52 47c-3 1-6 5-5 10 2 11 13 22 24 24 5 1 9-2 10-5l-1-4-9-4-4 4c-5-2-9-6-11-11l4-4-4-9z" fill="#25b75a"/></svg>' > $WAICON
   printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --enable-features=WebRTCPipeWireCamera --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
@@ -333,7 +338,8 @@ remove_whatsapp() { rm -f $WA $WAICON; }
 T3_VER=0.1.17
 T3_SHA256=1fdafc664f8dc47089733c3b4675d2fddd19a0b0745d7a29fda8e1c681eea17d
 T3=~/Applications/t3code/T3-Code-arm64.AppImage
-check_t3code() { [ -x $T3 ] && [ -f ~/.local/share/applications/t3code-appimage.desktop ]; }
+has_t3code() { [ -x $T3 ]; }
+check_t3code() { has_t3code && [ -f ~/.local/share/applications/t3code-appimage.desktop ]; }
 apply_t3code() {
   mkdir -p ~/Applications/t3code ~/.local/share/applications
   if [ ! -x $T3 ]; then  # the app updates itself from here on: never put an older one back
