@@ -23,7 +23,11 @@ class Browser:
 
     def page(self, url):
         """A connection to a new page showing url, or to the open one that starts with it."""
-        t = next((t for t in self.get('/json/list') if t['type'] == 'page' and t['url'].startswith(url)), None)
+        for _ in range(40):
+            t = next((t for t in self.get('/json/list') if t['type'] == 'page' and t['url'].startswith(url)), None)
+            if t or url.startswith(('about:', 'http', 'chrome:')):
+                break
+            time.sleep(1)  # an app's own page: it can't be made here, only awaited
         return WS((t or self.get('/json/new?' + url, 'PUT'))['webSocketDebuggerUrl'])
 
     def close(self):
