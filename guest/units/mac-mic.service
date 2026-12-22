@@ -1,5 +1,7 @@
 [Unit]
 Description=Mac microphone bridge: PCM on TCP 5601 -> PipeWire source "Mac Microphone"
+# It ends on purpose when the sound system restarts, and starts again until that is back
+StartLimitIntervalSec=0
 [Service]
 ExecStart=/usr/bin/python3 /opt/gnomac/mic-sink.py 5601
 Restart=always

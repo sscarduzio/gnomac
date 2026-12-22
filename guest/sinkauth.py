@@ -4,7 +4,7 @@
 # "ok\n" (ack()) once it can take input: clients count as connected only after that. A newly authenticated
 # client replaces the current one (a stale connection from a Mac app that went to sleep must not hold the slot).
 # Wrong tokens are dropped without an answer. Also here: what several sinks ask about the desktop.
-import fcntl, os, re, secrets, socket, subprocess, threading
+import fcntl, os, re, secrets, select, socket, subprocess, threading, time
 
 TOKEN_PATH = os.path.expanduser('~/.config/gnomac/bridge.token')
 
@@ -68,14 +68,38 @@ def plasma_env():
 
 
 def in_use(node):
-    """Does an app take what this PipeWire node offers? (any link from its output ports to a consumer)"""
-    out, cur = subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True).stdout, ''
-    for line in out.splitlines():
+    """Does an app take what this PipeWire node offers (any link from its output ports)? None: the node isn't there."""
+    there, cur = None, ''
+    for line in subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True, timeout=5).stdout.splitlines():
         if not line.startswith(' '):
             cur = line
+            if cur.startswith(node + ':'):
+                there = False
         elif '|->' in line and cur.startswith(node + ':'):
             return True
-    return False
+    return there
+
+
+def watch(node, tell):
+    """Calls tell(in use?) when links change, and never returns. `pw-link -m` rings when something changes, but it neither ends nor speaks up
+    again when PipeWire restarts, so it is also looked at without: every 2 s in use, every 5 s idle. The node gone, no answer or any error: the
+    service ends, which closes the Mac's connection (its camera or microphone goes off), and systemd starts it again, with a new node."""
+    try:
+        while True:
+            bell, used = subprocess.Popen(['pw-link', '-m', '-l', '-o'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), False
+            ended = False
+            while not ended:
+                ended = select.select([bell.stdout], [], [], 2 if used else 5)[0] and not os.read(bell.stdout.fileno(), 65536)
+                used = in_use(node)
+                if used is None:
+                    raise RuntimeError(f'{node} is gone')
+                tell(used)
+            bell.wait()
+            time.sleep(.2)
+    except Exception as e:
+        print(f'{node}: {type(e).__name__}: {e}: starting again', flush=True)
+    finally:
+        os._exit(1)
 
 
 def ack(conn):

@@ -37,4 +37,30 @@ a, r = client(tok); assert r == b'ok\n', r
 b, r = client(tok); assert r == b'ok\n', r
 a.settimeout(2); assert a.recv(10) == b'', 'the first client was replaced (closed)'
 time.sleep(0.2); assert len(gone) == 1
+
+# watch(): what a stand-in for pw-link says (file "links"; "-m" speaks when "bell" changes) and what the service is told
+import subprocess  # noqa: E402
+w = tempfile.mkdtemp()
+put = lambda name, text: open(os.path.join(w, name), 'w').write(text)
+put('pw-link', f'''#!/bin/bash
+cd {w}; [ ! -e hang ] || exec sleep 60
+if [ "$1" = -m ]; then echo start; while :; do [ ! -e bell ] || {{ rm bell; echo x; }}; sleep .05; done; fi
+cat links
+''')
+os.chmod(os.path.join(w, 'pw-link'), 0o755)
+IDLE, USED = 'mac-camera:out\nother:out\n  |-> app:in\n', 'mac-camera:out\n  |-> app:in\n'
+put('links', IDLE)
+code = 'import sys, time; sys.path.insert(0, sys.argv[1]); import sinkauth; sinkauth.watch("mac-camera", lambda d: print("told", d, time.time(), flush=True))'
+p = subprocess.Popen([sys.executable, '-c', code, os.path.dirname(sinkauth.__file__)], stdout=subprocess.PIPE, text=True, env=dict(os.environ, PATH=w + ':' + os.environ['PATH']))
+told = lambda: p.stdout.readline().split()
+assert told()[1] == 'False'
+t = time.time(); put('links', USED); put('bell', ''); m = told(); assert m[1] == 'True' and float(m[2]) - t < 1, 'the bell is heard at once'
+t = time.time(); put('links', IDLE)
+while (m := told())[1] == 'True':
+    pass
+assert float(m[2]) - t < 3, 'without the bell, in use, it looks every 2 s'
+put('links', 'other:out\n'); put('bell', '')
+assert 'mac-camera is gone' in ' '.join(told()) and p.wait(5) == 1, 'without its node the service ends'
+subprocess.run(['pkill', '-f', w])
+
 print('sinkauth: ok')

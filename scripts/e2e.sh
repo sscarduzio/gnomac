@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((117 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((77 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((117 + CAMERA_CHECKS + BRIDGE_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((77 + CAMERA_CHECKS + BRIDGE_CHECKS)); fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
@@ -36,7 +36,8 @@ S
   } | $ORB run -m "$M" bash -s
 }
 ok "both start in the desktop" runs_both
-echo "== 4d. the Mac's camera and microphone in Chrome"; t "$BIN" close; camera "$M"; t "$BIN" open; sleep 5
+echo "== 4d. the Mac's camera and microphone in Chrome"; t "$BIN" close; camera "$M"
+echo "== 4e. their services: reconnects, the sound system restarts and hangs"; bridges "$M"; t "$BIN" open; sleep 5
 t "$BIN" remove chrome; ok "removing Chrome takes WhatsApp along, not Telegram" guest '! rpm -q google-chrome-stable >/dev/null && ! ls ~/.local/share/applications | grep -q chrome && flatpak info --user org.telegram.desktop >/dev/null 2>&1'
 t "$BIN" remove telegram; ok "Telegram is gone, its data stays" guest '! flatpak info --user org.telegram.desktop >/dev/null 2>&1 && [ -d ~/.var/app/org.telegram.desktop ]'
 guest 'rm ~/Applications/t3code/T3-Code-arm64.AppImage'; ok "an app removed inside Linux is not shown as installed" grep -qx 'apps: ' <<<"$("$BIN" status)"

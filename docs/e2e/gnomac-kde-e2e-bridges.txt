@@ -1,0 +1,40 @@
+== 2026-12-22 20:02:23 camera and microphone services: 'gnomac-kde-e2e'
+commit 2808f5c + uncommitted changes, Gnomac 0.2.2, binary 1c7bf8b7e7a2103c, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+PASS both devices are there with the desktop closed
+PASS the desktop opens after Gnomac connected: both devices are there within 11 s
+  after 0.0 s
+PASS camera: an app opens it, and the Mac is told
+PASS camera: one of two apps closes: it stays on
+PASS camera: the last one closes: off
+PASS camera: off also after its watcher was killed
+PASS camera: the Mac reconnects while an app uses it: on again
+PASS camera: reconnecting leaves no threads behind
+PASS camera: idle, it costs under 0.3% of a core
+  camera: on after 31 ms, off after 21 ms, 13 ms without its watcher, 502 ms after a reconnect; idle 0.23% of a core
+PASS microphone: an app opens it, and the Mac is told
+PASS microphone: one of two apps closes: it stays on
+PASS microphone: the last one closes: off
+PASS microphone: off also after its watcher was killed
+PASS microphone: the Mac reconnects while an app uses it: on again
+PASS microphone: reconnecting leaves no threads behind
+PASS microphone: idle, it costs under 0.3% of a core
+  microphone: on after 24 ms, off after 25 ms, 22 ms without its watcher, 504 ms after a reconnect; idle 0.25% of a core
+PASS microphone: the sound arrives
+PASS microphone: its delay recovers after the Mac stalled
+PASS microphone: and the sound is clean again
+PASS microphone: a recording never starts with the end of the one before
+  microphone: heard after 107 ms, 122 ms after a stall; 0 of 4 recordings started with the one before
+PASS the desktop closes: both are off
+PASS and both devices are there for apps on the Mac
+PASS the desktop opens again after Gnomac connected: both devices are there within 11 s
+  after 0.0 s
+PASS and both work
+PASS the desktop closes: both are off again
+PASS and both devices are there for apps on the Mac, again
+PASS camera: the sound system hangs: it does not stay on
+PASS camera: the sound system dies while it is used: off
+  camera: off 6037 ms after the sound system hung, 1092 ms after it died
+PASS microphone: the sound system hangs: it does not stay on
+PASS microphone: the sound system dies while it is used: off
+  microphone: off 6058 ms after the sound system hung, 1113 ms after it died
+== summary: 30 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-kde-e2e-bridges.txt)

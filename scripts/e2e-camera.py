@@ -2,7 +2,7 @@
 # The machine's part of e2e-camera.sh: the machine's own desktop, opened in a compositor without a screen (sway) where OrbStack's
 # window would be; in it Chrome, started from its launcher, on a page that opens the camera and the microphone. Gnomac's place is taken by
 # feed(): three colours in turn and a 440 Hz tone, nothing of the Mac's.
-import array, atexit, http.server, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
+import atexit, http.server, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 UID, HOME = os.getuid(), os.path.expanduser('~')
@@ -239,8 +239,8 @@ def answer(new=None):
 def start():
     """Everything up to the page: the desktop, Gnomac's stand-in, the site. Chrome's own question about the site is answered by a policy; the desktop's is the test's."""
     atexit.register(screen_off)
+    sh('systemctl --user start mac-mic')  # before the desktop, as when Gnomac runs already: it must live through that
     host = screen()
-    sh('systemctl --user restart mac-mic')
     gnomac('on')
     sh("sudo -n mkdir -p /etc/opt/chrome/policies/managed; echo '{\"VideoCaptureAllowedUrls\": [\"%s\"], \"AudioCaptureAllowedUrls\": [\"%s\"], \"DefaultSearchProviderEnabled\": false}' | sudo -n tee /etc/opt/chrome/policies/managed/e2e-camera.json" % (SITE, SITE))
     time.sleep(4)

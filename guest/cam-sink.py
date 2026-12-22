@@ -5,8 +5,9 @@
 # exist (with a format) before the Mac sends anything, so apps can find and open it.
 # No timestamps and sync=false: frames go out as they arrive (with timestamps the sink waits on a clock that
 # only runs while frames flow: one frame every few seconds). A bounded, leaky appsrc never queues up latency.
+# YUY2 it must be: with I420 or NV12, which would save a conversion, Chrome 159 shows no picture at all.
 # Authenticated by sinkauth.py. Usage: cam-sink.py <port>
-import sys, threading, gi
+import sys, threading, time, gi
 import sinkauth
 gi.require_version('Gst', '1.0'); from gi.repository import Gst, GLib
 Gst.init(None)
@@ -27,13 +28,11 @@ def tell():
     if conn:
         try: conn.sendall(b'1' if demand else b'0')
         except OSError: pass
-def poll():
+def used(d):
     global demand
-    d = sinkauth.in_use(NODE)
     if d != demand:
         demand = d; print('cam-sink:', 'in use' if d else 'idle', flush=True); tell()
         if not d: src.emit('push-buffer', black.copy())  # an idle camera shows black, not the last frame
-    return True
 def serve(c):
     global conn
     sinkauth.ack(c); conn = c; tell()
@@ -43,7 +42,12 @@ def serve(c):
     if conn is c: conn = None  # Gnomac stopped or reconnecting
 threading.Thread(target=sinkauth.serve, args=(port, 'cam-sink', serve), daemon=True).start()
 p.set_state(Gst.State.PLAYING); src.emit('push-buffer', black.copy())
-GLib.timeout_add(500, poll)
+def watch():
+    for _ in range(100):  # the node needs a moment
+        if sinkauth.in_use(NODE) is not None: break
+        time.sleep(.1)
+    sinkauth.watch(NODE, lambda d: GLib.idle_add(used, d))
+threading.Thread(target=watch, daemon=True).start()
 loop = GLib.MainLoop()
 def on_msg(bus, m):
     if m.type in (Gst.MessageType.EOS, Gst.MessageType.ERROR):
