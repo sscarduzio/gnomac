@@ -39,7 +39,9 @@ jobs:
       fail-fast: false
       matrix:
         fedora: ["44", "45"]
-    container: fedora:${{ matrix.fedora }}
+    container:
+      image: fedora:${{ matrix.fedora }}
+      options: --cap-add=SYS_NICE  # KWin's file capability: without it the container may not run it
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - name: Install Plasma as setup does
@@ -52,8 +54,7 @@ jobs:
         run: bash guest/kde/build-keys.sh && test -x guest/kde/kde-keys
       - name: KWin still takes the options we start it with (guest/kde/kwin.conf, prefs.sh)
         run: |
-          cp /usr/bin/kwin_wayland /tmp/kwin  # a copy has no file capability, which a container may not run
-          H=$(QT_QPA_PLATFORM=offscreen /tmp/kwin --help)
+          H=$(kwin_wayland --help)
           # shellcheck disable=SC2013
           for o in $(grep -hE '^ExecStart=/|KWIN_ARGS=' guest/kde/kwin.conf guest/kde/prefs.sh | grep -oE -- '--[a-z-]+' | sort -u); do
             grep -q -- "$o" <<<"$H" || { echo "::error::kwin_wayland has no $o"; exit 1; }
