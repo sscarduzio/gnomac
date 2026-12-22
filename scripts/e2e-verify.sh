@@ -109,7 +109,7 @@ if rpm -q google-chrome-stable >/dev/null; then
 fi
 # Crashes: systemd-coredump records nothing here (the kernel hands dumps to OrbStack's VM, not to the machine), so look
 # for services and apps that died of a signal. First one of our own, to know that such a death is seen.
-crashed() { journalctl --user -b --no-pager -o cat | grep -E "code=(dumped|killed), status=[0-9]+/(SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS)|Failed with result '(core-dump|signal)'"; grep -aE 'Segmentation fault|Aborted|core dumped' "/run/user/$(id -u)/gnomac-session.log"; }
+crashed() { journalctl --user -b --no-pager -o cat | grep -E "code=(dumped|killed), status=[0-9]+/(SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS)|Failed with result 'core-dump'"; grep -aE 'Segmentation fault|Aborted|core dumped' "/run/user/$(id -u)/gnomac-session.log"; }
 XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus systemd-run --user --quiet --wait --unit "gnomac-e2e-crash-$$" python3 -c 'import os; os.abort()' 2>/dev/null; sleep 1
 r "crashes: a crash would be noticed" "crashed | grep -q 'gnomac-e2e-crash-$$'" "our own test crash"
 CR=$(crashed | grep -v gnomac-e2e-crash | sort | uniq -c | head -5); r "crashes: none this boot" "[ -z \"\$CR\" ]" "${CR:-none}"

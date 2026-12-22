@@ -72,6 +72,10 @@ nm_units() { systemctl list-unit-files -q NetworkManager.service NetworkManager-
 check_network() { for u in $(nm_units); do ! systemctl is-enabled -q "$u" && ! systemctl is-active -q "$u" || return 1; done; }
 apply_network() { U=$(nm_units); [ -z "$U" ] || sudo -n systemctl disable --now $U; }
 
+# Fedora's image comes with a list of where IP addresses are, 145 MB that only `ipcalc --geo-info` reads
+check_spare() { [ -z "$(rpm -qa 'dbip-lite-*')" ]; }
+apply_spare() { sudo -n dnf remove -y -q --no-autoremove 'dbip-lite-*'; }
+
 # Flathub's aarch64 GL runtime has no Venus driver: copy the machine's own into a GL.host extension.
 # A Mesa update (dnf upgrade) makes the check fail, so running setup again refreshes it.
 FP_BRANCHES="25.08 26.08"
@@ -79,8 +83,23 @@ FP_BRANCHES="25.08 26.08"
 # apps (Telegram: "The name is not activatable") until the machine restarted. It always reads /usr/local/share.
 FP_BUS=/usr/local/share/dbus-1/services
 FP_BUS_APPS=~/.local/share/flatpak/exports/share/dbus-1/services
+# Without a choice Flatpak brings every language of an app's platform: 833 MB on disk with Telegram. The Mac's languages and English will do
+fp_languages() {
+  local l have; have=$(flatpak config --user --get languages 2>/dev/null)
+  [ "$have" != '*' ] || return 0  # the user's: all of them
+  for l in $GNOMAC_LANGUAGES; do [[ ";$have;" == *";$l;"* ]] || return 1; done
+}
+# A platform that came with all of them keeps them when it is updated: it is taken away and fetched again. Only what can be fetched; should that
+# fail halfway, apps speak English until the next `flatpak update`, which brings it back. (By its platform: asked for by name, all languages come.)
+fp_fewer_languages() {
+  local ref
+  for ref in $(flatpak list --user --runtime --all --columns=ref,options | awk '$1 ~ /\.Platform\.Locale\// && $2 !~ /partial/ {print $1}'); do
+    timeout 60 flatpak remote-info --user flathub "$ref" >/dev/null 2>&1 || continue
+    flatpak uninstall --user -y --noninteractive --force-remove "$ref" && retry flatpak update --user -y --noninteractive "${ref/.Locale/}" || return 0
+  done
+}
 check_flatpak() {
-  [ -d $FP_BUS ] || return 1
+  [ -d $FP_BUS ] && fp_languages || return 1
   grep -qx flathub <<<"$(flatpak remotes --user --columns=name)" || return 1
   for b in $FP_BRANCHES; do
     cmp -s /usr/lib64/libvulkan_virtio.so ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/$b/lib/libvulkan_virtio.so || return 1
@@ -90,6 +109,8 @@ apply_flatpak() {
   # not asked for again when it is there: --if-not-exists downloads the file all the same
   grep -qx flathub <<<"$(flatpak remotes --user --columns=name)" || retry flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
   BRANCHES="$FP_BRANCHES" bash $D/flatpak-venus.sh
+  fp_languages || flatpak config --user --set languages "${GNOMAC_LANGUAGES// /;}"
+  [ "$(flatpak config --user --get languages)" = '*' ] || fp_fewer_languages
   mkdir -p $FP_BUS_APPS
   [ -d $FP_BUS ] || { sudo -n mkdir -p ${FP_BUS%/*} && sudo -n ln -sfn $FP_BUS_APPS $FP_BUS; }
   busctl --user call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig

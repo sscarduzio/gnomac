@@ -218,7 +218,8 @@ pub const STEPS: &[Step] = &[
     kde("kdekeys", "Building the key helper (Cmd as Super)", &["kde/kde-keys.c", "kde/window-title.c", "kde/scroll.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
-    step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
+    step("spare", "Removing what nobody uses from Fedora's image", &[]),
+    step("flatpak", "Setting up Flathub: GPU drivers, your Mac's languages", &["flatpak-venus.sh"]),
     Step { version: 5, ..gnome("gnome", "GNOME settings: Option key, extension, never locks or sleeps", &["gnome-ext/", "dconf/", "gnomac-settings.desktop"]) },
     kde(
         "kde",
@@ -237,7 +238,18 @@ pub const STEPS: &[Step] = &[
     gnome(
         "session",
         "Installing the GNOME autostart unit",
-        &["units/", "gnomac.sudoers", "key-sink.py", "cam-sink.py", "chrome-camera.py", "mic-sink.py", "passkey-", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
+        &[
+            "units/",
+            "gnomac.sudoers",
+            "key-sink.py",
+            "cam-sink.py",
+            "chrome-camera.py",
+            "mic-sink.py",
+            "passkey-",
+            "sinkauth.py",
+            "session-manager.py",
+            "gnome-session.sh",
+        ],
     ),
     kde(
         "kdesession",
@@ -264,7 +276,7 @@ pub const STEPS: &[Step] = &[
 ];
 
 /// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "flatpak", "files", "chrome", "telegram", "whatsapp", "t3code"];
+const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "chrome", "telegram", "whatsapp", "t3code"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
 pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("telegram", "Telegram"), ("whatsapp", "WhatsApp"), ("t3code", "T3 Code")];
@@ -396,7 +408,23 @@ pub fn shq(s: &str) -> String {
 
 /// The script that runs one function from steps.sh with the app's variables set.
 pub fn step_script(call: &str, mac_home: &str) -> String {
-    format!("GNOMAC_MAC_HOME={}\n{}\n{call}\n", shq(mac_home), asset("steps.sh"))
+    format!(
+        "GNOMAC_MAC_HOME={}\nGNOMAC_LANGUAGES={}\n{}\n{call}\n",
+        shq(mac_home),
+        shq(&languages(objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()))),
+        asset("steps.sh")
+    )
+}
+
+/// The Mac's languages as Flatpak names them ("it-US" is "it"), English always among them.
+fn languages(mac: impl Iterator<Item = String>) -> String {
+    let mut all = vec!["en".to_string()];
+    for l in mac.filter_map(|l| l.split(['-', '_']).next().map(str::to_lowercase)) {
+        if (2..=3).contains(&l.len()) && l.bytes().all(|b| b.is_ascii_lowercase()) && !all.contains(&l) {
+            all.push(l);
+        }
+    }
+    all.join(" ")
 }
 
 /// One script that writes the desktop's files into GUEST_DIR (in place: files built there, like the viewer, stay).
@@ -661,6 +689,13 @@ pub fn bash_syntax_ok(script: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn languages_as_flatpak_names_them() {
+        let of = |l: &[&str]| languages(l.iter().map(|l| l.to_string()));
+        assert_eq!(of(&["en-US", "it-US", "fi-US", "it"]), "en it fi");
+        assert_eq!(of(&["zh-Hant-TW", "'; rm", "", "x"]), "en zh");
+    }
 
     #[test]
     fn piped_scripts_parse() {

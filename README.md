@@ -214,7 +214,9 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 - NetworkManager off, so apps see the network as online.
 - rtkit without its self-imposed process limit: OrbStack machines share one kernel, so with two Fedora machines
   running, the second rtkit could not start and GNOME took two minutes to appear.
-- Flatpak with Flathub, plus the machine's Venus Vulkan driver for Flatpak apps (Flathub's arm64 runtime has none).
+- Flatpak with Flathub, plus the machine's Venus Vulkan driver for Flatpak apps (Flathub's arm64 runtime has none). Apps get their texts in English and
+  the Mac's languages (all languages would be another 820 MB); for others, `flatpak config --user --set languages "en;de"` and `flatpak update`.
+- Fedora's list of where IP addresses are is removed (145 MB; only `ipcalc --geo-info` reads it).
 - Overlay key on Option.
 - PipeWire quantum 2048 (OrbStack's sound card crackles below that) and new outputs at 100% volume.
 - The startup work gnome-session would do (GNOME runs without it): gnome-settings-daemon's plugins, so custom
@@ -259,6 +261,8 @@ the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md
 ## Known limits (OrbStack)
 - Cmd alone never reaches Linux; Cmd+key arrives as Ctrl+key.
 - A covered GNOME window is throttled to 1 frame/s by OrbStack.
+- What the Mac creates, changes or deletes in a shared folder (Downloads, Documents, Mac Home) is there at once, but Linux isn't told: an open Files or Dolphin window
+  shows it after a reload (F5).
 - Machines share one sound card. If two desktops start in the same second, one may have no sound until it is reopened.
 - No camera passthrough and a silent microphone in OrbStack itself, hence the bridges. No Bluetooth in Linux either: only passkey sign-in with a phone works, in Google Chrome.
 
