@@ -109,11 +109,16 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["open"] => say(app::open_window(&orb()?, &cfg)?),
         ["close"] => app::close_window(&orb()?, &cfg)?,
         // For the e2e tests (scripts/e2e-clip.sh): the app's clipboard bridge without the app, on a private pasteboard
-        ["clipboard"] if std::env::var("GNOMAC_PASTEBOARD").is_ok_and(|n| !n.is_empty()) => loop {
-            clip::ANY_APP.store(true, std::sync::atomic::Ordering::SeqCst);
-            clip::tick(&cfg, true, false, |l| eprintln!("{l}"));
-            std::thread::sleep(std::time::Duration::from_millis(500));
-        },
+        ["clipboard"] if std::env::var("GNOMAC_PASTEBOARD").is_ok_and(|n| !n.is_empty()) => {
+            static MAIN: std::sync::OnceLock<std::thread::Thread> = std::sync::OnceLock::new();
+            MAIN.get_or_init(std::thread::current);
+            clip::WAKE.get_or_init(|| || MAIN.get().unwrap().unpark());
+            cfg.clipboard = true; // whatever the settings say about the user's
+            loop {
+                clip::tick(&cfg, true, false, true, |l| eprintln!("{l}"));
+                std::thread::park_timeout(std::time::Duration::from_millis(500));
+            }
+        }
         ["update"] => {
             let r = app::update(&orb()?, &cfg, &mut |ev| match ev {
                 provision::Event::Step { index, total, title, skipped } => {

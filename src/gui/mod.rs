@@ -64,6 +64,33 @@ fn is_busy() -> bool {
 
 use app::log;
 
+fn is_linux_apps(a: &NSRunningApplication) -> bool {
+    a.bundleIdentifier().is_some_and(|b| b.to_string() == ax::LINUX_APPS)
+}
+
+fn linux_front() -> bool {
+    NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|a| is_linux_apps(&a))
+}
+
+/// The clipboard, without waiting for the timer. On the main thread.
+fn clip_now(front: bool) {
+    let c = cfg();
+    let st = current(&c).unwrap_or_default();
+    crate::clip::tick(&c, st.open(), is_busy() || st.locked, front, log);
+}
+
+/// Linux copied something (clip::WAKE), on the reader's thread: the pasteboard is written on the main one.
+fn clip_arrived() {
+    unsafe extern "C" {
+        static _dispatch_main_q: std::ffi::c_void;
+        fn dispatch_async_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
+    }
+    extern "C" fn work(_: *mut std::ffi::c_void) {
+        clip_now(linux_front());
+    }
+    unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), work) }
+}
+
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
 fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
     work_in(0, what, f);
@@ -338,7 +365,7 @@ define_class!(
             let st = current(&c).unwrap_or_default();
             let busy = is_busy() || st.locked;
             keys::tap::tick(&c, busy, log);
-            crate::clip::tick(&c, st.open(), busy, log);
+            crate::clip::tick(&c, st.open(), busy, linux_front(), log);
             self.redraw();
             static TICKS: AtomicU32 = AtomicU32::new(0);
             if TICKS.fetch_add(1, Ordering::SeqCst) % 1200 == 1199 {
@@ -347,6 +374,15 @@ define_class!(
             if NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
                 // not from here: the timer waits for its callback, and with it keys, clipboard and window would freeze
                 unsafe { self.performSelector_withObject_afterDelay(sel!(prompts), None, 0.0) };
+            }
+        }
+
+        /// Another app came to the front. A Linux window: what was copied on the Mac must be there before the user pastes.
+        #[unsafe(method(activated:))]
+        fn activated(&self, n: &NSNotification) {
+            let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
+            if app.is_some_and(|a| is_linux_apps(&a)) {
+                clip_now(true); // by the notification: NSWorkspace may still name the app before
             }
         }
 

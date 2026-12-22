@@ -600,6 +600,9 @@ pub fn run() {
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) }; // alerts don't stop it
+    let events = NSWorkspace::sharedWorkspace().notificationCenter();
+    unsafe { events.addObserver_selector_name_object(target, sel!(activated:), Some(NSWorkspaceDidActivateApplicationNotification), None) };
+    crate::clip::WAKE.get_or_init(|| clip_arrived);
     poller();
     window.center();
     ctrl.redraw();

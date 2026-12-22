@@ -4,14 +4,15 @@
 //! paste?") is not asked for every copy. Concealed copies (password managers) are never sent. Contents are never logged.
 use crate::app;
 use crate::bridge::Retry;
-use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF, NSWorkspace};
+use objc2_app_kit::{NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeString, NSPasteboardTypeTIFF};
+use objc2::rc::{Retained, autoreleasepool};
 use objc2_foundation::{NSData, NSString};
 use std::cell::RefCell;
 use std::io::{Read, Write};
 use std::net::{Shutdown, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering::SeqCst};
 use std::sync::mpsc::{Sender, channel};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 /// Same limit as guest/clip-sink.py
@@ -46,10 +47,14 @@ impl Sync {
         let newer = age.is_none_or(|a| at.is_some_and(|t| t.elapsed() < a));
         self.done = (!newer).then_some(count);
     }
-    /// True once per copy.
-    fn take(&mut self) -> bool {
+    /// The change count, once per copy.
+    fn take(&mut self) -> Option<isize> {
         let count = self.now.map(|n| n.0);
-        std::mem::replace(&mut self.done, count) != count
+        count.filter(|_| std::mem::replace(&mut self.done, count) != count)
+    }
+    /// `count` could not be read yet: take it again.
+    fn again(&mut self, count: isize) {
+        self.done = self.done.filter(|d| *d != count);
     }
     /// The Mac's clipboard was set to what Linux copied: `count` is our own write.
     fn received(&mut self, count: isize) {
@@ -77,7 +82,11 @@ fn read_frame(r: &mut impl Read) -> Result<Clip, String> {
 struct Link {
     machine: String,
     sock: TcpStream,
-    out: Sender<Clip>,
+    /// the change count of a copy to send: the sender's thread reads it, since the app that copied may take seconds to
+    /// deliver, and the main thread serves the keyboard
+    out: Sender<isize>,
+    /// a copy with nothing in it yet (its app had only cleared the pasteboard)
+    empty: Arc<Mutex<Option<isize>>>,
     alive: Arc<AtomicBool>,
     /// what arrived and the main thread hasn't handled yet: the age, and the newest copy
     age: Arc<Mutex<Option<Clip>>>,
@@ -93,24 +102,32 @@ static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 thread_local!(static SYNC: RefCell<Sync> = RefCell::new(Sync::default()));
 
 /// GNOMAC_PASTEBOARD names a private pasteboard instead of the user's (tests).
-fn board() -> objc2::rc::Retained<NSPasteboard> {
+fn board() -> Retained<NSPasteboard> {
     match std::env::var("GNOMAC_PASTEBOARD") {
         Ok(n) if !n.is_empty() => NSPasteboard::pasteboardWithName(&NSString::from_str(&n)),
         _ => NSPasteboard::generalPasteboard(),
     }
 }
 
-fn read(b: &NSPasteboard) -> Option<Clip> {
-    let types: Vec<String> = b.types()?.iter().map(|t| t.to_string()).collect();
+/// Nothing is on the pasteboard, or not yet.
+#[derive(Debug, PartialEq)]
+struct Empty;
+
+/// Ok(None): a secret, or nothing Linux could take.
+fn read(b: &NSPasteboard) -> Result<Option<Clip>, Empty> {
+    let types: Vec<String> = b.types().ok_or(Empty)?.iter().map(|t| t.to_string()).collect();
+    if types.is_empty() {
+        return Err(Empty);
+    }
     if types.iter().any(|t| SECRET.contains(&t.as_str())) {
-        return None;
+        return Ok(None);
     }
     unsafe {
         if let Some(s) = b.stringForType(NSPasteboardTypeString) {
-            return Some((b't', s.to_string().into_bytes()));
+            return Ok(Some((b't', s.to_string().into_bytes())));
         }
         let data = |t| b.dataForType(t).map(|d| d.to_vec());
-        data(NSPasteboardTypePNG).map(|d| (b'p', d)).or_else(|| Some((b'i', data(NSPasteboardTypeTIFF)?))) // many Mac apps offer only TIFF
+        Ok(data(NSPasteboardTypePNG).map(|d| (b'p', d)).or_else(|| Some((b'i', data(NSPasteboardTypeTIFF)?)))) // many Mac apps offer only TIFF
     }
 }
 
@@ -137,14 +154,8 @@ fn write(b: &NSPasteboard, c: &Clip) {
     }
 }
 
-/// `gnomac clipboard` (tests): send whatever app is in front.
-pub static ANY_APP: AtomicBool = AtomicBool::new(false);
-
-fn linux_front() -> bool {
-    ANY_APP.load(SeqCst)
-        || NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).as_deref()
-            == Some(crate::ax::LINUX_APPS)
-}
+/// Called on another thread when something arrived from Linux: have `tick` run now, not at the next timer.
+pub static WAKE: OnceLock<fn()> = OnceLock::new();
 
 fn drop_link(log: fn(&str)) {
     if let Some(l) = LINK.lock().unwrap().take() {
@@ -153,9 +164,10 @@ fn drop_link(log: fn(&str)) {
     }
 }
 
-/// Called by the GUI on the main thread, a few times a second. `open`: the desktop's window exists. `busy`: an action
-/// runs (it may be stopping the machine): no new connection now.
-pub fn tick(cfg: &app::Config, open: bool, busy: bool, log: fn(&str)) {
+/// Called by the GUI on the main thread: twice a second, when Linux comes to the front, and at once when it copied (WAKE).
+/// `open`: the desktop's window exists. `busy`: an action runs (it may be stopping the machine): no new connection now.
+/// `front`: a Linux window is in front.
+pub fn tick(cfg: &app::Config, open: bool, busy: bool, front: bool, log: fn(&str)) {
     let b = board();
     SYNC.with(|s| s.borrow_mut().notice(b.changeCount())); // also while not connected: to know what is newer
     let want = cfg.clipboard && cfg.desktop.needs_clipboard_bridge() && open;
@@ -190,11 +202,11 @@ pub fn tick(cfg: &app::Config, open: bool, busy: bool, log: fn(&str)) {
             write(&b, &c);
             s.received(b.changeCount());
         }
-        if linux_front()
-            && s.take()
-            && let Some(c) = read(&b)
-        {
-            let _ = l.out.send(c);
+        if let Some(count) = l.empty.lock().unwrap().take() {
+            s.again(count);
+        }
+        if front && let Some(count) = s.take() {
+            let _ = l.out.send(count);
         }
     });
 }
@@ -215,7 +227,7 @@ pub fn status(cfg: &app::Config, open: bool) -> String {
 fn connect(machine: String, log: fn(&str)) {
     CONNECTING.store(true, SeqCst);
     std::thread::spawn(move || {
-        match crate::bridge::dial(&machine, crate::bridge::CLIP_PORT).and_then(|s| start(machine, s).map_err(|e| e.to_string())) {
+        match crate::bridge::dial(&machine, crate::bridge::CLIP_PORT).and_then(|s| start(machine, s, board).map_err(|e| e.to_string())) {
             Ok(l) => {
                 *LINK.lock().unwrap() = Some(l);
                 *PROBLEM.lock().unwrap() = None;
@@ -232,19 +244,28 @@ fn connect(machine: String, log: fn(&str)) {
     });
 }
 
-fn start(machine: String, sock: TcpStream) -> std::io::Result<Link> {
+fn start(machine: String, sock: TcpStream, board: fn() -> Retained<NSPasteboard>) -> std::io::Result<Link> {
     let (mut rd, mut wr) = (sock.try_clone()?, sock.try_clone()?);
     let alive = Arc::new(AtomicBool::new(true));
-    let (out, copies) = channel::<Clip>();
+    let (out, copies) = channel::<isize>();
+    let empty = Arc::<Mutex<Option<isize>>>::default();
     let (age, copy) = <(Arc<Mutex<Option<Clip>>>, Arc<Mutex<Option<Clip>>>)>::default();
-    let up = alive.clone();
+    let (up, none) = (alive.clone(), empty.clone());
     std::thread::spawn(move || {
-        while let Ok(mut c) = copies.recv() {
+        while let Ok(mut count) = copies.recv() {
             while let Ok(newer) = copies.try_recv() {
-                c = newer;
+                count = newer;
             }
             // a pool of its own: this thread has no run loop to empty one, and an image would stay in memory until it ends
-            if objc2::rc::autoreleasepool(|_| sendable(c)).is_some_and(|c| wr.write_all(&frame(&c)).is_err()) {
+            let c = autoreleasepool(|_| {
+                let b = board();
+                let c = read(&b).unwrap_or_else(|Empty| {
+                    *none.lock().unwrap() = Some(count);
+                    None
+                });
+                c.and_then(sendable).filter(|_| b.changeCount() == count) // else a newer copy is on its way, or came from Linux
+            });
+            if c.is_some_and(|c| wr.write_all(&frame(&c)).is_err()) {
                 break;
             }
         }
@@ -255,10 +276,13 @@ fn start(machine: String, sock: TcpStream) -> std::io::Result<Link> {
         while let Ok(f) = read_frame(&mut rd) {
             let slot = if f.0 == b'a' { &a } else { &c };
             *slot.lock().unwrap() = Some(f);
+            if let Some(wake) = WAKE.get() {
+                wake();
+            }
         }
         up.store(false, SeqCst);
     });
-    Ok(Link { machine, sock, out, alive, age, copy, waiting: Some(Instant::now()) })
+    Ok(Link { machine, sock, out, empty, alive, age, copy, waiting: Some(Instant::now()) })
 }
 
 #[cfg(test)]
@@ -274,14 +298,22 @@ mod tests {
         let mut s = Sync::default();
         s.notice(1);
         s.connected(None); // nothing in Linux yet: the Mac's copy goes there
-        assert!(s.take() && !s.take(), "once");
+        assert_eq!((s.take(), s.take()), (Some(1), None), "once");
         s.received(2); // Linux copied; our own write
         s.notice(2);
-        assert!(!s.take(), "what Linux just sent");
+        assert!(s.take().is_none(), "what Linux just sent");
         s.notice(3); // a password: taken, but read() gives nothing
-        assert!(s.take());
+        assert!(s.take().is_some());
         s.notice(4); // what was synced before the password, copied again
-        assert!(s.take(), "Linux must get it, whatever it had before");
+        assert!(s.take().is_some(), "Linux must get it, whatever it had before");
+        s.notice(5);
+        assert_eq!(s.take(), Some(5));
+        s.again(5); // read before its app had put anything there
+        assert_eq!((s.take(), s.take()), (Some(5), None));
+        s.notice(6);
+        s.take();
+        s.again(5);
+        assert_eq!(s.take(), None, "an old one");
     }
 
     #[test]
@@ -290,16 +322,16 @@ mod tests {
         let mut s = Sync::default();
         s.notice(1);
         s.connected(old);
-        assert!(!s.take(), "was there before Gnomac started: nobody knows how old");
+        assert!(s.take().is_none(), "was there before Gnomac started: nobody knows how old");
         s.notice(2);
         s.connected(old);
-        assert!(s.take(), "copied on the Mac just now");
+        assert!(s.take().is_some(), "copied on the Mac just now");
         s.notice(3);
         std::thread::sleep(Duration::from_millis(5));
         s.connected(Some(Duration::ZERO));
-        assert!(!s.take(), "Linux copied last");
+        assert!(s.take().is_none(), "Linux copied last");
         s.notice(4);
-        assert!(s.take(), "later copies go on");
+        assert!(s.take().is_some(), "later copies go on");
     }
 
     #[test]
@@ -329,22 +361,60 @@ mod tests {
             objc2_app_kit::NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
                 objc2_app_kit::NSBitmapImageRep::alloc(), std::ptr::null_mut(), side, side, 8, 4, true, false, objc2_app_kit::NSDeviceRGBColorSpace, 0, 0)
         };
-        objc2::rc::autoreleasepool(|_| rep.unwrap().TIFFRepresentation().unwrap().to_vec())
+        autoreleasepool(|_| rep.unwrap().TIFFRepresentation().unwrap().to_vec())
+    }
+
+    /// A connected link that reads `board`, and Linux's end of it.
+    fn linked(board: fn() -> Retained<NSPasteboard>) -> (Link, TcpStream) {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = start("m".into(), TcpStream::connect(srv.local_addr().unwrap()).unwrap(), board).unwrap();
+        let far = srv.accept().unwrap().0;
+        far.set_read_timeout(Some(Duration::from_millis(500))).unwrap();
+        (l, far)
+    }
+    fn named(what: &str) -> Retained<NSPasteboard> {
+        NSPasteboard::pasteboardWithName(&NSString::from_str(&format!("gnomac-test-{what}-{}", std::process::id())))
     }
 
     #[test]
     fn copies_leave_no_memory_behind() {
-        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let l = start("m".into(), TcpStream::connect(srv.local_addr().unwrap()).unwrap()).unwrap();
-        let (mut got, image) = (srv.accept().unwrap().0, tiff(2000));
-        let mut after = vec![];
+        let (l, mut far) = linked(|| named("memory"));
+        far.set_read_timeout(None).unwrap();
+        let (b, image, mut after) = (named("memory"), tiff(2000), vec![]);
         for _ in 0..20 {
-            l.out.send((b'i', image.clone())).unwrap();
-            assert_eq!(read_frame(&mut got).unwrap().0, b'p');
+            autoreleasepool(|_| {
+                b.clearContents();
+                unsafe { b.setData_forType(Some(&NSData::with_bytes(&image)), NSPasteboardTypeTIFF) };
+                l.out.send(b.changeCount()).unwrap();
+            });
+            assert_eq!(read_frame(&mut far).unwrap().0, b'p');
             after.push(memory() >> 20);
         }
         println!("MB after each copy of {} MB: {after:?}", image.len() >> 20);
+        b.clearContents();
         assert!(after[19] < after[4] + 40, "{after:?}");
+    }
+
+    #[test]
+    fn only_the_copy_asked_for_is_sent() {
+        let (l, mut far) = linked(|| named("asked"));
+        let b = named("asked");
+        write(&b, &t("old"));
+        let old = b.changeCount();
+        write(&b, &t("new"));
+        l.out.send(old).unwrap();
+        assert!(read_frame(&mut far).is_err(), "replaced meanwhile");
+        l.out.send(b.changeCount()).unwrap();
+        assert_eq!(read_frame(&mut far).unwrap(), t("new"));
+        write(&b, &t("secret"));
+        b.setString_forType(&NSString::from_str(""), &NSString::from_str(SECRET[0]));
+        l.out.send(b.changeCount()).unwrap();
+        assert!(read_frame(&mut far).is_err() && l.empty.lock().unwrap().is_none(), "never sent, and not asked for again");
+        let count = b.clearContents();
+        l.out.send(count).unwrap();
+        assert!(read_frame(&mut far).is_err());
+        assert_eq!(l.empty.lock().unwrap().take(), Some(count), "to be read again");
+        b.clearContents();
     }
 
     #[test]
@@ -359,11 +429,11 @@ mod tests {
     fn concealed_copies_are_not_read() {
         let b = NSPasteboard::pasteboardWithUniqueName();
         write(&b, &t("plain"));
-        assert_eq!(read(&b), Some(t("plain")));
+        assert_eq!(read(&b), Ok(Some(t("plain"))));
         for s in SECRET {
             write(&b, &t("secret"));
             b.setString_forType(&NSString::from_str(""), &NSString::from_str(s));
-            assert_eq!(read(&b), None, "{s}");
+            assert_eq!(read(&b), Ok(None), "{s}");
         }
     }
 }
