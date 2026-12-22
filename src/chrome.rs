@@ -6,10 +6,20 @@ use crate::orb::Orb;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::time::Duration;
 
 const GUEST: &str = include_str!("../guest/chrome-import.py");
-/// Copied as-is. Preferences are left out: they hold Mac paths and per-machine hashes.
-const PLAIN: &[&str] = &["Bookmarks", "History"];
+/// The cookies of Google's own sites (SQL over Chrome's cookies table), and Google's sign-in cookies wherever they are.
+/// They never leave the Mac: Google ends a sign-in that shows up on a second system, on the Mac too. Linux Chrome's own
+/// are kept by an import (guest/chrome-import.py).
+const GOOGLE: &str = "(EXISTS (SELECT 1 FROM (SELECT 'google' AS site UNION VALUES ('google.__'), ('google.___'), ('google.co.__'), \
+    ('google.com.__'), ('youtube.com'), ('youtube-nocookie.com'), ('youtubekids.com'), ('youtu.be'), ('gmail.com'), ('googlemail.com'), \
+    ('googleusercontent.com'), ('googleapis.com'), ('googlesource.com'), ('withgoogle.com'), ('blogger.com'), ('android.com'), \
+    ('chrome.com')) WHERE '.' || ltrim(host_key, '.') LIKE '%.' || site) \
+    OR name GLOB '__Secure-[0-9]PSID*' OR name GLOB '__Secure-[0-9]PAPISID' OR name GLOB '__Host-[0-9]PLSID' \
+    OR name IN ('LSID', 'SAPISID', '__Secure-OSID'))";
+/// Said before the import and with its result.
+pub const GOOGLE_NOTE: &str = "Google accounts are not copied: sign in once in Linux.";
 /// File, table, column of each encrypted store.
 const SECRET: &[(&str, &str, &str)] = &[("Cookies", "cookies", "encrypted_value"), ("Login Data", "logins", "password_value")];
 
@@ -154,7 +164,55 @@ pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data: t
     Full Disk Access (Import… in the app opens it for you), then try again.";
 
 fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
-    crate::orb::run_cmd(Command::new("/usr/bin/sqlite3").arg(db).arg(sql), &db.display().to_string())
+    let out = crate::orb::output_within(Command::new("/usr/bin/sqlite3").arg(db).arg(sql), Duration::from_secs(60))?;
+    crate::orb::ok(out, &db.display().to_string())
+}
+
+/// Passwords saved to a Google Account are in a database of their own, which Linux Chrome empties unless it is signed in
+/// to that account: they go in with the profile's own. For a login that is in both, the profile's stays.
+fn add_account_logins(src: &Path, tmp: &Path) -> Result<(), String> {
+    const ACCOUNT: &str = "Login Data For Account";
+    let main = tmp.join("Login Data");
+    if snapshot(&src.join(ACCOUNT), tmp)?.is_none() {
+        return Ok(());
+    }
+    let cols = sqlite(&main, r#"SELECT group_concat('"' || name || '"') FROM pragma_table_info('logins') WHERE name <> 'id'"#)?;
+    let cols = cols.trim();
+    let from = tmp.join(ACCOUNT).display().to_string().replace('\'', "''");
+    sqlite(&main, &format!("ATTACH '{from}' AS account; INSERT OR IGNORE INTO main.logins ({cols}) SELECT {cols} FROM account.logins;")).map(drop)
+}
+
+/// Drop Google's cookies from the copy, and what is left of them in the file.
+fn drop_google(db: &Path) -> Result<(), String> {
+    sqlite(db, &format!("PRAGMA secure_delete = ON; DELETE FROM cookies WHERE {GOOGLE}; VACUUM;")).map(drop)
+}
+
+/// Chrome keeps the bookmarks of a signed-in Google Account in a file of their own: one tree of both, or None without any.
+/// Chrome numbers the entries anew when it finds the checksum missing.
+fn bookmarks(own: Option<Vec<u8>>, account: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    let read = |b: Option<Vec<u8>>| serde_json::from_slice::<serde_json::Value>(&b?).ok().filter(|v| v["roots"].is_object());
+    let (mut all, more) = match (read(own), read(account)) {
+        (Some(a), b) => (a, b),
+        (None, b) => (b?, None),
+    };
+    let top = all.as_object_mut()?;
+    top.remove("checksum");
+    top.remove("sync_metadata"); // the account's state on this Mac
+    for (name, root) in more.iter().flat_map(|m| m["roots"].as_object()).flatten() {
+        if let (Some(to), Some(from)) = (top["roots"][name]["children"].as_array_mut(), root["children"].as_array()) {
+            to.extend(from.iter().cloned());
+        }
+    }
+    serde_json::to_vec(&all).ok()
+}
+
+/// "37 passwords", and what is missing: why there are none, or how many could not be read.
+fn counted(n: usize, of: usize, what: &str) -> String {
+    match of - n {
+        0 if n == 0 && what == "passwords" => "no passwords (this profile has none saved on this Mac; signing in to Chrome in Linux brings synced ones)".into(),
+        0 => format!("{n} {what}"),
+        lost => format!("{n} {what} ({lost} more could not be decrypted)"),
+    }
 }
 
 /// A consistent copy of a Chrome database that Chrome may have open: the file plus its journal, then folded together.
@@ -179,8 +237,12 @@ fn major(version: &str) -> u32 {
 
 /// Linux Chrome must be closed and no older than Mac Chrome (an older one can't open newer databases).
 pub fn preflight(o: &Orb, machine: &str) -> Result<(), String> {
-    let out =
-        o.script(machine, "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING", &mut |_| {})?;
+    let out = o.script_within(
+        machine,
+        "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING",
+        Some(crate::orb::SLOW),
+        &mut |_| {},
+    )?;
     if out.contains("MISSING") {
         return Err("Google Chrome isn't installed in Linux: turn it on in Apps first".into());
     }
@@ -216,7 +278,15 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
     let r = (|| {
         let (mut files, mut updates, mut counts) = (vec![], serde_json::Map::new(), vec![]);
         for &(file, table, col) in SECRET {
-            let Some(data) = snapshot(&src.join(file), &tmp)? else { continue };
+            if snapshot(&src.join(file), &tmp)?.is_none() {
+                continue;
+            }
+            if file == "Login Data" {
+                add_account_logins(&src, &tmp)?;
+            } else {
+                drop_google(&tmp.join(file))?;
+            }
+            let data = std::fs::read(tmp.join(file)).map_err(|e| e.to_string())?;
             let rows = sqlite(&tmp.join(file), &format!("SELECT rowid || '|' || hex({col}) FROM {table} WHERE length({col}) > 3"))?;
             let fixed: Vec<_> = rows
                 .lines()
@@ -227,19 +297,24 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
                     Some(serde_json::json!([id.parse::<i64>().ok()?, new.iter().map(|b| format!("{b:02x}")).collect::<String>()]))
                 })
                 .collect();
-            counts.push(format!("{} {}", fixed.len(), if file == "Cookies" { "cookies" } else { "passwords" }));
+            counts.push(counted(fixed.len(), rows.lines().count(), if file == "Cookies" { "cookies" } else { "passwords" }));
             updates.insert(file.into(), fixed.into());
             files.push((file, data));
         }
-        for &file in PLAIN {
-            let p = src.join(file);
-            let data = if file == "History" { snapshot(&p, &tmp)? } else { std::fs::read(&p).ok() };
-            if let Some(d) = data {
-                files.push((file, d));
-                counts.push(file.to_lowercase());
+        // Preferences are left out: they hold Mac paths and per-machine hashes
+        match bookmarks(std::fs::read(src.join("Bookmarks")).ok(), std::fs::read(src.join("AccountBookmarks")).ok()) {
+            Some(d) => {
+                files.push(("Bookmarks", d));
+                counts.push("bookmarks".into());
             }
+            None => counts.push("no bookmarks (none are saved on this Mac; signing in to Chrome in Linux brings synced ones)".into()),
         }
-        let header = serde_json::json!({ "files": files.iter().map(|(f, d)| serde_json::json!([f, d.len()])).collect::<Vec<_>>(), "updates": updates });
+        if let Some(d) = snapshot(&src.join("History"), &tmp)? {
+            files.push(("History", d));
+            counts.push("history".into());
+        }
+        let header =
+            serde_json::json!({ "files": files.iter().map(|(f, d)| serde_json::json!([f, d.len()])).collect::<Vec<_>>(), "updates": updates, "keep": GOOGLE });
         send(o, machine, &header.to_string(), &files)?;
         Ok(counts.join(", "))
     })();
@@ -250,7 +325,7 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
 /// Header line, then each file's bytes, into the guest script's stdin.
 fn send(o: &Orb, machine: &str, header: &str, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
     let input: Vec<u8> = [header.as_bytes(), b"\n"].concat().into_iter().chain(files.iter().flat_map(|(_, d)| d.iter().copied())).collect();
-    o.python(machine, GUEST, &[], &input).map(drop).map_err(|e| format!("import into Linux Chrome failed: {e}"))
+    o.python(machine, GUEST, &[], &input, Duration::from_secs(300)).map(drop).map_err(|e| format!("import into Linux Chrome failed: {e}"))
 }
 
 #[cfg(test)]
@@ -264,7 +339,66 @@ mod tests {
         let out = transcode(&mac, &linux, &blob).unwrap();
         assert_eq!(aes(true, &linux, &out[3..]).unwrap(), b"session=abc");
         assert!(transcode(&mac, &linux, b"plain").is_none());
+        assert_eq!(counted(3, 5, "passwords"), "3 passwords (2 more could not be decrypted)");
+        assert!(counted(0, 0, "passwords").starts_with("no passwords") && counted(0, 0, "cookies") == "0 cookies");
         assert_eq!(major("Google Chrome 159.0.8154.112 "), 159);
+    }
+
+    #[test]
+    fn passwords_of_the_google_account_come_along() {
+        let d = std::env::temp_dir().join(format!("gnomac-logins-{}", std::process::id()));
+        let (src, tmp) = (d.join("it's a profile"), d.join("tm'p"));
+        std::fs::create_dir_all(&src).unwrap();
+        std::fs::create_dir_all(&tmp).unwrap();
+        let table = "CREATE TABLE logins (site, user, password_value, id INTEGER PRIMARY KEY AUTOINCREMENT, UNIQUE (site, user));";
+        sqlite(&src.join("Login Data"), &format!("{table} INSERT INTO logins VALUES ('a', 'me', 'own', 1);")).unwrap();
+        sqlite(&src.join("Login Data For Account"), &format!("{table} INSERT INTO logins VALUES ('a', 'me', 'x', 1), ('b', 'me', 'acc', 2);")).unwrap();
+        snapshot(&src.join("Login Data"), &tmp).unwrap();
+        add_account_logins(&src, &tmp).unwrap();
+        assert_eq!(sqlite(&tmp.join("Login Data"), "SELECT site, password_value FROM logins ORDER BY site").unwrap(), "a|own\nb|acc\n");
+        std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn google_sign_ins_stay_on_the_mac() {
+        let db = std::env::temp_dir().join(format!("gnomac-cookies-{}", std::process::id()));
+        let _ = std::fs::remove_file(&db);
+        let google = [
+            ".google.com",
+            "accounts.google.com",
+            ".google.fi",
+            ".google.co.uk",
+            "mail.google.com.au",
+            ".youtube.com",
+            "www.youtube.com",
+            "gemini.google",
+            ".googleusercontent.com",
+        ];
+        let others = ["github.com", ".notgoogle.com", "google.example.com", "youtube.com.example.org", ".myyoutube.com"];
+        let rows: Vec<_> =
+            google.iter().map(|h| (h, "gone")).chain(others.iter().map(|h| (h, "stays"))).map(|(h, v)| format!("('{h}', 'SID', '{v}')")).collect();
+        let sql =
+            format!("CREATE TABLE cookies (host_key, name, value); INSERT INTO cookies VALUES {}, ('.x.example', '__Secure-1PSIDTS', 'gone')", rows.join(","));
+        sqlite(&db, &sql).unwrap();
+        drop_google(&db).unwrap();
+        assert_eq!(sqlite(&db, "SELECT host_key FROM cookies").unwrap().lines().collect::<Vec<_>>(), others);
+        assert!(!String::from_utf8_lossy(&std::fs::read(&db).unwrap()).contains("gone"), "nothing of them is left in the file");
+        std::fs::remove_file(&db).unwrap();
+    }
+
+    #[test]
+    fn bookmarks_of_the_google_account_come_along() {
+        let file =
+            |n: &str| Some(format!(r#"{{"checksum":"x","sync_metadata":"s","roots":{{"bookmark_bar":{{"children":[{{"name":"{n}"}}]}}}}}}"#).into_bytes());
+        let names = |b: Option<Vec<u8>>| {
+            let v: serde_json::Value = serde_json::from_slice(&b.unwrap()).unwrap();
+            assert!(v["checksum"].is_null() && v["sync_metadata"].is_null());
+            v["roots"]["bookmark_bar"]["children"].as_array().unwrap().iter().map(|c| c["name"].as_str().unwrap().to_string()).collect::<Vec<_>>()
+        };
+        assert_eq!(names(bookmarks(file("own"), file("account"))), ["own", "account"]);
+        assert_eq!(names(bookmarks(None, file("account"))), ["account"]);
+        assert_eq!(names(bookmarks(file("own"), None)), ["own"]);
+        assert!(bookmarks(None, Some(b"not json".to_vec())).is_none());
     }
 
     /// Known answers from independent implementations: Linux Chrome's v10 key (PBKDF2-HMAC-SHA1 of "peanuts",

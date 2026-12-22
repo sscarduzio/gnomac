@@ -127,7 +127,7 @@ pub fn parse_window_ids(json: &str, rule: &str, machines: impl FnOnce() -> Resul
     let named = |f: &dyn Fn(&str) -> bool| -> Vec<(u64, &str)> {
         wins.iter().filter_map(|w| Some((w["id"].as_u64()?, w["title"].as_str()?))).filter(|(_, t)| f(t)).collect()
     };
-    let ours = named(&|t| crate::provision::title_matches(rule, t));
+    let ours = named(&|t| if rule == crate::provision::KWIN_OUTPUT { t.contains(rule) } else { t == rule });
     let Some((prefix, _)) = rule.split_once(" — ").filter(|_| ours.is_empty()) else {
         return Ok(ours.into_iter().map(|w| w.0).collect());
     };
@@ -178,6 +178,15 @@ pub fn error_text(stderr: &str) -> String {
     if lines.is_empty() { "failed".into() } else { lines.join(" ") }
 }
 
+/// What a failed script said. Of a Python traceback only its last line, which says what went wrong; the rest is logged.
+fn python_error(said: &str) -> String {
+    if said.contains("Traceback (most recent call last)") {
+        crate::app::log(said);
+        return said.trim().lines().last().unwrap_or_default().to_string();
+    }
+    said.trim().to_string()
+}
+
 /// Thin wrapper around one `orbctl` binary (orbctl and orb are the same program).
 #[derive(Clone)]
 pub struct Orb {
@@ -198,7 +207,12 @@ fn query_deadline(args: &[&str]) -> Option<Duration> {
 
 /// Like `Command::output`, but the child is killed after `limit`.
 pub fn output_within(cmd: &mut Command, limit: Duration) -> Result<Output, String> {
-    let mut child = cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
+    output_fed(cmd, vec![], limit)
+}
+
+/// The same, with `input` on its stdin.
+fn output_fed(cmd: &mut Command, input: Vec<u8>, limit: Duration) -> Result<Output, String> {
+    let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().map_err(|e| e.to_string())?;
     let (out, err) = (child.stdout.take().unwrap(), child.stderr.take().unwrap());
     let read = |mut r: Box<dyn std::io::Read + Send>| {
         std::thread::spawn(move || {
@@ -208,6 +222,9 @@ pub fn output_within(cmd: &mut Command, limit: Duration) -> Result<Output, Strin
         })
     };
     let (o, e) = (read(Box::new(out)), read(Box::new(err)));
+    // on its own thread too; a child that ends without reading it all says why through its exit status
+    let mut stdin = child.stdin.take().unwrap();
+    std::thread::spawn(move || stdin.write_all(&input));
     let end = std::time::Instant::now() + limit;
     let status = loop {
         if let Some(s) = child.try_wait().map_err(|e| e.to_string())? {
@@ -251,23 +268,21 @@ impl Orb {
     /// Run a Python script in the machine with `input` on its stdin (secrets stay off the command line).
     /// Returns its stdout; an error carries its output.
     /// `args` become sys.argv[1..].
-    pub fn python(&self, machine: &str, code: &str, args: &[&str], input: &[u8]) -> Result<String, String> {
-        use std::io::Write;
-        let mut child = Command::new(&self.bin)
-            .args(["run", "-m", machine, "python3", "-c", code])
-            .args(args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("orb: {e}"))?;
-        let wrote = child.stdin.take().unwrap().write_all(input);
-        let out = child.wait_with_output().map_err(|e| e.to_string())?;
-        let (o, e) = (String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr));
-        if !out.status.success() || wrote.is_err() {
-            return Err(format!("{}{}", o, e).trim().to_string());
+    pub fn python(&self, machine: &str, code: &str, args: &[&str], input: &[u8], limit: Duration) -> Result<String, String> {
+        let secs = limit.as_secs().to_string();
+        let mut cmd = Command::new(&self.bin);
+        // stopped inside the machine (a killed orbctl may leave it running there); the Mac's own limit is for an orbctl that hangs
+        cmd.args(["run", "-m", machine, "timeout", "-k", "10", &secs, "python3", "-c", code]).args(args);
+        let late = || format!("it was not done within {secs} s and was stopped: try again");
+        let out = output_fed(&mut cmd, input.to_vec(), limit + Duration::from_secs(20)).map_err(|_| late())?;
+        if out.status.success() {
+            return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
         }
-        Ok(o)
+        if matches!(out.status.code(), Some(124 | 137)) {
+            return Err(late());
+        }
+        let all = [out.stdout, out.stderr].concat();
+        Err(python_error(&String::from_utf8_lossy(&all)))
     }
 
     /// orbctl with no stdin. Queries the poller makes every few seconds get a deadline (a wedged OrbStack must not

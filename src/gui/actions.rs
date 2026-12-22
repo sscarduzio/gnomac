@@ -308,7 +308,7 @@ impl View {
             act::CHROME_IMPORT | act::T3_IMPORT if st.installed() && !self.enabled(k) && self.idle() && self.ready() => {
                 format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
             }
-            act::CHROME_IMPORT => "Your sign-ins, saved passwords, bookmarks and history.".into(),
+            act::CHROME_IMPORT => "Sign-ins to most sites, saved passwords, bookmarks and history. Not Google accounts.".into(),
             act::T3_IMPORT => "Labs, threads, composer, sidebar and fonts, from the T3 web app.".into(),
             act::SSH_IMPORT => "The Mac's own ~/.ssh, linked: always the same in both.".into(),
             act::GH_IMPORT => "The GitHub CLI (gh) in Linux, signed in as you are on the Mac.".into(),
@@ -532,7 +532,7 @@ fn import(mtm: MainThreadMarker, tag: isize) -> Option<Import> {
             let p = chrome_profile_picker(mtm)?;
             (
                 "Importing from Mac Chrome",
-                Box::new(move |o, c| crate::chrome::import(o, c.machine(), &p).map(|s| format!("Imported {s}. Open Chrome in Linux."))),
+                Box::new(move |o, c| crate::chrome::import(o, c.machine(), &p).map(|s| format!("Imported {s}. {}", crate::chrome::GOOGLE_NOTE))),
             )
         }
         act::SSH_IMPORT => ("Linking SSH keys", Box::new(|o, c| crate::dotfiles::ssh(o, c.machine()).map(|s| format!("Imported {s}.")))),
@@ -557,7 +557,7 @@ fn import(mtm: MainThreadMarker, tag: isize) -> Option<Import> {
                 mtm,
                 "Import from Mac T3",
                 "Copies your T3 web app preferences (app.t3.codes in Mac Chrome): labs, threads, composer, \
-                 sidebar, fonts and more, into T3 Code in Linux. Quit T3 Code in Linux first. The old settings stay as \
+                 sidebar, fonts and more, into T3 Code in Linux. Quit T3 Code in Linux first, and have the desktop open: T3 Code opens there for a moment. The old settings stay as \
                  client-settings.json.before-import.\n\nModels and providers live on the T3 server you connect to and come with it.",
                 "Import",
             )
@@ -585,11 +585,12 @@ fn chrome_profile_picker(mtm: MainThreadMarker) -> Option<String> {
             return None;
         }
     };
-    a.setInformativeText(&ns("Copies the profile's cookies (your signed-in sessions), saved passwords, bookmarks and history into Chrome \
+    a.setInformativeText(&ns("Copies the profile's cookies (your sign-ins to most sites), saved passwords, bookmarks and history into Chrome \
         in Linux, replacing what is there (kept as \"…before-import\" files). Quit Chrome in Linux first; Mac Chrome can stay open.\n\n\
         macOS asks whether Gnomac may use Chrome's key from your Keychain: allow it. In Linux, the imported passwords and \
         cookies are protected only by the machine's file permissions (Linux Chrome's built-in key), not by a keyring.\n\n\
-        Some sites tie a sign-in to the device (Google's device-bound sessions, banks) and will still ask you to sign in."));
+        Google accounts are not copied: Google signs you out everywhere when one sign-in is used on two systems. Sign in once in Linux; \
+        signing in to Chrome there also brings synced passwords and bookmarks. Most other sites stay signed in; some, like banks, ask again."));
     let pick = NSPopUpButton::initWithFrame_pullsDown(NSPopUpButton::alloc(mtm), NSRect::new(NSPoint::new(0., 0.), NSSize::new(260., 26.)), false);
     for (dir, name) in &profiles {
         pick.addItemWithTitle(&ns(&format!("{name} ({dir})")));

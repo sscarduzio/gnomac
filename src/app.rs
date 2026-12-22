@@ -410,7 +410,14 @@ pub fn status(cfg: &Config, probe: bool) -> Status {
 /// The open desktop's window id. Only our titled window counts: the stock viewer's "Mutter Development Kit" could be
 /// another machine's.
 pub fn find_window(o: &Orb, cfg: &Config) -> Result<Option<u64>, String> {
-    Ok(o.window_ids(&window_rule(cfg))?.into_iter().next())
+    if let Some(id) = o.window_ids(&window_rule(cfg))?.into_iter().next() {
+        return Ok(Some(id));
+    }
+    // KWin's own title: this machine's only if its KWin runs without our library (opened by an older Gnomac)
+    let old = if cfg.desktop == provision::Desktop::Kde { o.window_ids(provision::KWIN_OUTPUT)?.into_iter().next() } else { None };
+    let Some(id) = old.filter(|_| o.running(cfg.machine()).unwrap_or(true)) else { return Ok(None) };
+    let ours = r#"p=$(pgrep -xu "$(id -u)" kwin_wayland_wr | head -1); [ -z "$p" ] || grep -qa libgnomac-title "/proc/$p/environ" || echo ours"#;
+    Ok(o.peek(cfg.machine(), ours, orb::QUICK)?.contains("ours").then_some(id))
 }
 
 fn lock_file(machine: &str) -> PathBuf {

@@ -63,6 +63,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/prefs.sh",
     "kde/shutdown.py",
     "kde/kde-keys.c",
+    "kde/window-title.c",
     "kde/build-keys.sh",
     "kde/gnomac-kde-keys.desktop",
     "kde/gnomac-session.service",
@@ -120,13 +121,11 @@ impl Desktop {
         }
     }
     /// How the desktop's Mac window is found (`title_matches`). GNOME: our patched viewer names it after the machine.
-    /// KDE: nested KWin's "KDE Wayland Compositor WL-0 — Press right control...", which it translates to Plasma's
-    /// language, all but the output's name (ponytail: so one KDE machine's window at a time; KWin offers no title
-    /// option, and OrbStack lists no app id for it).
+    /// KDE: our library names KWin's (guest/kde/window-title.c).
     pub fn window_rule(self, machine: &str) -> String {
         match self {
             Desktop::Gnome => format!("{}{machine}", crate::app::WINDOW_TITLE),
-            Desktop::Kde => KWIN_OUTPUT.into(),
+            Desktop::Kde => format!("{KDE_TITLE}{machine}"),
         }
     }
     /// The script that applies the app's preferences.
@@ -165,10 +164,14 @@ impl Desktop {
     }
 }
 
-const KWIN_OUTPUT: &str = "WL-0";
+const KDE_TITLE: &str = "KDE Plasma — ";
+/// In KWin's own title, "KDE Wayland Compositor WL-0 — Press right control...", all but this is translated to Plasma's
+/// language. A Plasma opened by Gnomac 0.2.1 or older has it.
+pub const KWIN_OUTPUT: &str = "WL-0";
 
+/// `rule`: Desktop::window_rule, or KWIN_OUTPUT. A window with KWin's own title could be any KDE machine's.
 pub fn title_matches(rule: &str, title: &str) -> bool {
-    title == rule || (rule == KWIN_OUTPUT && title.contains(rule))
+    title == rule || ((rule == KWIN_OUTPUT || rule.starts_with(KDE_TITLE)) && title.contains(KWIN_OUTPUT))
 }
 
 pub struct Step {
@@ -205,7 +208,7 @@ pub const STEPS: &[Step] = &[
     step("assets", "Copying setup files into the machine", &[]),
     step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
     gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
-    kde("kdekeys", "Building the key helper (Cmd as Super)", &["kde/kde-keys.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"]),
+    kde("kdekeys", "Building the key helper (Cmd as Super)", &["kde/kde-keys.c", "kde/window-title.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("flatpak", "Setting up Flathub with GPU drivers", &["flatpak-venus.sh"]),
@@ -739,7 +742,8 @@ mod tests {
         let kde = Desktop::Kde.window_rule("m");
         assert!(title_matches(&kde, "KDE Wayland Compositor WL-0 — Press right control key to grab pointer"));
         assert!(title_matches(&kde, "KDE-Wayland-Compositor WL-0 — Drücken sie die rechte Strg-Taste, um den Mauszeiger einzufangen"));
-        assert!(!title_matches(&kde, "GNOME — gnome"));
+        assert!(title_matches(&kde, "KDE Plasma — m") && !title_matches(&kde, "KDE Plasma — m2") && !title_matches(&kde, "GNOME — gnome"));
+        assert!(asset("kde/window-title.c").contains(&format!("u\"{KDE_TITLE}\"")));
         assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
     }
 

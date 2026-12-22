@@ -3,7 +3,7 @@
 # storage -> T3 Code's own localStorage (origin t3code://app): T3 is started in the open desktop (hidden, on
 # Electron's headless platform, it crashes) with a debug port on localhost only, the keys are set through the page, the
 # page reloads so the app adopts them, and T3 closes.
-import base64, glob, json, os, random, socket, struct, subprocess, sys, time, urllib.request
+import base64, glob, json, os, random, signal, socket, struct, subprocess, sys, time, urllib.request
 
 if subprocess.run(["pgrep", "-xu", str(os.getuid()), "t3code"], capture_output=True).returncode == 0:
     sys.exit("T3 Code is open in Linux: quit it there, then import again")
@@ -59,10 +59,16 @@ class WS:  # just enough WebSocket for the DevTools protocol on localhost
 app = (glob.glob(os.path.expanduser("~/Applications/t3code/*.AppImage")) or [None])[0]
 if not app: sys.exit("T3 Code isn't installed in Linux: turn it on in Apps first")
 port = random.randint(20000, 60000)
-# The desktop's own display, not OrbStack's (which this shell has)
-session = dict(l.split("=", 1) for l in subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True).stdout.splitlines() if "=" in l)
-if "WAYLAND_DISPLAY" not in session: sys.exit("Open the desktop first: T3 Code has to start there for a moment")
-env = dict(os.environ, T3CODE_DISABLE_AUTO_UPDATE="1", **{k: session[k] for k in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP") if k in session})
+# In the desktop: with its display and buses, from its shell's environment (this shell has OrbStack's). GNOME's own
+# environment names the display it is shown on, not the one it offers (guest/gnome-session.sh).
+pids = [subprocess.run(["pgrep", "-xu", str(os.getuid()), s], capture_output=True, text=True).stdout.split() for s in ("gnome-shell", "plasmashell")]
+gnome, pid = bool(pids[0]), (pids[0] + pids[1] + [None])[0]
+if not pid: sys.exit("Open the desktop first: T3 Code has to start there for a moment")
+shell = dict(l.split("=", 1) for l in open(f"/proc/{pid}/environ").read().split("\0") if "=" in l)
+if gnome: shell["WAYLAND_DISPLAY"] = "gnome-wl"
+env = dict(os.environ, T3CODE_DISABLE_AUTO_UPDATE="1",
+           **{k: shell[k] for k in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if k in shell})
+signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))  # Gnomac's time limit: close T3 on the way out
 env.pop("DISPLAY", None)  # as in its launcher
 proc = subprocess.Popen([app, "--ozone-platform=wayland", f"--remote-debugging-port={port}", "--remote-debugging-address=127.0.0.1"],
                         env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)

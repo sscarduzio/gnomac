@@ -280,7 +280,7 @@ pub fn import(o: &Orb, machine: &str) -> Result<String, String> {
     let (settings, storage) = find()?;
     let (n, m) = (settings.len(), storage.len());
     let input = serde_json::json!({ "settings": settings, "storage": storage }).to_string();
-    let out = o.python(machine, GUEST, &[], input.as_bytes())?;
+    let out = o.python(machine, GUEST, &[], input.as_bytes(), std::time::Duration::from_secs(180))?;
     Ok(format!("{n} T3 settings and {m} saved items ({})", out.trim()))
 }
 

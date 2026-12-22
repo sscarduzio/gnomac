@@ -62,7 +62,7 @@ if a[1] == "id" {
 }
 S
     swiftc -O -o "$SHOT" "$SHOT.swift"; }
-  local id; id=$("$SHOT" id "$([ "$GNOMAC_DESKTOP" = kde ] && echo WL-0 || echo "GNOME — $M")")
+  local id; id=$("$SHOT" id "$([ "$GNOMAC_DESKTOP" = kde ] && echo "KDE Plasma — $M" || echo "GNOME — $M")")
   [ -n "$id" ] && screencapture -x -o -l"$id" "$1"
 }
 overview_off() { # GNOME starts with it open

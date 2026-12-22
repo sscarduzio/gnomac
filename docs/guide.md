@@ -68,11 +68,16 @@ in Linux). Before Linux is set up, the page is a list of choices for the setup.
 ![Import page](screenshots/settings-import.png)
 
 What you use on this Mac, brought into Linux. Nothing on the Mac changes.
-- **Chrome Profile**: sign-ins, passwords, bookmarks and history. macOS asks you to allow Gnomac to read Chrome's data (Full Disk
+- **Chrome Profile**: sign-ins to most sites, passwords, bookmarks and history. Not Google accounts: Google signs you out everywhere
+  when one sign-in is used on two systems. Sign in once in Linux; importing again leaves that sign-in alone. macOS asks you to allow Gnomac to read Chrome's data (Full Disk
   Access) the first time.
-- **T3 Code Settings**: from the T3 web app in Mac Chrome.
-- **SSH Keys and Hosts**: links to the Mac's `~/.ssh`.
+  Passwords and bookmarks saved to your Google Account are included, as far as Chrome keeps them on this Mac. Quit Chrome in Linux first.
+- **T3 Code Settings**: from the T3 web app in Mac Chrome. Quit T3 Code in Linux first and have the desktop open: T3 Code opens there
+  for a few seconds to take the settings.
+- **SSH Keys and Hosts**: links to the Mac's `~/.ssh`. Its config is read live; Apple's `UseKeychain` in it is skipped.
 - **GitHub Sign-In**: installs `gh` in Linux, signed in as on the Mac.
+
+The row shows how it goes and, if it fails, why. An import that takes too long is stopped and says so; run it again.
 
 ## Permissions
 

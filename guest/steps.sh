@@ -227,7 +227,7 @@ apply_kdedesktop() { dnf_install $KDE_PKGS; }
 
 # Cmd as Super: key-sink.py hands keys to kde-keys, a KWin fake-input client (KWin offers that protocol only to
 # programs a .desktop file declares, so no consent dialog).
-check_kdekeys() { [ -x $D/kde/kde-keys ] && [ $D/kde/kde-keys -nt $D/kde/kde-keys.c ] && same $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop; }
+check_kdekeys() { [ -u /usr/lib64/libgnomac-title.so ] && [ -x $D/kde/kde-keys ] && [ $D/kde/kde-keys -nt $D/kde/kde-keys.c ] && same $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop; }
 apply_kdekeys() {
   bash $D/kde/build-keys.sh
   install -D -m 644 $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop

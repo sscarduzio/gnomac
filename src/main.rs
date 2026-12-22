@@ -127,7 +127,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["ssh-import"] => println!("imported {}", dotfiles::ssh(&orb()?, cfg.machine())?),
         ["gh-import"] => println!("imported {}", dotfiles::gh(&orb()?, cfg.machine())?),
         ["t3-import"] => println!("imported {}", t3::import(&orb()?, cfg.machine())?),
-        ["chrome-import", profile] => println!("imported {}", chrome::import(&orb()?, cfg.machine(), profile)?),
+        ["chrome-import", profile] => println!("imported {}. {}", chrome::import(&orb()?, cfg.machine(), profile)?, chrome::GOOGLE_NOTE),
         ["start"] => drop(orb()?.run(&["start", cfg.machine()])?),
         ["stop"] => app::stop_machine(&orb()?, cfg.machine())?,
         ["snapshot", name @ ..] => {

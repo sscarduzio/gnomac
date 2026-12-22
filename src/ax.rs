@@ -73,11 +73,10 @@ pub fn fullscreen(rule: &str, on: Option<bool>) -> Result<(), String> {
         CFRelease(app);
         let list = list.map_err(|e| format!("could not list OrbStack's windows (accessibility error {e})"))?;
         let mut r = Err("the desktop's window is not on screen".to_string());
-        for i in 0..CFArrayGetCount(list) {
-            let w = CFArrayGetValueAtIndex(list, i);
-            if !title(w).is_some_and(|t| crate::provision::title_matches(rule, &t)) {
-                continue;
-            }
+        let windows: Vec<_> = (0..CFArrayGetCount(list)).map(|i| CFArrayGetValueAtIndex(list, i)).map(|w| (w, title(w).unwrap_or_default())).collect();
+        // the one named after the machine before one with KWin's own title
+        let ours = windows.iter().find(|w| w.1 == rule).or_else(|| windows.iter().find(|w| crate::provision::title_matches(rule, &w.1)));
+        if let Some(&(w, _)) = ours {
             let now = copy(w, "AXFullScreen").is_ok_and(|v| {
                 CFRelease(v); // a constant: comparing it stays valid
                 v.cast_const() == kCFBooleanTrue
@@ -85,7 +84,6 @@ pub fn fullscreen(rule: &str, on: Option<bool>) -> Result<(), String> {
             let name = NSString::from_str("AXFullScreen");
             let e = AXUIElementSetAttributeValue(w, (&raw const *name).cast(), if on.unwrap_or(!now) { kCFBooleanTrue } else { kCFBooleanFalse });
             r = if e == 0 { Ok(()) } else { Err(format!("macOS refused full screen (accessibility error {e})")) };
-            break;
         }
         CFRelease(list);
         r

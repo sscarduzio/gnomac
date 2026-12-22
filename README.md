@@ -89,11 +89,9 @@ Home → Quick Settings → **Desktop** switches between GNOME and KDE Plasma (`
 Each desktop has its own machine (`gnome` and `gnomac-kde`, or the ones you name), so switching never touches the other
 one, and Gnomac refuses to set up a machine for a second desktop: pick KDE Plasma, then click **Set Up**. The app's other features work the same: Cmd as Super, dark style, large text, the Mac's
 keyboard layout, Mac folders, camera and mic, apps and imports, snapshots, updates, full screen, and Shut Down /
-Restart from Plasma's menu.
+Restart from Plasma's menu. Several KDE machines can be open at once: each window is named after its machine.
 
 Known limits on KDE Plasma:
-- The window's title is KWin's own ("KDE Wayland Compositor WL-0 — Press right control key to grab pointer", in Plasma's language) and
-  can't name the machine, so run one KDE machine at a time.
 - Without the Accessibility permission, Immersive Mode uses KWin's full screen, which leaves a title strip at the top.
 - Closing Plasma while the Mac's screen sleeps takes a few seconds longer: Plasma's panel waits for a frame.
 
@@ -133,14 +131,19 @@ stays on the same Fedora release).
 ### Import from Mac Chrome
 
 **Import → Chrome Profile** (or `gnomac chrome-import [PROFILE]`) copies a Mac Chrome profile's cookies
-(signed-in sessions), saved passwords, bookmarks and history into Chrome in GNOME, so you don't sign in again.
+(sign-ins to most sites), saved passwords, bookmarks and history into Chrome in Linux, so you don't sign in again there.
+**Google accounts are not copied**: Google signs you out everywhere, on the Mac too, when one sign-in is used on two systems. Sign in to
+Google once in Linux; an import leaves that sign-in alone. Signing in to Chrome there also brings synced passwords and bookmarks.
 Quit Chrome in GNOME first; Mac Chrome can stay open. macOS first asks whether Gnomac may access data from
 other apps (or turn Gnomac on under Privacy & Security → Full Disk Access), then whether it may use Chrome's key from your
 Keychain. Gnomac decrypts each secret with it and re-encrypts it with Linux Chrome's built-in key in memory, and
 sends it into the machine over orbctl's pipe; nothing decrypted is written on the Mac. Inside Linux those secrets
 are then protected only by the machine's file permissions. Replaced files are kept as `*.before-import`. Sites
-that tie a sign-in to the device (Google's device-bound sessions, banks) still ask you to sign in. Profiles kept
-outside Chrome's usual folder (Chrome 158+ "v11" secrets) are skipped.
+that tie a sign-in to the device (banks, for example) still ask you to sign in. Passwords
+and bookmarks saved to a Google Account come along too, into the Linux profile's own; one that is in both places is taken from the profile. Secrets
+Gnomac can't decrypt (Chrome 158+ "v11", in profiles kept outside Chrome's usual folder) are left out, and the result says how many.
+
+Every import ends within a few minutes, with the result or the reason it failed under its row on the Import page.
 
 ### Full screen
 

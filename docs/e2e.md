@@ -7,6 +7,7 @@ machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 |---|---|
 | `scripts/e2e.sh [machine]` | **Deletes the machine**, then: setup from zero and again, open, close, every check inside the machine, clipboard both ways, restart, `gnomac update`, that a stopped machine is never started by looking, and that the other desktop is refused. `GNOMAC_DESKTOP=kde` for KDE Plasma, which adds Restart, Log Out, and Shut Down through Plasma's own dialog |
 | `scripts/e2e-upgrade.sh <old tag> <machine>` | A machine set up by an older Gnomac: noticed, upgraded while running and while stopped, every check inside afterwards, settings made in Linux kept, one switched while it was stopped applied, and still opening after an update that failed |
+| `scripts/e2e-import.sh <machine>` | Every import and every optional app, with a made-up Mac home (a throwaway profile written by the Mac's Chrome, an SSH key, a stand-in for GitHub's server): what was imported is read back through Chrome, T3 Code, `ssh` and `gh` in Linux; a second import; the app open, missing, dying at once or never answering; the desktop closed. Each app starts from its launcher, shows a window and stays, before and after its import |
 | `scripts/e2e-app.sh <GNOME machine> <KDE machine>` | The real app with two running machines: keys, clipboard, camera and microphone follow the selected one; the clipboard is read only with Linux in front; Plasma's Shut Down with the app hidden stays shut down; Log Out |
 
 Each ends with a count and exits non-zero when a check failed **or fewer checks ran than a complete run has**. Logs go to
@@ -34,7 +35,7 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 | The app with two machines ([log](e2e/app-run.txt)) | 33 | 0 | 0 |
 
 ## Not covered
-- Chrome, T3 Code and GitHub imports need real accounts and Keychain prompts: tested by hand with a throwaway profile.
+- The Keychain prompts of the Chrome and GitHub imports: the tests hand Gnomac made-up secrets instead (`GNOMAC_CHROME_SAFE_STORAGE`, `GNOMAC_GH_TOKEN`).
 - Real key presses through the event tap: `keys::tests` covers every rule, the scripts only the connection.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
