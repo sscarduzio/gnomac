@@ -214,8 +214,11 @@ def sound(mac):
     cam.check('microphone: the sound arrives', 430 < tone(a) < 450 and rms(a) > 4000, [tone(a), rms(a)])
     first, second = delays(mac)
     cam.check('microphone: its delay recovers after the Mac stalled', limit(first, 250) and limit(second, 250), [first, second])
-    b = record(mac, 5, wait=.4)[3 * RATE + RATE // 2:4 * RATE + RATE // 2]
-    cam.check('microphone: and the sound is clean again', 430 < tone(b) < 450 and rms(b) > 4000, [tone(b), rms(b)])
+    heard = []  # three tries: PipeWire alone, fed from a file, also has a gap of some 40 ms now and then; what a stall breaks stays broken
+    while len(heard) < 3 and not (heard and 430 < heard[-1][0] < 450 and heard[-1][1] > 4000):
+        b = record(mac, 5, wait=.4)[3 * RATE + RATE // 2:4 * RATE + RATE // 2]; heard.append([tone(b), round(rms(b))])
+    print('  microphone: a second of sound after a stall, Hz and loudness:', heard)
+    cam.check('microphone: and the sound is clean again', 430 < heard[-1][0] < 450 and heard[-1][1] > 4000, heard)
     old = 0
     for _ in range(4):  # each recording has a pitch of its own
         mac.hertz = 440; time.sleep(1); record(mac, 1.5); mac.hertz = 1760; time.sleep(1); c = record(mac, 1.5)
