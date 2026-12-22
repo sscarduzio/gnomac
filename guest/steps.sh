@@ -75,7 +75,12 @@ apply_network() { U=$(nm_units); [ -z "$U" ] || sudo -n systemctl disable --now 
 # Flathub's aarch64 GL runtime has no Venus driver: copy the machine's own into a GL.host extension.
 # A Mesa update (dnf upgrade) makes the check fail, so running setup again refreshes it.
 FP_BRANCHES="25.08 26.08"
+# The first session bus starts before flatpak is there and never looks at its services, so Plasma could not start such
+# apps (Telegram: "The name is not activatable") until the machine restarted. It always reads /usr/local/share.
+FP_BUS=/usr/local/share/dbus-1/services
+FP_BUS_APPS=~/.local/share/flatpak/exports/share/dbus-1/services
 check_flatpak() {
+  [ -d $FP_BUS ] || return 1
   grep -qx flathub <<<"$(flatpak remotes --user --columns=name)" || return 1
   for b in $FP_BRANCHES; do
     cmp -s /usr/lib64/libvulkan_virtio.so ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/$b/lib/libvulkan_virtio.so || return 1
@@ -85,6 +90,9 @@ apply_flatpak() {
   # not asked for again when it is there: --if-not-exists downloads the file all the same
   grep -qx flathub <<<"$(flatpak remotes --user --columns=name)" || retry flatpak remote-add --user flathub https://dl.flathub.org/repo/flathub.flatpakrepo
   BRANCHES="$FP_BRANCHES" bash $D/flatpak-venus.sh
+  mkdir -p $FP_BUS_APPS
+  [ -d $FP_BUS ] || { sudo -n mkdir -p ${FP_BUS%/*} && sudo -n ln -sfn $FP_BUS_APPS $FP_BUS; }
+  busctl --user call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
 }
 
 EXT=gnomac@gnomac

@@ -35,8 +35,12 @@ rm -rf "$MAC"; mkdir -p "$MAC"; python3 scripts/e2e-mac-profile.py "$MAC" || exi
 for a in chrome telegram whatsapp t3code; do "$BIN" install $a >/dev/null || echo "FAIL install $a"; done
 guest "[ ! -e /tmp/t3.real ] || mv /tmp/t3.real $APPIMAGE"   # a run that was stopped left its stand-in
 guest 'pkill -fx "sleep 600"'
+# All that takes the keyboard comes first: opening, closing, opening again
+echo "== 0. the desktop closed"; "$BIN" close
+says "T3 Code's import" "Open the desktop first" 20 t3-import
+says "Chrome's needs no desktop" "imported 2 cookies" 60 chrome-import Default
 guest 'rm -rf ~/.config/google-chrome ~/.t3 ~/.config/T3* ~/.config/t3* ~/.ssh ~/.config/gh; mkdir -p ~/.config/google-chrome; touch ~/.config/google-chrome/First\ Run'  # no first-start questions
-opens open || exit 1; sleep 5
+opens open || exit 1; t "$BIN" close; ok "closed" within 30 closed; opens "opens again" || exit 1; echo "== the Mac is free again"; sleep 5
 echo "== 1. the apps, before any import"
 starts Chrome $CHROME google-chrome
 says "importing while Chrome is open in Linux" "Chrome is open in Linux" 20 chrome-import Default
@@ -84,10 +88,7 @@ says "GitHub, with a stand-in for its server" "signed in as e2e-user" 200 gh-imp
 is "gh in Linux is signed in, with the Mac's settings" "e2e-user ssh pr list" "$(guest 'echo $(gh api user -q .login) $(gh config get git_protocol) $(gh alias list | sed "s/^e2e: //")')"
 TOKEN=wrong says "GitHub refusing the sign-in" "gh auth login failed" 30 gh-import
 guest 'sudo -n systemctl stop e2e-github; sudo -n rm /etc/pki/ca-trust/source/anchors/e2e-github.pem; sudo -n update-ca-trust; grep -v api.github.com /etc/hosts > /tmp/hosts; sudo -n cp /tmp/hosts /etc/hosts'
-echo "== 5. the desktop closed"; t "$BIN" close; ok "closed" within 30 closed
-says "T3 Code's import" "Open the desktop first" 20 t3-import
-says "Chrome's needs no desktop" "imported 2 cookies" 60 chrome-import Default
-opens "opens again"; "$BIN" close
+"$BIN" close
 } 2>&1 | clean | tee "$OUT/$M-import.txt"
 rm -rf "$MAC"
-finish "$OUT/$M-import.txt" 41
+finish "$OUT/$M-import.txt" 38

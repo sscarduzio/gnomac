@@ -57,3 +57,8 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 | Two dconf services (`dbus-run-session gsettings` beside a running GNOME) each write the whole file | a wallpaper and a text size set by the test were gone after GNOME's next write | the tests write through the running GNOME's own bus, as its Settings app does |
 | The app's picture (`applicationIconImage`) is changed in place | the Christmas logo changed in the Dock but not on Home while Gnomac ran | the view gets a copy |
 | systemd-coredump records nothing in an OrbStack machine | "no crashes" always passed | the check looks for services killed by a signal, after making one |
+| The session bus of a new machine starts before Flatpak is installed and never looks at its services | KDE: Telegram, and Flatpak apps like it, did not start from Plasma's menu ("The name is not activatable") until the machine restarted | Flatpak's services linked into `/usr/local/share/dbus-1/services` |
+| `gh auth login` tries the keyring first | GNOME: the GitHub import waited minutes | gh keeps the sign-in in its own file (`--insecure-storage`) |
+| T3 Code crashes when started hidden | its import waited forever | started in the open desktop, with a time limit |
+| `UseKeychain` in a Mac's SSH config | Linux `ssh` refused the whole config | `IgnoreUnknown` |
+| A typo in the KDE window's title fix | every KDE machine's window had the same title | corrected |
