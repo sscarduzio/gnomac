@@ -8,6 +8,9 @@
 #include <string.h>
 #include <wayland-client.h>
 
+void hidden_release(void);  // hidden.c
+void (**hidden_wrap(struct wl_proxy *, void (**)(void), void *))(void);
+
 static const struct wl_pointer_listener *kwins;
 static struct wl_pointer_listener ours;
 // One frame of events: the source may come after the distance it belongs to
@@ -28,6 +31,7 @@ static void on_steps(void *d, struct wl_pointer *p, uint32_t axis, int32_t n) {
     kwins->axis_discrete(d, p, axis, n);
 }
 static void on_frame(void *d, struct wl_pointer *p) {
+    hidden_release();
     for (int i = 0; i < 2; i++) {
         telling = source; steps = axes[i].steps;
         if (axes[i].moved) kwins->axis(d, p, axes[i].time, i, axes[i].by);
@@ -48,7 +52,7 @@ int wl_proxy_add_listener(struct wl_proxy *p, void (**listener)(void), void *dat
         ours.axis = on_axis; ours.frame = on_frame; ours.axis_source = on_source; ours.axis_stop = on_stop; ours.axis_discrete = on_steps;
         listener = (void (**)(void))&ours;
     }
-    return add(p, listener, data);
+    return add(p, hidden_wrap(p, listener, data), data);
 }
 
 // KWin::InputDevice::pointerAxisChanged(PointerAxis, qreal delta, qint32 deltaV120, PointerAxisSource, bool inverted, bool autoscroll, microseconds, InputDevice *)

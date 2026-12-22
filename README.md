@@ -95,6 +95,8 @@ Known limits on KDE Plasma:
 - Without the Accessibility permission, Immersive Mode uses KWin's full screen, which leaves a title strip at the top.
 - Closing Plasma while the Mac's screen sleeps takes a few seconds longer: Plasma's panel waits for a frame.
 - Plasma's on-screen keyboard is off: it made every close take 15 seconds. To use it, choose it in System Settings → Virtual Keyboard.
+- While its window can't be seen (covered, minimized, on another Space, the Mac locked), Plasma draws nothing: what a web page does with each picture, such as an animation,
+  waits until you look again. Calls and other sound, downloads and timers go on. (Drawing on would fill the Mac's graphics memory with several GB.)
 
 **Clipboard:** KWin doesn't pass the Mac's clipboard on, so Gnomac does while its app is running: text and PNG images up
 to 10 MB, both ways. The Mac's clipboard is read only while a Linux window is in front, and copies marked as secret by a

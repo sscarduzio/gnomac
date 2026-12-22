@@ -26,6 +26,7 @@ jobs:
           ruff check --select F,E9 guest scripts
           python3 scripts/test_sinkauth.py
           python3 scripts/test_clip_sink.py
+          scripts/test_hidden.sh
       - name: Bundle (app + DMG)
         run: |
           scripts/bundle.sh
