@@ -37,12 +37,14 @@ fi
 SW=; [ "${SHELL_GPU:-1}" = 1 ] || SW=LIBGL_ALWAYS_SOFTWARE=1
 python3 "$(dirname "$SELF")/chrome-camera.py"
 exec dbus-run-session -- bash -c '
-  pipewire & sleep 1; wireplumber & pipewire-pulse 2>/dev/null &
+  # until it answers, 3 s at most (by asking: a killed one leaves its socket file behind)
+  up() { local end=$((SECONDS + 3)); until timeout 1 "$@" >/dev/null 2>&1 || [ $SECONDS -ge $end ]; do sleep .02; done; }
+  pipewire & up pw-cli info 0; wireplumber & pipewire-pulse 2>/dev/null &
   # Power Off / Restart / Log Out (no gnome-session in --devkit mode)
   /usr/bin/python3 "$2"/session-manager.py &
   # D-Bus-activated apps (Camera, Files, ...) get this env, not the Shell'"'"'s: without it they open on OrbStack'"'"'s
   # display (wayland-0) instead of GNOME, i.e. no window. gnome-session would do this; --devkit has none.
   dbus-update-activation-environment WAYLAND_DISPLAY=gnome-wl XDG_SESSION_TYPE XDG_CURRENT_DESKTOP
-  sleep 1
+  up pactl info; gdbus wait --session --timeout 3 org.gnome.SessionManager  # what the Shell looks for as it starts
   exec env $1 gnome-shell --devkit --wayland --no-x11 --wayland-display=gnome-wl
 ' _ "$SW" "$(dirname "$SELF")"
