@@ -34,7 +34,7 @@ jobs:
       - name: The same with mutter's source from Fedora's build system (what remains once the repos drop a version)
         run: rm guest/mdk/mutter-devkit && GNOMAC_KOJI_ONLY=1 bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
       - name: Build the uint8 layer (guest/layer/install.sh)
-        run: bash guest/layer/install.sh && test -f ~/.local/lib/orb-uint8-layer/liborb_uint8_layer.so
+        run: bash guest/layer/install.sh && test -f /usr/local/lib/gnomac/liborb_uint8_layer.so
   kde:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
