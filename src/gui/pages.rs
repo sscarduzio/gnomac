@@ -548,6 +548,11 @@ pub fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let ns_app = NSApplication::sharedApplication(mtm);
     ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    if christmas(&today()) {
+        // the Dock's icon while the app runs, and Home's picture
+        let png = NSData::with_bytes(include_bytes!("../../assets/logo-christmas.png"));
+        unsafe { ns_app.setApplicationIconImage(NSImage::initWithData(objc2::AnyThread::alloc(), &png).as_deref()) };
+    }
     let window = window(mtm);
     let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };

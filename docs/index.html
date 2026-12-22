@@ -3,12 +3,12 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gnomac: GNOME on your Mac, in a native window</title>
+<title>Gnomac: a Linux desktop on your Mac, in a native window</title>
 <meta name="description" content="A full GNOME or KDE Plasma desktop on your Mac in a native window: GPU-accelerated Wayland, no VM display, no RDP or VNC, no compression.">
-<meta property="og:title" content="Gnomac: GNOME on your Mac, in a native window">
+<meta property="og:title" content="Gnomac: a Linux desktop on your Mac, in a native window">
 <meta property="og:description" content="GPU-accelerated Wayland in a native macOS window. Not a remote desktop. Not a VM window.">
 <meta property="og:image" content="https://sscarduzio.github.io/gnomac/screenshots/gnome-desktop.png">
-<link rel="icon" href="logo.svg">
+<link rel="icon" id="icon" href="logo.svg">
 <style>
 :root{--bg:#070a16;--card:#0f1530;--card2:#131b3d;--line:#232d57;--fg:#eef1fb;--dim:#98a3c7;--blue:#5b93ff;--violet:#9b7bff;--good:#7ee2a8;--bad:#ff8f8f}
 *{box-sizing:border-box}
@@ -95,14 +95,18 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 </head>
 <body>
 <nav><div>
-  <a class="brand" href="#"><img src="logo.svg" alt="">Gnomac</a>
+  <a class="brand" href="#"><img id="logo" src="logo.svg" alt="">Gnomac</a>
+  <script>
+    const d = new Date();
+    if (d.getMonth() === 11 && d.getDate() >= 20 && d.getDate() <= 27) icon.href = logo.src = "logo-christmas.svg";
+  </script>
   <a href="#why">Why it's different</a><a href="#features">Features</a><a href="#how">How it works</a><a href="#credits">Credits</a>
   <a class="gh" href="https://github.com/sscarduzio/gnomac">GitHub</a>
 </div></nav>
 <main>
 <header class="hero">
   <a class="pill" href="https://github.com/sscarduzio/gnomac/releases/latest"><b>New</b> Fedora 45 · GNOME 51 or KDE Plasma 6 · Apple Silicon</a>
-  <h1>GNOME on your Mac.<em>Not a remote desktop. Not a VM window.</em></h1>
+  <h1>Linux on your Mac.<em>Not a remote desktop. Not a VM window.</em></h1>
   <p class="lead">A full Linux desktop, GNOME or KDE Plasma, in a <b>native macOS window</b>, drawn by <b>your Mac's GPU</b> over Wayland.
   No video stream. No emulated monitor. No compression.</p>
   <div class="cta">

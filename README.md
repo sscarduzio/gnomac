@@ -1,11 +1,11 @@
-<p align="center"><img src="assets/banner.png" alt="Gnomac: a full GNOME desktop on your Mac" width="860"></p>
+<p align="center"><img src="assets/banner.png" alt="Gnomac: a full Linux desktop on your Mac" width="860"></p>
 
 # Gnomac
 
 [![CI](https://github.com/sscarduzio/gnomac/actions/workflows/ci.yml/badge.svg)](https://github.com/sscarduzio/gnomac/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sscarduzio/gnomac)](https://github.com/sscarduzio/gnomac/releases/latest)
 
-A Mac app that gives you a full GNOME desktop in one window, with [OrbStack](https://orbstack.dev) as the only backend.
+A Mac app that gives you a full Linux desktop, GNOME or KDE Plasma, in one window, with [OrbStack](https://orbstack.dev) as the only backend.
 Download the app; if OrbStack is missing it tells you to install it, then it creates a Fedora 45 machine from Fedora's official image, sets it up,
 and opens GNOME. It also manages the machine, its files, snapshots and backups, and optional camera/mic bridges.
 
@@ -197,6 +197,7 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
   starts it at boot. It stops Fedora's own PipeWire while GNOME runs and uses its own.
 - A Vulkan layer that hides 8-bit index buffers on OrbStack's GPU, which draws nothing with them
   ([orbstack/orbstack#2851](https://github.com/orbstack/orbstack/issues/2851)); without it GNOME Shell shows no text.
+  In Plasma it also keeps KWin from using 10-bit color, which OrbStack shows with red and blue swapped.
 - A patched `mutter-devkit` viewer (built in the machine from Fedora's source RPM): 60 Hz instead of 0 Hz, which
   fixes seconds of input lag in GTK 4.24 apps, and a window title per machine. Bind-mounted in a private mount
   namespace; the package itself is untouched.
@@ -216,6 +217,8 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
   `/etc/xdg/autostart`) start at login. `gdm` (installed with GNOME Shell) is turned off: GNOME is not started
   from a login screen here.
 - `wl-clipboard` (`wl-copy`/`wl-paste`), so terminal apps reach the clipboard.
+- Gnomac's wallpaper as the default, light and dark, following Dark Style. It is never set over one you chose, and both
+  desktops' own wallpaper settings offer it.
 - Files: Downloads and Documents are the Mac's `~/Downloads` and `~/Documents` (browsers save where you expect),
   plus a "Mac Home" bookmark.
 
@@ -243,7 +246,7 @@ cargo test
 ```
 That builds `dist/Gnomac.app` (ad-hoc signed without the project's key); `scripts/dmg.sh` makes the DMG (`brew install create-dmg` for the
 Finder layout). The CLI is the same binary: `Gnomac.app/Contents/MacOS/Gnomac help` lists `status`, `setup`, `open`,
-`close`, `set`, snapshots, export, bridges. `scripts/make-icon.sh` regenerates the icon from `assets/logo.svg`.
+`close`, `set`, snapshots, export, bridges. `scripts/make-icon.sh` regenerates the icons from `assets/logo.svg` and `assets/logo-christmas.svg`.
 
 Releases: push a `v*` tag matching `Cargo.toml`; the workflow builds, (optionally) signs and notarizes, publishes
 the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md).
@@ -251,6 +254,7 @@ the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md
 ## Known limits (OrbStack)
 - Cmd alone never reaches Linux; Cmd+key arrives as Ctrl+key.
 - A covered GNOME window is throttled to 1 frame/s by OrbStack.
+- Machines share one sound card. If two desktops start in the same second, one may have no sound until it is reopened.
 - No camera passthrough and a silent microphone in OrbStack itself, hence the bridges.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [docs/e2e.md](docs/e2e.md).

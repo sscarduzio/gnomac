@@ -173,6 +173,17 @@ fn repair() -> Result<String, String> {
     Ok(if note.is_empty() { "Setup complete.".into() } else { note })
 }
 
+/// Is this day ("MMDD") one of those with the Christmas logo?
+fn christmas(day: &str) -> bool {
+    ("1220"..="1227").contains(&day)
+}
+
+/// The Mac's date as "MMDD" (GNOMAC_DAY: for tests and screenshots).
+fn today() -> String {
+    let date = || std::process::Command::new("/bin/date").arg("+%m%d").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string());
+    std::env::var("GNOMAC_DAY").ok().or_else(|| date().ok()).unwrap_or_default()
+}
+
 // ---------- actions and labels ----------
 
 mod act {
@@ -400,3 +411,13 @@ fn pref(key: &str) -> isize {
 const CPU: &[u64] = &[0, 2, 4, 6, 8];
 const MEM_GB: &[u64] = &[0, 4, 8, 12, 16];
 const DISK_GB: &[u64] = &[0, 64, 128, 256];
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn the_christmas_logo_has_its_week() {
+        assert!(!super::christmas("1219") && super::christmas("1220") && super::christmas("1227") && !super::christmas("1228"));
+        assert!(!super::christmas("0120") && !super::christmas(""));
+        assert!(super::today().len() == 4);
+    }
+}

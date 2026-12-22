@@ -65,7 +65,7 @@ cask "gnomac" do
 
   url "https://github.com/sscarduzio/gnomac/releases/download/v#{version}/Gnomac-#{version}.dmg"
   name "Gnomac"
-  desc "Full GNOME desktop on your Mac, run by OrbStack"
+  desc "Full Linux desktop on your Mac, run by OrbStack"
   homepage "https://github.com/sscarduzio/gnomac"
 
   depends_on arch: :arm64

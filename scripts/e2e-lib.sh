@@ -36,6 +36,45 @@ linux_text() { # what a user does in the desktop's own settings
   if [ "$GNOMAC_DESKTOP" = kde ]; then guest "kwriteconfig6 --group General --key font 'Noto Sans,$1,-1,5,400,0,0,0,0,0,0,0,0,0,0,1'"
   else gset set org.gnome.desktop.interface text-scaling-factor "$1"; fi
 }
+# The wallpaper the desktop is set to, and what a user does to pick another: a red picture of their own
+wallpaper() {
+  if [ "$GNOMAC_DESKTOP" = kde ]; then guest "sed -n 's/^Image=//p' ~/.config/plasma-org.kde.plasma.desktop-appletsrc | sort -u"
+  else gset get org.gnome.desktop.background picture-uri | tr -d "'"; fi
+}
+pick_wallpaper() {
+  guest "echo '<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"1600\" height=\"1000\"><rect width=\"1600\" height=\"1000\" fill=\"#f00\"/></svg>' > ~/mine.svg"
+  if [ "$GNOMAC_DESKTOP" = kde ]; then guest 'plasma-apply-wallpaperimage ~/mine.svg'
+  else for k in picture-uri picture-uri-dark; do gset set org.gnome.desktop.background $k "file://\$HOME/mine.svg"; done; fi
+}
+picked() { [[ $(wallpaper) == file://*/mine.svg || $(wallpaper) == */mine.svg ]]; }
+# What the Mac shows of the desktop: a picture of its window, and the color of the sky in it (light, dark or red)
+SHOT=${TMPDIR:-/tmp}/gnomac-shot-$$
+winshot() { # file
+  [ -x "$SHOT" ] || { cat > "$SHOT.swift" <<'S'
+import AppKit
+let a = CommandLine.arguments
+if a[1] == "id" {
+    for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where ((w["kCGWindowName"] as? String) ?? "").contains(a[2]) { print(w["kCGWindowNumber"]!); break }
+} else if let d = try? Data(contentsOf: URL(fileURLWithPath: a[2])), let i = NSBitmapImageRep(data: d), let c = i.colorAt(x: i.pixelsWide / 25, y: i.pixelsHigh / 4)?.usingColorSpace(.sRGB) {
+    let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
+    print(r > 0.8 && g < 0.3 && b < 0.3 ? "red" : b > r && b > 0.8 && g > 0.5 ? "light" : b > r && b > 0.15 && b < 0.7 && g < 0.4 ? "dark" : "other \(r) \(g) \(b)")
+}
+S
+    swiftc -O -o "$SHOT" "$SHOT.swift"; }
+  local id; id=$("$SHOT" id "$([ "$GNOMAC_DESKTOP" = kde ] && echo WL-0 || echo "GNOME — $M")")
+  [ -n "$id" ] && screencapture -x -o -l"$id" "$1"
+}
+overview_off() { # GNOME starts with it open
+  guest "export \$(tr '\\0' '\\n' < /proc/\$(pgrep -xu \$(id -u) gnome-shell | head -1)/environ | grep ^DBUS_SESSION_BUS_ADDRESS=)
+    gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive '<false>'" >/dev/null; sleep 2
+}
+sky_is() { # light|dark|red, name of the picture to keep
+  local f="$OUT/shots/$M-$2.png"
+  [ "$GNOMAC_DESKTOP" = kde ] || overview_off
+  if screen_locked; then skip 1 "the $2 wallpaper on screen: the Mac's screen is locked"
+  elif ! winshot "$f"; then skip 1 "the $2 wallpaper on screen: no window, or no permission"
+  else is "the $2 wallpaper is on screen ($f)" "$1" "$("$SHOT" sky "$f")"; fi
+}
 screen_locked() { grep -q '"CGSSessionScreenIsLocked"=Yes' <<<"$(ioreg -n Root -d1)"; }  # not a pipe: grep -q ends ioreg early, which pipefail calls a failure
 finish() { # log, how many checks a run has: one that neither passed nor was SKIPped fails it
   local bad pass skipped; skipped=$(sed -nE 's/^ *SKIP .*\[([0-9]+) checks\]$/\1/p' "$1" | awk '{n+=$1} END{print n+0}'); bad=$(grep -cE '^ *FAIL|-> exit [1-9]' "$1"); pass=$(grep -cE '^ *PASS' "$1")

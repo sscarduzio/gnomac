@@ -100,11 +100,13 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 
 | | GNOME | KDE Plasma |
 |---|---|---|
-| Steps of its own | desktop, buildtools, viewer, gnome, session | kdedesktop, kdekeys, kde, kdesession |
+| Steps of its own | desktop, buildtools, viewer, gnome, gnomewall, session | kdedesktop, kdekeys, kde, kdewall, kdesession |
 | Session | `gnome-shell --devkit` on a private bus, patched viewer | `startplasma-wayland`: systemd units on the user bus, KWin nested (`kde/kwin.conf`: scale 2) |
 | Window found by | exact title "GNOME — machine" | `WL-0` in the title (KWin translates the rest) |
 | Keys from the Mac | mutter's RemoteDesktop API | `kde/kde-keys`, a client of KWin's fake-input protocol; its .desktop file grants access, so no dialog |
 | Preferences | `prefs.sh` (gsettings) | `kde/prefs.sh` (kwriteconfig6 `--notify`, plasma-apply-colorscheme) |
+| GPU workarounds (`guest/layer/`) | 8-bit indices hidden: the Shell drew no text | the same, plus 10-bit color hidden from KWin (`ORB_NO_RGB10`): OrbStack shows it with red and blue swapped. System-wide, because KWin has a file capability and the Vulkan loader then ignores the home folder |
+| Default wallpaper (`guest/wallpaper/`) | dconf system default, not locked: a wallpaper the user set wins | a wallpaper package; `kde-default.js` runs once in Plasma (`contents/updates`) and sets it where no picture was ever saved |
 | No lock, no sleep | locked dconf defaults | `kwin_wayland --no-lockscreen`, immutable `/etc/xdg/{kscreenlockerrc,powerdevilrc}` |
 | Power menu | `session-manager.py` | `kde/shutdown.py` replaces `org.kde.Shutdown` (Plasma's own only logs out: no seat) |
 | Clipboard | forwarded by mutter's viewer (patch 0004: it offered types it couldn't serve, so some copies emptied the Mac's clipboard) | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |

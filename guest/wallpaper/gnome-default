@@ -1,0 +1,4 @@
+# GNOME's wallpaper when the user has not chosen one: a system default, not locked. Dark Style switches between the two.
+[org/gnome/desktop/background]
+picture-uri='file:///usr/share/backgrounds/gnomac/gnomac-light.svg'
+picture-uri-dark='file:///usr/share/backgrounds/gnomac/gnomac-dark.svg'

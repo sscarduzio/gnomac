@@ -38,9 +38,10 @@ ok "the upgrade is noticed" not current
 t "$BIN" setup; ok "every step current" current; ok "the open desktop was left open" opened
 is "so does the upgrade" "light $SIZE" "$(looks)"
 "$BIN" set dark on; is "a preference switched now is applied, alone" "dark $SIZE" "$(looks)"; "$BIN" set dark off
-t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; checks
+t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; checks; sky_is light upgraded
 echo "== 3. upgrade while it is stopped"; t "$BIN" restore as-old; ok "back to the old one, stopped" within 30 in_state stopped
-t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"
+$ORB start "$M"; within 60 opened; sleep 5; pick_wallpaper; ok "with a wallpaper of the user's own" picked; sleep 3; t "$BIN" stop; ok "stopped again" within 30 in_state stopped
+t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"; ok "and the wallpaper" picked
 echo "== 4. other desktop"; O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "an upgraded machine is refused for the other desktop" grep -q 'needs a machine of its own' <<<"$O"
 t "$BIN" restore as-old; $ORB start "$M"
@@ -48,4 +49,4 @@ O=$(GNOMAC_DESKTOP=$OTHER GNOMAC_MACHINE=$M "$BIN" setup 2>&1)
 ok "one never touched by this version is refused too" grep -q 'needs a machine of its own' <<<"$O"
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
 rm -rf "$H"
-finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 63 || echo 49)"
+finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 69 || echo 54)"

@@ -12,7 +12,7 @@ export GIO_USE_NETWORK_MONITOR=netlink
 [ -n "$XDG_SESSION_ID" ] || XDG_SESSION_ID=$(loginctl list-sessions --no-legend | awk -v u="$(id -u)" '$2==u{print $1; exit}')
 export XDG_SESSION_ID
 # OrbStack's GPU drops 8-bit index draws (orbstack/orbstack#2851): without the uint8 layer KWin draws no text.
-if [ ! -f "$HOME/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json" ]; then
+if [ ! -f "/etc/vulkan/implicit_layer.d/orb_uint8_layer.json" ]; then
   echo "gnomac: orb-uint8-layer not installed, using software GL" >&2
   export LIBGL_ALWAYS_SOFTWARE=1
 fi

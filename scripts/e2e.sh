@@ -8,14 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=100; else M=${1:-gnomac-e2e}; LEAST=62; fi; export GNOMAC_MACHINE=$M
-WINID=${TMPDIR:-/tmp}/gnomac-winid2-$M  # one each: two runs may go side by side
-[ -x "$WINID" ] || { echo 'import CoreGraphics
-for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where ((w["kCGWindowName"] as? String) ?? "").contains(CommandLine.arguments[1]) { print(w["kCGWindowNumber"]!); break }' > "$WINID.swift" && swiftc -O -o "$WINID" "$WINID.swift"; }
-winshot() { # screenshot the desktop's window (needs Screen Recording for the terminal, and an unlocked screen)
-  local id; id=$("$WINID" "$([ "$GNOMAC_DESKTOP" = kde ] && echo WL-0 || echo "GNOME — $M")")
-  if [ -n "$id" ] && screencapture -x -o -l"$id" "$1"; then echo "  screenshot $1"; else skip 0 "screenshot (window not on screen, or no permission)"; fi
-}
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=108; else M=${1:-gnomac-e2e}; LEAST=69; fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
@@ -25,7 +18,7 @@ echo "== 1. setup from zero"; t setup || exit 1
 echo "== 2. setup again"; ok "second setup: every step already done" again
 echo "== 3. open the desktop"; t "$BIN" open; ok "window open" opened; sleep 8
 echo "== 3b. close + reopen (session must really stop)"; t "$BIN" close; sleep 2; ok "window gone" closed; t "$BIN" open; ok "window back" opened; sleep 8
-winshot "$OUT/shots/$M-$GNOMAC_DESKTOP.png"
+sky_is light light
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
 echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi
 echo "== 5. machine restart: the desktop autostarts"; B=$(boot_id); t $ORB restart "$M"
@@ -53,7 +46,9 @@ is "the new snapshot and one older one are kept" "pre-update-20200102-000000 1" 
 [ "$GNOMAC_DESKTOP" = kde ] || is "mutter is the newest again" "$NEW" "$(mutter)"
 t "$BIN" close; t "$BIN" open; ok "the updated desktop opens" opened
 echo "== 6b. what is changed inside Linux stays"; SIZE=$([ "$GNOMAC_DESKTOP" = kde ] && echo 11 || echo 1.1); linux_text $SIZE
-t "$BIN" close; ok "closed" within 30 closed; t "$BIN" open; is "a text size set in Linux survives closing and opening" "light $SIZE" "$(looks)"
+"$BIN" set dark on; sleep 3; sky_is dark dark; "$BIN" set dark off; pick_wallpaper; ok "a wallpaper of the user's own" picked
+t "$BIN" close; ok "closed" within 30 closed; t "$BIN" open; is "a text size set in Linux survives closing and opening" "light $SIZE" "$(looks)"; ok "and the wallpaper" picked; sleep 5; sky_is red own
+t "$BIN" setup | tail -1; ok "Repair leaves the wallpaper alone" picked
 echo "== 7. a stopped machine is left alone"; t "$BIN" stop; ok "stopped" within 30 in_state stopped
 t "$BIN" close; "$BIN" set dark on; ok "status says stopped, no window" closed; sleep 3; ok "close, set and status didn't start it" in_state stopped
 echo "== 7b. a preference changed while it was stopped, and the desktop starts with the machine"

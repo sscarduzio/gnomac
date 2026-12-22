@@ -27,7 +27,7 @@ if [ -z "$MDK_FIX_NS" ] && [ "${MDK_FIX:-1}" = 1 ] && [ -x "$FIX/mutter-devkit" 
   echo "gnomac: patched mutter-devkit is for another mutter version; using the stock viewer (run setup again)" >&2
 fi
 # OrbStack's GPU drops 8-bit index draws (orbstack/orbstack#2851): without the uint8 layer the Shell draws no text.
-if [ ! -f "$HOME/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json" ] && [ "${SHELL_GPU:-1}" = 1 ]; then
+if [ ! -f "/etc/vulkan/implicit_layer.d/orb_uint8_layer.json" ] && [ "${SHELL_GPU:-1}" = 1 ]; then
   echo "gnomac: orb-uint8-layer not installed, using software GL for the Shell" >&2
   SHELL_GPU=0
 fi

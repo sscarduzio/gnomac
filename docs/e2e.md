@@ -46,4 +46,5 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 | A renamed viewer patch stayed in `/opt/gnomac/mdk` | both versions applied, viewer build failed | the assets step clears old `*.patch` files |
 | GLib 2.90 (Fedora 45) asks systemd-resolved whether the network is up | GNOME Software queued installs forever | GLib's netlink monitor |
 | A package with one download host (openh264) refused once | a whole setup failed | `dnf install` is tried three times |
+| OrbStack offers the 10-bit format AB30 to Wayland clients but shows it with red and blue swapped (`weston-simple-dmabuf-egl -f 0x30334241`) | all of Plasma in wrong colors, whenever KWin draws the frame itself | the Vulkan layer hides that format from KWin; a check looks at the picture on the Mac |
 | systemd-coredump records nothing in an OrbStack machine | "no crashes" always passed | the check looks for services killed by a signal, after making one |

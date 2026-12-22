@@ -11,7 +11,11 @@ running() { systemctl --user is-active -q plasma-plasmashell; }
 # program, and Plasma may not be open).
 scheme() {
   local want; want=$([ "$P_DARK" = 1 ] && echo BreezeDark || echo BreezeLight)
-  [ "$(kreadconfig6 --group General --key ColorScheme)" = "$want" ] || QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme "$want" >/dev/null
+  [ "$(kreadconfig6 --group General --key ColorScheme)" = "$want" ] || QT_QPA_PLATFORM=offscreen plasma-apply-colorscheme "$want" >/dev/null || return
+  # Fedora's Plasma has light apps with a dark panel, and Plasma's wallpaper goes by the panel. "default" is the style
+  # that follows the colors; a style the user picked stays.
+  [ -n "$(kreadconfig6 --file plasmarc --group Theme --key name)" ] ||
+    kwriteconfig6 --notify --file plasmarc --group Theme --key name default
 }
 pref dark "$P_DARK" scheme
 # Large text: every Plasma font 25% bigger (10 pt -> 12.5 pt; KDE's defaults are 10 pt, 8 pt for the smallest)

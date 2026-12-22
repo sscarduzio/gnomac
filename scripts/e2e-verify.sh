@@ -86,6 +86,14 @@ fi
 if [ "$DESK" = gnome ]; then
 r "files: Mac Home bookmark" "grep -q 'Mac Home' ~/.config/gtk-3.0/bookmarks" "$(cat ~/.config/gtk-3.0/bookmarks)"
 fi
+if [ "$DESK" = gnome ]; then
+BGS=$(dbus-run-session sh -c 'for k in picture-uri picture-uri-dark; do echo "$(gsettings get org.gnome.desktop.background $k) $(gsettings writable org.gnome.desktop.background $k)"; done' | tr '\n' ' ')
+r "wallpaper: Gnomac's by default, light and dark, and the user can change it" "[ \"\$BGS\" = \"'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true \" ]" "$BGS"
+else
+r "kwin: the layer that keeps red and blue apart is loaded" "sudo -n grep -q liborb_uint8 /proc/\$(pgrep -x kwin_wayland)/maps" "mapped"
+BGS=$(sed -n 's/^Image=//p' ~/.config/plasma-org.kde.plasma.desktop-appletsrc | sort -u)
+r "wallpaper: Gnomac's by default" "[ \"\$BGS\" = file:///usr/share/wallpapers/Gnomac/ ]" "$BGS"
+fi
 DL=$(python3 -c 'from gi.repository import GLib; print(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD), GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS))')
 r "files: Downloads and Documents are the Mac's" "[ \"\$DL\" = \"/Users/\$USER/Downloads /Users/\$USER/Documents\" ]" "$DL"
 r "autostart: unit enabled + linger" "systemctl --user is-enabled -q gnomac-session && [ \"\$(loginctl show-user \$(id -un) -p Linger --value)\" = yes ]" "enabled"

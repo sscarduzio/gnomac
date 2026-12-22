@@ -2,7 +2,7 @@
 name = "gnomac"
 version = "0.2.1"
 edition = "2024"
-description = "A full GNOME desktop on your Mac, with OrbStack as the only backend"
+description = "A full Linux desktop on your Mac, with OrbStack as the only backend"
 publish = false
 license = "GPL-2.0-or-later"
 

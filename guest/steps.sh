@@ -41,7 +41,7 @@ check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
 apply_buildtools() { dnf_install $BUILD_PKGS; }
 
 # assets: written by the app itself (it knows the hash); nothing to do here
-check_layer() { [ -f ~/.local/share/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ -f ~/.local/lib/orb-uint8-layer/liborb_uint8_layer.so ]; }
+check_layer() { [ -f /etc/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ -f /usr/local/lib/gnomac/liborb_uint8_layer.so ]; }
 apply_layer() { bash $D/layer/install.sh; }
 
 check_viewer() {
@@ -131,6 +131,34 @@ PY
   grep -qx system-db:local /etc/dconf/profile/user 2>/dev/null ||
     printf 'user-db:user\nsystem-db:local\n' | sudo -n tee -a /etc/dconf/profile/user >/dev/null
   sudo -n dconf update
+}
+
+# Gnomac's wallpaper is each desktop's default, never a setting: one the user picks stays. Both pickers offer it.
+BG=/usr/share/backgrounds/gnomac
+BGLIST=/usr/share/gnome-background-properties/gnomac.xml
+check_gnomewall() {
+  same $D/wallpaper/gnomac-light.svg $BG/gnomac-light.svg && same $D/wallpaper/gnomac-dark.svg $BG/gnomac-dark.svg &&
+  same $D/wallpaper/gnome-picker.xml $BGLIST && sudo -n cmp -s $D/wallpaper/gnome-default /etc/dconf/db/local.d/10-gnomac-wallpaper
+}
+apply_gnomewall() {
+  sudo -n install -D -m 644 -t $BG $D/wallpaper/gnomac-light.svg $D/wallpaper/gnomac-dark.svg
+  sudo -n install -D -m 644 $D/wallpaper/gnome-picker.xml $BGLIST
+  sudo -n install -D -m 644 $D/wallpaper/gnome-default /etc/dconf/db/local.d/10-gnomac-wallpaper
+  sudo -n dconf update
+}
+
+KBG=/usr/share/wallpapers/Gnomac
+# Plasma runs what is in here once, when it starts
+KBGJS=/usr/share/plasma/shells/org.kde.plasma.desktop/contents/updates/gnomac-wallpaper.js
+check_kdewall() {
+  same $D/wallpaper/gnomac-light.svg $KBG/contents/images/3840x2400.svg && same $D/wallpaper/gnomac-dark.svg $KBG/contents/images_dark/3840x2400.svg &&
+  same $D/wallpaper/kde-metadata.json $KBG/metadata.json && same $D/wallpaper/kde-default.js $KBGJS
+}
+apply_kdewall() {
+  sudo -n install -D -m 644 $D/wallpaper/gnomac-light.svg $KBG/contents/images/3840x2400.svg
+  sudo -n install -D -m 644 $D/wallpaper/gnomac-dark.svg $KBG/contents/images_dark/3840x2400.svg
+  sudo -n install -D -m 644 $D/wallpaper/kde-metadata.json $KBG/metadata.json
+  sudo -n install -D -m 644 $D/wallpaper/kde-default.js $KBGJS
 }
 
 PWC=~/.config/pipewire/pipewire.conf.d/10-orbsnd-quantum.conf

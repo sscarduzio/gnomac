@@ -12,6 +12,8 @@ for s in 16 32 128 256 512; do
 done
 iconutil -c icns "$T/AppIcon.iconset" -o assets/AppIcon.icns
 cp "$T/1024.png" assets/logo.png
+"$T/render" assets/logo-christmas.svg assets/logo-christmas.png 512  # the app shows it from 20 to 27 December
+cp assets/logo.svg assets/logo-christmas.svg docs/
 # the banner embeds logo.svg by reference, which NSImage does not follow: render it with the logo drawn in
 sed "s|<image href=\"logo.svg\" x=\"60\" y=\"40\" width=\"320\" height=\"320\"/>|<g transform=\"translate(60 40) scale(0.3125)\">$(sed -n '/<defs>/,$p' assets/logo.svg | sed '$d' | tr '\n' ' ')</g>|" assets/banner.svg > "$T/banner.svg"
 "$T/render" "$T/banner.svg" assets/banner.png 1600 500
