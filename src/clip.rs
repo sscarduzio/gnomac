@@ -137,8 +137,11 @@ fn write(b: &NSPasteboard, c: &Clip) {
     }
 }
 
+/// `gnomac clipboard` (tests): send whatever app is in front.
+pub static ANY_APP: AtomicBool = AtomicBool::new(false);
+
 fn linux_front() -> bool {
-    std::env::var_os("GNOMAC_PASTEBOARD").is_some() // tests: whatever is in front
+    ANY_APP.load(SeqCst)
         || NSWorkspace::sharedWorkspace().frontmostApplication().and_then(|a| a.bundleIdentifier()).map(|b| b.to_string()).as_deref()
             == Some(crate::ax::LINUX_APPS)
 }

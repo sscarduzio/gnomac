@@ -1,7 +1,8 @@
 # Releasing
 
 1. Set `version` in `Cargo.toml`, commit, then `git tag v<version> && git push origin v<version>`.
-2. `.github/workflows/release.yml` tests, builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
+   Run the end-to-end scripts on that commit first ([e2e.md](e2e.md)).
+2. `.github/workflows/release.yml` runs all of CI and the Fedora canary (a red one stops the release), builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
    `.sha256`, and publishes a GitHub Release with generated notes. Its safety rails:
    - The release **fails** unless the app is signed with the Gnomac certificate (`GNOMAC_REQUIRE_CERT=1` in
      `scripts/bundle.sh`, then a check that the designated requirement names it). An ad-hoc build would reset every
@@ -10,17 +11,19 @@
      deleted at the end even when a step fails. Actions are pinned to commit SHAs.
    - The `.sha256` is computed after the last change to the DMG (signing and stapling modify it), and the release
      note says what was actually done (Gnomac certificate, Developer ID, notarized).
-   - The cask update fails if its `version`/`sha256` lines weren't found, and a re-run with nothing to change passes.
+   - The Homebrew cask is updated by a job of its own, with the checksum from the published `.sha256`. Without
+     `TAP_GITHUB_TOKEN` it ends with a warning on the run's page; when it fails, "Re-run failed jobs" repeats only that.
+     It fails if the cask's `version`/`sha256` lines weren't found; with nothing to change it passes.
 
-3. Changes under `guest/` (setup, session) reach existing machines when the user accepts the "Update the GNOME
-   machine" prompt that the new version shows at launch, or presses Repair / Update System. Say what changed for
+3. Changes under `guest/` (setup, session) reach existing machines when the user accepts the "Update the … machine" prompt that the new version shows at launch, or presses Repair / Update System. Say what changed for
    them in the release notes.
 4. Screenshots in `docs/screenshots/` (used by README and docs/guide.md): retake them when a page changes.
    `GNOMAC_PAGE=<n> dist/Gnomac.app/Contents/MacOS/Gnomac` opens on page n; capture with `screencapture -o -l<window id>`.
 
-`.github/workflows/canary.yml` runs weekly (and on PRs touching `guest/mdk` or `guest/layer`): in `fedora:44` and
+`.github/workflows/canary.yml` runs weekly (and on PRs touching what it builds): in `fedora:44` and
 `fedora:45` containers on arm64 it installs setup's build packages, builds the patched viewer from mutter's current
-SRPM with `guest/mdk/build.sh`, and builds the uint8 layer. Red means the next Repair on that Fedora would fail:
+SRPM with `guest/mdk/build.sh` (also with the source from Fedora's build system), and builds the uint8 layer; for KDE it
+installs setup's packages, builds the key helper and checks that KWin still takes the options Gnomac starts it with. Red means the next Repair on that Fedora would fail:
 refresh the patches. When adding a Fedora, add it there and to `steps_well_formed` (the extension's shell-version).
 
 CI runs `cargo clippy -- -D warnings` on the newest stable Rust; run `rustup update` before pushing, since a newer

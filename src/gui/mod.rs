@@ -290,13 +290,22 @@ define_class!(
             let busy = is_busy() || st.locked;
             keys::tap::tick(&c, busy, log);
             crate::clip::tick(&c, st.open(), busy, log);
+            self.redraw();
+            if NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
+                // not from here: the timer waits for its callback, and with it keys, clipboard and window would freeze
+                unsafe { self.performSelector_withObject_afterDelay(sel!(prompts), None, 0.0) };
+            }
+        }
+
+        /// Whatever asks the user something by itself.
+        #[unsafe(method(prompts))]
+        fn prompts(&self) {
             let tag = ACCESS_READY.swap(0, Ordering::SeqCst);
             if tag != 0 {
                 self.show();
                 self.handle(tag);
             }
             self.offer_setup_upgrade();
-            self.redraw();
         }
     }
 

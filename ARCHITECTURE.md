@@ -3,19 +3,21 @@
 ![Gnomac architecture](docs/architecture.svg)
 
 - **Gnomac.app** finds OrbStack's `orbctl` in the OrbStack bundle and drives the machine configured in settings
-  (for example `wlgpu`). Every guest asset is compiled into the binary.
-- Setup writes the assets to `/opt/gnomac` and records each finished step and its version in
+  for the chosen desktop. Every guest asset is compiled into the binary.
+- Setup writes the desktop's assets to `/opt/gnomac` and records each finished step and its version in
   `~/.local/state/gnomac/steps`.
 
 ## Source
 | File | Role |
 |---|---|
 | `src/orb.rs` | Finds OrbStack (app bundle, version ≥ 2.3.0, `orbctl` inside the bundle since Finder apps have no Homebrew PATH); parses `orbctl list/snapshot list/apps list --format json`; runs scripts in the machine (`orbctl run -m M bash -s`, script on stdin) |
-| `src/provision.rs` | The ordered step list, the asset table (`include_str!`), versioning and the skip/run rule |
+| `src/provision.rs` | What differs between GNOME and KDE (`Desktop`), the ordered step list, the asset table (`include_str!`), versioning, the skip/run rule, what a machine recorded |
 | `src/app.rs` | Operations shared by GUI and CLI: status, setup, open/close window, export, delete; settings file |
-| `src/bridge.rs` | Camera/mic: in-process capture on/off + guest unit on/off |
-| `src/gui/` | AppKit window + menu-bar item via `objc2`: `mod.rs` (shared state, worker, poller, controller), `actions.rs` (what controls do, redraw), `pages.rs` (widgets, pages), `hotkey.rs` (Control-Option-Command-F) |
-| `src/ax.rs` | Accessibility: trusted check, permission request, real full screen for the GNOME window |
+| `src/bridge.rs` | Everything the bridges share: ports, tokens, `dial`, retry pauses; camera/mic capture on/off and state |
+| `src/keys.rs`, `src/keys/tap.rs` | Cmd as Super: what to capture (pure, tested); the event tap and the key helper's connection |
+| `src/clip.rs` | Clipboard bridge for KDE Plasma |
+| `src/gui/` | AppKit window + menu-bar item via `objc2`: `mod.rs` (shared state, worker, poller, controller), `actions.rs` (what controls do, redraw), `text.rs` (every status text, pure and tested), `pages.rs` (widgets, one function per page), `hotkey.rs` (Control-Option-Command-F) |
+| `src/ax.rs` | Accessibility: trusted check, permission request, the desktop window's title and real full screen |
 | `guest/` | Everything that runs in the machine; `steps.sh` holds every step's `check_`/`apply_` |
 | `src/capture.swift` | Camera/mic capture (AVFoundation, VideoToolbox JPEG, TCP); `build.rs` links it into the binary |
 
@@ -23,11 +25,20 @@
 - A step is skipped only if the machine recorded its **current version** and its **check passes**. So:
   a failed run resumes at the failed step; a new app version redoes only changed steps; drift (a mutter update
   that outdates the patched viewer, a Mesa update that outdates the Flatpak driver copy) is repaired by "Repair".
-  A viewer older than the installed mutter shows in the status ("Repair to rebuild the viewer"), and opening GNOME
+  A viewer older than the installed mutter shows in the status, and opening GNOME
   then stops at once with that message instead of waiting 90 s for a window that can't come.
-- A step's version is its number plus a hash (FNV-1a) of the assets it consumes and of its own `check_`/`apply_`
-  text in `steps.sh`, so editing `guest/mdk/*.patch` or a step rebuilds it on every machine without anyone bumping a
-  number. Helpers a step calls aren't hashed: bump the step's number when changing one.
+- A step's version is its number plus a hash (FNV-1a) of the assets it consumes and of its code in `steps.sh`: `check_`,
+  `apply_`, and every variable and helper they use, directly or not (`step_code`; comments don't count). Editing
+  `guest/mdk/*.patch`, a package list or a helper reruns exactly the steps that use it, on the desktops that use it:
+  a KDE-only change means nothing to a GNOME machine.
+- **One machine per desktop.** Settings remember a machine for each (`machine.gnome=`, `machine.kde=`). The first thing
+  setup writes is the desktop's name, `~/.config/gnomac/desktop`; setup and opening refuse a machine made for the other
+  one. Machines from before 0.2.1 have no such file on GNOME: their recorded steps tell.
+- **mutter's source** (`mdk/fetch-srpm.sh`): Fedora's repos keep only a release's first and newest builds, so an installed
+  mutter in between has no source there. It then comes from Fedora's build system: the signed copy, or the unsigned
+  one with the signature kept in its cache. Nothing is built unless the package's Fedora signature verifies. If the
+  viewer still can't be built but the one there matches the installed mutter, setup goes on with a warning.
+- One setup or update of a machine at a time: a lock file next to the settings, shared by the app and the CLI.
 - Guest binaries are never shipped: the layer and the viewer are compiled in the machine from embedded sources
   and Fedora's own source RPM, so they always match the installed mutter/Mesa and are reproducible.
 - `apply_` runs as the default user; root parts use `sudo -n` (OrbStack machines have passwordless sudo).
@@ -52,36 +63,40 @@ The cost is some `unsafe` and verbose constructors, contained in `src/gui/`. The
 a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.
 Preferences live in the Mac-side settings file and are pushed into the machine by `guest/prefs.sh` (gsettings on
 the live GNOME session bus, `~/.config/gnomac/prefs.env` for the viewer, `systemctl --user enable/disable`).
-Immersive Mode is the viewer patch `MDK_FULLSCREEN=1` → `gtk_window_fullscreen`, which OrbStack maps to macOS full screen. The live toggle
-(`gnomac fullscreen`, Control-Option-Command-F as a Carbon hot key, no permission) sends SIGUSR1 to the viewer
-(patch 0003); Gnomac first checks the running viewer has that handler, since SIGUSR1 kills an older one.
+Immersive Mode: the window opens maximized (viewer patch 0002, `MDK_FULLSCREEN=1`), then Gnomac switches it to macOS full
+screen through Accessibility (`src/ax.rs`), as does the live toggle (`gnomac fullscreen`, Control-Option-Command-F as a
+Carbon hot key). OrbStack's own full screen would leave a see-through title strip.
 Work runs on threads that write to one `Mutex`; a 0.5 s main-thread timer redraws from it, and a poller refreshes
-status every 3 s while the window is on screen or something is changing, every 30 s otherwise. It never starts a
-stopped machine (`orbctl run` would): it checks the state again right before looking inside, and doesn't look
-inside while an action runs. Its `orbctl` queries are killed after 20 s. A panicking action ends as an error
-instead of leaving the app busy. Settings are read from disk for every change (`gnomac set` in a terminal changes
-them too) and written atomically; a `GNOMAC_MACHINE` override is never saved. Turning a bridge on or off while the
-machine is stopped only saves the setting: opening GNOME brings the units in line, and refreshes the saved GUI
+status every 3 s while the window is on screen or something is changing, every 30 s otherwise. **Nothing may start a
+stopped machine**, and `orbctl run` would: everything but setup and opening looks inside through `Orb::peek`, which asks
+OrbStack right before whether the machine runs, and has a deadline. No new bridge connection is made while an action
+runs (it may be stopping the machine). A question OrbStack didn't answer is shown as unknown, never as "no". A status
+is about one machine, and dropped when another one is selected. A panicking action ends as an error instead of leaving
+the app busy. Settings are read from disk for every change (`gnomac set` in a terminal changes
+them too), read again right before a write, and written atomically; a `GNOMAC_MACHINE` or `GNOMAC_DESKTOP` override is
+never saved. Turning a bridge on or off while the
+machine is stopped only saves the setting: opening the desktop brings the units and preferences in line, and refreshes the saved GUI
 environment (`session.env`) from OrbStack's current one.
 
-## Finding the GNOME window
+## Finding the desktop's window
 OrbStack's `apps list` gives titles but not machines. The viewer patch sets the title from `MDK_WINDOW_TITLE`
-("GNOME — <machine>"), so several machines can each run a GNOME window.
+("GNOME — <machine>"), so several machines can each run a GNOME window. Nested KWin has no such option and translates its
+title, except the name of its output: Gnomac looks for `WL-0`.
 
 ## Desktops
 `provision::Desktop` is the table of desktops. Steps in `STEPS` belong to one desktop or (most of them) to all; the
-machine records its own in `~/.config/gnomac/desktop`. `GNOMAC_DESKTOP` overrides the setting, like `GNOMAC_MACHINE`.
+machine records its own in `~/.config/gnomac/desktop`; whatever else differs in the app is a method of `Desktop`. `GNOMAC_DESKTOP` overrides the setting, like `GNOMAC_MACHINE`.
 
 | | GNOME | KDE Plasma |
 |---|---|---|
 | Steps of its own | desktop, buildtools, viewer, gnome, session | kdedesktop, kdekeys, kde, kdesession |
 | Session | `gnome-shell --devkit` on a private bus, patched viewer | `startplasma-wayland`: systemd units on the user bus, KWin nested (`kde/kwin.conf`: scale 2) |
-| Window found by | exact title "GNOME — machine" | title prefix "KDE Wayland Compositor " |
+| Window found by | exact title "GNOME — machine" | `WL-0` in the title (KWin translates the rest) |
 | Keys from the Mac | mutter's RemoteDesktop API | `kde/kde-keys`, a client of KWin's fake-input protocol; its .desktop file grants access, so no dialog |
 | Preferences | `prefs.sh` (gsettings) | `kde/prefs.sh` (kwriteconfig6 `--notify`, plasma-apply-colorscheme) |
 | No lock, no sleep | locked dconf defaults | `kwin_wayland --no-lockscreen`, immutable `/etc/xdg/{kscreenlockerrc,powerdevilrc}` |
 | Power menu | `session-manager.py` | `kde/shutdown.py` replaces `org.kde.Shutdown` (Plasma's own only logs out: no seat) |
-| Clipboard | forwarded by mutter's viewer (patch 0005: it offered types it couldn't serve, so some copies emptied the Mac's clipboard) | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
+| Clipboard | forwarded by mutter's viewer (patch 0004: it offered types it couldn't serve, so some copies emptied the Mac's clipboard) | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 
 Two things exist only because Plasma runs on the user bus:
@@ -95,6 +110,10 @@ Frame rate: KWin follows the Mac display's rate and apps animate at it (Chrome: 
 Mode). `vkcube`'s strict FIFO mode gets half of that; it is not a measure of Plasma.
 
 ## Bridges
+A connection belongs to a machine: when another one is selected, or the machine stops, it is closed (keys, clipboard)
+or restarted (camera, mic). Failures retry with growing pauses. Home, Permissions and Sharing say what each is doing
+or why it can't, and the log has it too (`capture:`, `cmd capture:`, `clipboard:`).
+
 Capture runs inside the Gnomac process (Swift static library, C API `gnomac_capture_*`), so macOS asks camera/mic
 permission for Gnomac itself; the poller keeps it in line with the saved `camera=`/`mic=` setting while the machine
 runs, so the CLI only changes the setting. **On demand:** Gnomac stays connected to the guest's `cam-sink.py` /
@@ -102,28 +121,39 @@ runs, so the CLI only changes the setting. **On demand:** Gnomac stays connected
 the Mac device runs, and its light/indicator is on, only while a Linux app uses it. A black frame at start makes the
 camera visible to apps before any Mac frame arrives.
 
-**Authentication** (`guest/sinkauth.py`, shared by `key-sink`, `cam-sink`, `mic-sink`): the ports are reachable from
+**Authentication** (`guest/sinkauth.py`, shared by `key-sink`, `clip-sink`, `cam-sink`, `mic-sink`): the ports are reachable from
 every OrbStack machine and container, so each connection first sends the token from `~/.config/gnomac/bridge.token`
-(0600, made once; Gnomac reads it with `orbctl run`), as one line within 5 s. The service answers `ok` once it can take
+(0600, made once, under a lock, and made again if it is ever empty; Gnomac reads it with `orbctl run` and remembers it until
+a connection is refused), as one line within 5 s. The service answers `ok` once it can take
 input (the key helper only after its RemoteDesktop session is up); Gnomac counts a connection as live only after
-that, and stops taking Cmd from macOS the moment a write fails. A newly authenticated client replaces the current
+that, and gives Cmd back to macOS the moment the connection closes (key-sink closes it when the desktop ends). A newly authenticated client replaces the current
 one, so a stale connection can't hold a bridge. `scripts/test_sinkauth.py` checks the handshake in CI.
+
+**Clipboard** (KDE): copies are told apart by the pasteboard's change count and by `wl-paste --watch`, never by their
+contents, so the same text copied again after a password is sent again and the password doesn't stay on the other side.
+Each side ignores the one change report its own write causes. A new connection starts with the age of Plasma's
+clipboard; the Mac's copy replaces it only when it is newer. Copies marked secret, and those over 10 MB, are not sent.
+Images are converted off the main thread, which also serves the event tap. `scripts/test_clip_sink.py` checks the
+machine's side in CI, `clip::tests` the Mac's.
 
 ## Releases, signing and notarization
 `scripts/bundle.sh` → `scripts/sign.sh app` → `scripts/dmg.sh` → `scripts/sign.sh dmg`, driven by
 `.github/workflows/release.yml` on a `v*` tag. Signing (hardened runtime; the helper gets the camera and audio-input
-entitlements) and notarization run only when their secrets exist; until then releases are ad-hoc signed and users
+entitlements) and notarization run only when their secrets exist; until then releases are signed with Gnomac's own certificate and users
 allow them once in System Settings → Privacy & Security → Open Anyway. The same workflow bumps the Homebrew cask in `<owner>/homebrew-tap` when
 `TAP_GITHUB_TOKEN` is set. Details: [docs/releasing.md](docs/releasing.md).
 
 ## Cmd capture
 
 `src/keys.rs`: `Capture` is the decision table (what to swallow, which evdev keys to send), unit-tested without
-macOS; `keys::tap` is a session event tap (not the HID tap) on the main run loop, created only with the setting on
+macOS; `src/keys/tap.rs` is a session event tap (not the HID tap) on the main run loop, created only with the setting on
 and Accessibility granted. It checks the front window when Cmd goes down (frontmost app is OrbStack's
-`dev.kdrag0n.MacVirt.wayland-host` and its front window covers a screen) and every half second. Keys go as
+`dev.kdrag0n.MacVirt.wayland-host`, its front window is the desktop's and covers a screen) and every half second. The title
+comes from the window list, or from Accessibility when macOS withholds it (no Screen Recording permission). The helper
+is connected as soon as the window is in front, full screen or not, so that the first Cmd chord isn't lost.
+Control-Option-Command-F always passes: it is Gnomac's own full screen key. Keys go as
 `"<evdev> <1|0>"` lines over TCP to `guest/key-sink.py`, which injects them with mutter's RemoteDesktop D-Bus API
-(`NotifyKeyboardKeycode`) on gnome-shell's bus and releases held keys when the connection drops. A lone Cmd tap
+(`NotifyKeyboardKeycode`) on gnome-shell's bus, or KWin's fake-input protocol, and releases held keys when the connection drops. A lone Cmd tap
 becomes an Alt tap because GNOME's overlay key here is Alt_L (Option).
 
 ## New machines

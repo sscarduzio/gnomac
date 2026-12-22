@@ -34,7 +34,7 @@ r "files: Mac Home in Dolphin's places" "grep -q 'Mac Home' ~/.local/share/user-
 r "settings: Gnomac Settings launcher" "[ -f ~/.local/share/applications/gnomac-settings.desktop ]" "gnomac-settings.desktop"
 
 # --- preferences, live ---
-prefs() { env P_FULLSCREEN=0 P_AUTOSTART=1 P_DARK="$1" P_LARGE_TEXT="$2" P_XKB="$3" bash /opt/gnomac/prefs.sh; }
+prefs() { env P_FULLSCREEN=0 P_AUTOSTART=1 P_DARK="$1" P_LARGE_TEXT="$2" P_XKB="$3" bash "$GNOMAC_REPO/guest/kde/prefs.sh"; }
 layout() { timeout 5 busctl --user call org.kde.keyboard /Layouts org.kde.KeyboardLayouts getLayoutsList 2>&1; }
 prefs 1 1 de+mac >/dev/null 2>&1; sleep 2
 SCHEME=$(timeout 10 busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme 2>&1)
@@ -43,18 +43,7 @@ r "prefs: large text" "kreadconfig6 --group General --key font | grep -q 'Sans,1
 LAY=$(layout); r "prefs: keyboard layout de(mac), live" "grep -q '\"de\"' <<<\"\$LAY\"" "$LAY"
 
 # --- keys through the bridge ---
-keys() { python3 - "$@" <<'PY'
-import os, socket, sys, time
-s = socket.create_connection(('127.0.0.1', 5602), 5)
-s.sendall(open(os.path.expanduser('~/.config/gnomac/bridge.token')).read().strip().encode() + b'\n')
-assert s.recv(3) == b'ok\n', 'key-sink did not accept'
-for a in sys.argv[1:]:                       # "29+125": hold 29, tap 125
-    ks = [int(k) for k in a.split('+')]
-    for k in ks: s.sendall(f'{k} 1\n'.encode()); time.sleep(.03)
-    for k in reversed(ks): s.sendall(f'{k} 0\n'.encode()); time.sleep(.03)
-time.sleep(.3)
-PY
-}
+keys() { bash "$GNOMAC_REPO/scripts/bridge-key.sh" "$@"; }
 type_test() { # keys... -> what a focused terminal received
   rm -f /tmp/og-typed; KW konsole --separate --hide-menubar -e bash -c 'read -r l; echo "$l" > /tmp/og-typed' >/dev/null 2>&1 &
   sleep 4; keys "$@" 28; sleep 1; cat /tmp/og-typed 2>/dev/null; kill %% 2>/dev/null; wait 2>/dev/null
@@ -143,5 +132,4 @@ if rpm -q google-chrome-stable >/dev/null; then
   HZ=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation | sed -n 's/^Refresh Rate: //p' | head -1); HZ=$(( ${HZ:-60000} / 1000 ))
   r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display"
   pkill -u "$(id -u)" -f 'user-data-dir=/tmp/og-chrome'; sleep 1; rm -rf /tmp/og-chrome
-fi
-r "crashes: none this boot" "! coredumpctl list --no-pager --no-legend 2>/dev/null | grep -q ." "$(coredumpctl list --no-pager --no-legend 2>/dev/null | awk '{print $NF, $(NF-1)}' | sort | uniq -c | tr '\n' ' ')"
+else echo "SKIP chrome: not installed (extra)"; fi

@@ -567,7 +567,8 @@ pub fn run() {
     // GNOMAC_PAGE=n opens on page n (docs screenshots)
     ctrl.show_page(std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len()).unwrap_or(0));
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
-    let _timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
+    let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
+    unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) }; // alerts don't stop it
     poller();
     window.center();
     ctrl.redraw();

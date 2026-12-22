@@ -58,7 +58,7 @@ right-click → Open also works); after that it opens normally. With Homebrew yo
 
 ## Use
 Open `Gnomac.app` and click **Set Up GNOME** (about 3–10 minutes the first time, mostly package downloads), then
-**Launch GNOME**. A menu-bar item launches and closes GNOME and toggles the bridges.
+**Launch GNOME**. A menu-bar item launches and closes the desktop, updates the system and toggles the bridges.
 
 ![Gnomac](docs/screenshots/settings-home.png)
 
@@ -71,34 +71,34 @@ Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux 
 
 | Page | Settings |
 |---|---|
-| Home | Launch / Show GNOME; **Immersive Mode** (GNOME opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
+| Home | Launch / Show GNOME; **Immersive Mode** (the desktop opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
 | Apps | Google Chrome (Google's arm64 repo) and T3 Code (official AppImage, checksum-pinned); everything else from Software inside GNOME, with no password |
 | Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), sound, the no-Linux-passwords trust model |
-| Sharing | Mac home inside Linux; Linux files in Finder |
+| Sharing | Clipboard (KDE Plasma), Mac home inside Linux, Linux files in Finder |
 | Network | `<machine>.orb.local` hostname and address |
 | Machine | Start/Stop, Close GNOME, Resources, snapshots (take/restore), full backup export, Repair (reruns setup), Delete |
 | Startup | Open Gnomac at login (a LaunchAgent written only when you turn it on), launch GNOME when Gnomac opens, GNOME starts with the machine |
 
 Settings apply live in the running GNOME (Immersive Mode at the next launch; resources at the next machine start).
-The same from a terminal: `gnomac set immersive|keyboard|cmd-capture|dark|large-text|autostart|launch-on-open|update-check on|off`, and
+The same from a terminal: `gnomac set immersive|keyboard|cmd-capture|dark|large-text|clipboard|autostart|launch-on-open|update-check on|off`, and
 `gnomac help` for the rest.
 
 ### KDE Plasma instead of GNOME
 Home → Quick Settings → **Desktop** switches between GNOME and KDE Plasma (`gnomac setup --desktop kde` in a terminal).
-Each desktop has its own machine (`gnome`, `gnomac-kde`), so switching never touches the other one: pick KDE Plasma,
-then click **Set Up**. The app's other features work the same: Cmd as Super, dark style, large text, the Mac's
+Each desktop has its own machine (`gnome` and `gnomac-kde`, or the ones you name), so switching never touches the other
+one, and Gnomac refuses to set up a machine for a second desktop: pick KDE Plasma, then click **Set Up**. The app's other features work the same: Cmd as Super, dark style, large text, the Mac's
 keyboard layout, Mac folders, camera and mic, Chrome and T3 Code, snapshots, updates, full screen, and Shut Down /
 Restart from Plasma's menu.
 
 Known limits on KDE Plasma:
-- The window's title is KWin's own ("KDE Wayland Compositor WL-0 — Press right control key to grab pointer") and
+- The window's title is KWin's own ("KDE Wayland Compositor WL-0 — Press right control key to grab pointer", in Plasma's language) and
   can't name the machine, so run one KDE machine at a time.
 - Without the Accessibility permission, Immersive Mode uses KWin's full screen, which leaves a title strip at the top.
 - Closing Plasma while the Mac's screen sleeps takes a few seconds longer: Plasma's panel waits for a frame.
 
 **Clipboard:** KWin doesn't pass the Mac's clipboard on, so Gnomac does while its app is running: text and PNG images up
 to 10 MB, both ways. The Mac's clipboard is read only while a Linux window is in front, and copies marked as secret by a
-password manager are not sent. Turn it off in Sharing → **Share Clipboard**.
+password manager are not sent. After a reconnect the newer copy wins. Turn it off in Sharing → **Share Clipboard**.
 
 ### Cmd as Super in full screen
 
@@ -121,8 +121,8 @@ overview. Keys without Cmd keep going through OrbStack.
 
 **Updates** go through **Update System** in the menu-bar item (or `gnomac update`): it takes a `pre-update-…` snapshot
 (the last two are kept), runs `dnf upgrade` and `flatpak update` in the machine, then rechecks setup, which rebuilds
-the viewer for a new mutter. If that recheck fails, the error names the snapshot to restore. A mutter updated some
-other way shows as "Repair to rebuild the viewer" in the status. GNOME Software installs apps but shows no updates: its "Restart & Update" needs a
+the viewer for a new mutter. The older snapshots go only after all of that worked. If it fails, the error names the snapshot to restore. A mutter updated some
+other way shows in the status, and the main button rebuilds the viewer. GNOME Software installs apps but shows no updates: its "Restart & Update" needs a
 reboot that GNOME's devkit mode can't do, and its Fedora upgrade offer isn't tested with Gnomac yet (`dnf upgrade`
 stays on the same Fedora release).
 
@@ -157,12 +157,13 @@ macOS still shows a few things over a full-screen app. These are your Mac's sett
 - **Dock** appears when the pointer reaches its edge. Putting it on the left or right (Desktop & Dock → Position on
   screen) keeps it away from GNOME's dash at the bottom.
 - **Hot corners** (Desktop & Dock → Hot Corners…) fire in full screen too; GNOME has its own top-left hot corner.
-- **Cmd** belongs to macOS unless you turn on Cmd capture (below).
+- **Cmd** belongs to macOS unless you turn on Cmd capture (above).
 - The **camera notch** strip stays black: OrbStack keeps full-screen windows below it
   ([orbstack/orbstack#2854](https://github.com/orbstack/orbstack/issues/2854)).
 
-The machine is called `gnome`; set `machine=<name>` in `~/Library/Application Support/gnomac/settings`, or
-`GNOMAC_MACHINE=<name>`, to use another one.
+The machine is called `gnome` (KDE Plasma's: `gnomac-kde`). To use another one, set `machine.gnome=<name>` or
+`machine.kde=<name>` in `~/Library/Application Support/gnomac/settings` (and `machine=`, the selected desktop's), or
+`GNOMAC_MACHINE=<name>` for one command.
 
 ### Power Off, Restart, Log Out, and Gnomac's settings from GNOME
 
@@ -219,7 +220,7 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 A new Gnomac version may change setup. When Gnomac opens and the running machine was last set up by another version
 (recorded in the machine), it
 asks once per launch whether to update it: **Update Now** runs only the steps that changed (each step records a
-version plus a hash of the files it uses), usually in seconds, then restarts GNOME if it was open; **Later** leaves the
+version plus a hash of the code and files it uses), usually in seconds, then restarts the desktop if it was open and a step needs it; **Later** leaves the
 machine as it is. Settings → Machine shows "*n* of *m* setup steps current"; **Repair** (or `gnomac setup`) and
 **Update System** bring it up to date any time (after `gnomac setup`, close and reopen GNOME).
 
@@ -237,7 +238,7 @@ cargo test
 ```bash
 ./scripts/bundle.sh
 ```
-That builds `dist/Gnomac.app` (ad-hoc signed); `scripts/dmg.sh` makes the DMG (`brew install create-dmg` for the
+That builds `dist/Gnomac.app` (ad-hoc signed without the project's key); `scripts/dmg.sh` makes the DMG (`brew install create-dmg` for the
 Finder layout). The CLI is the same binary: `Gnomac.app/Contents/MacOS/Gnomac help` lists `status`, `setup`, `open`,
 `close`, `set`, snapshots, export, bridges. `scripts/make-icon.sh` regenerates the icon from `assets/logo.svg`.
 

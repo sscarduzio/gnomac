@@ -5,11 +5,17 @@ on:
 permissions:
   contents: write
 jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+    permissions: { contents: read }
+  canary:
+    uses: ./.github/workflows/canary.yml
+    permissions: { contents: read }
   release:
+    needs: [ci, canary]
     runs-on: macos-15
     env:
       HAS_CERT: ${{ secrets.DEVELOPER_ID_CERT_P12 != '' }}
-      HAS_TAP: ${{ secrets.TAP_GITHUB_TOKEN != '' }}
       # SHA-1 of the "Gnomac Self-Signed" certificate (scripts/bundle.sh): users' macOS permissions are tied to it
       GNOMAC_CERT: 40a76beb10ef20e653551805455b9077487441f2
     steps:
@@ -84,15 +90,27 @@ jobs:
           else NOTE="Signed with Gnomac's own certificate, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."; fi
           gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" \
             --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE"
+  # A job of its own, so that it can be run again alone ("Re-run failed jobs") without building a new, different DMG
+  cask:
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
       - name: Update the Homebrew cask
-        if: env.HAS_TAP == 'true'
         env:
+          GH_TOKEN: ${{ github.token }}
           TAP_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
         run: |
-          VER=${GITHUB_REF_NAME#v}; SHA=$(cut -d' ' -f1 "dist/Gnomac-$VER.dmg.sha256")
+          if [ -z "$TAP_TOKEN" ]; then
+            echo "::warning title=Homebrew cask not updated::TAP_GITHUB_TOKEN is not set. Update Casks/gnomac.rb in homebrew-tap by hand, or add the secret and re-run this job (docs/releasing.md)."
+            exit 0
+          fi
+          VER=${GITHUB_REF_NAME#v}
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p "Gnomac-$VER.dmg.sha256"
+          SHA=$(cut -d' ' -f1 "Gnomac-$VER.dmg.sha256")
+          grep -qE '^[0-9a-f]{64}$' <<<"$SHA" || { echo "::error::Gnomac-$VER.dmg.sha256 holds no checksum"; exit 1; }
           git clone -q "https://x-access-token:$TAP_TOKEN@github.com/${GITHUB_REPOSITORY_OWNER}/homebrew-tap.git" tap
           cd tap
-          sed -i '' -e "s/^  version \".*\"/  version \"$VER\"/" -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" Casks/gnomac.rb
+          sed -i -e "s/^  version \".*\"/  version \"$VER\"/" -e "s/^  sha256 \".*\"/  sha256 \"$SHA\"/" Casks/gnomac.rb
           if ! grep -q "^  version \"$VER\"" Casks/gnomac.rb || ! grep -q "^  sha256 \"$SHA\"" Casks/gnomac.rb; then
             echo "::error::Casks/gnomac.rb: version/sha256 lines not found"; exit 1
           fi

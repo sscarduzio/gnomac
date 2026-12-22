@@ -1,6 +1,6 @@
 # Gnomac user guide
 
-A tour of Gnomac with screenshots: the Mac app's pages, GNOME on the Mac, and what happens when you update Gnomac.
+A tour of Gnomac with screenshots: the Mac app's pages, the desktop on the Mac, and what happens when you update Gnomac.
 Screenshots: GNOME 51 on Fedora 45, OrbStack 2.3.0, macOS 27.
 
 - [GNOME on the Mac](#gnome-on-the-mac)
@@ -34,14 +34,17 @@ GNOME and leaves the machine running.
 ![Home page](screenshots/settings-home.png)
 
 Launch or show GNOME, and the settings you change most:
-- **Immersive Mode**: GNOME opens in macOS full screen, title bar hidden.
+- **Immersive Mode**: the desktop opens in macOS full screen, title bar hidden.
 - **Mac Keyboard Layout**: Linux uses the Mac variant of the Mac's layout.
-- **Cmd as Super in Full Screen**: in full screen, Cmd chords (Cmd-Tab, Cmd-Space...) reach GNOME as Super.
+- **Cmd as Super in Full Screen**: in full screen, Cmd chords (Cmd-Tab, Cmd-Space...) reach the desktop
+  as Super. The row says whether that works right now, or what is missing.
 - **Dark Style**, **Resources** (CPU, memory, disk limit; applied at the next machine start).
 
 **Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,
 the main button sets up or launches the chosen desktop. See
 [KDE Plasma instead of GNOME](../README.md#kde-plasma-instead-of-gnome) for what differs.
+
+![KDE Plasma in its Mac window](screenshots/kde-desktop.png)
 
 ## Apps
 
@@ -62,6 +65,9 @@ Optional installs and imports from the Mac:
 Linux app uses it). Sound plays through the Mac out of the box. Nothing inside Linux asks for a password: your Mac
 account is the security boundary.
 
+Each row says what its bridge is doing: waiting for the machine, ready, in use, or not allowed by macOS (then allow it in
+System Settings → Privacy & Security, and turn the switch off and on).
+
 ## Sharing
 
 ![Sharing page](screenshots/settings-sharing.png)
@@ -71,7 +77,7 @@ files are at `~/OrbStack/<machine>` in Finder.
 
 **Share Clipboard** (KDE Plasma): text and images copied on the Mac paste in Linux, and back, while Gnomac is running. The
 Mac's clipboard is read only while a Linux window is in front, and copies a password manager marks as secret stay where
-they are. GNOME shares the clipboard by itself, so the switch doesn't change it.
+they are. The row says whether it is connected. GNOME shares the clipboard by itself, so the switch doesn't change it.
 
 ## Network
 
@@ -83,14 +89,15 @@ Services in Linux are reachable from the Mac at `<machine>.orb.local`. Apps alwa
 
 ![Machine page](screenshots/settings-machine.png)
 
-Start/Stop, Close GNOME, Resources, instant snapshots (take and restore), a full backup export, **Repair** (reruns
-setup: only steps that are out of date or broken run), and Delete. **Setup** shows how many setup steps are current.
+Start/Stop, Close the desktop, Resources, instant snapshots (take and restore), a full backup export, **Repair** (reruns
+setup: only steps that are out of date or broken run), and Delete. **Setup** shows how many setup steps are current. "Unknown"
+anywhere means OrbStack or the machine didn't answer; Gnomac keeps asking.
 
 ## Startup
 
 ![Startup page](screenshots/settings-startup.png)
 
-Open Gnomac at login, launch GNOME when Gnomac opens, and GNOME starting with the machine (it comes back by itself
+Open Gnomac at login, launch the desktop when Gnomac opens, and the desktop starting with the machine (it comes back by itself
 after OrbStack or the Mac restarts).
 
 **Check for New Versions** (on by default): once a day Gnomac asks GitHub's public API for its latest release, an
@@ -104,13 +111,14 @@ such request.
 
 A new Gnomac version can change how the machine is set up (new fixes inside Linux). When Gnomac opens and the running
 machine was last set up by another version (the machine records which), it asks once per launch:
-- **Update Now** runs only the changed steps (usually seconds), then restarts GNOME if it was open. Save work in open
+- **Update Now** runs only the changed steps (usually seconds), then restarts the desktop if it was open and a changed step needs it. Save work in open
   Linux apps first.
 - **Later** changes nothing; Gnomac asks again next time it opens, or use **Repair** on the Machine page.
 
 **Update System** (menu-bar item, or `gnomac update`) also brings setup up to date after updating Linux packages.
-A machine that was never set up isn't asked about: it shows **Set Up GNOME** instead. Drift on the same Gnomac
-version (Fedora updated mutter, say) doesn't prompt: Home says "Repair to rebuild the viewer" instead.
+A machine that was never set up isn't asked about: it shows **Set Up** instead. While `gnomac setup` or `gnomac update` runs in a
+terminal, Gnomac waits for it and doesn't ask. Drift on the same Gnomac
+version (Fedora updated mutter, say) doesn't prompt: Home says so, and its button rebuilds the viewer.
 
 ## Inside GNOME: shortcuts, autostart, clipboard
 

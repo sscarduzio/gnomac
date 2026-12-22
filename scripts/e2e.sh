@@ -2,52 +2,55 @@
 # End-to-end run on a NEW machine (default gnomac-e2e; never point it at a machine you use: step 1 deletes it).
 #   scripts/e2e.sh [machine]      (GNOMAC_DESKTOP=kde: KDE Plasma, default machine gnomac-kde-e2e)
 #   results: target/e2e/<machine>-run.txt, screenshots in target/e2e/shots/
-# Exit status: 0 only when every step and check passed (a summary is printed last). Curated results and shrunk
-# screenshots (sips -Z 1600) are copied into docs/e2e by hand.
+# Exit status: 0 only when every step and check passed and none was missing (a summary is printed last). More
+# scenarios: e2e-upgrade.sh (from an older Gnomac), e2e-app.sh (the real app, two machines).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
+. scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; else M=${1:-gnomac-e2e}; fi; export GNOMAC_MACHINE=$M
-BIN=${BIN:-dist/Gnomac.app/Contents/MacOS/Gnomac}; OUT=target/e2e; mkdir -p $OUT/shots
-ORB=/Applications/OrbStack.app/Contents/MacOS/bin/orbctl
-t() { local s; s=$(date +%s); "$@"; local rc=$?; echo "  -> exit $rc in $(( $(date +%s) - s )) s"; return $rc; }
-WINID=${TMPDIR:-/tmp}/gnomac-winid
-[ -x $WINID ] || echo 'import CoreGraphics
-for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where (w["kCGWindowName"] as? String) == CommandLine.arguments[1] { print(w["kCGWindowNumber"]!); break }' > $WINID.swift && swiftc -O -o $WINID $WINID.swift
-# the desktop's window title as OrbStack lists it (KWin's is fixed, see Desktop::window_rule)
-title() { if [ "$GNOMAC_DESKTOP" = kde ]; then grep -o 'KDE Wayland Compositor WL-0 — Press right control[a-z ]*pointer' | head -1; else grep -o "GNOME — $M" | head -1; fi <<<"$($ORB apps list)"; }
-winshot() { # screenshot the on-screen window with this title (needs Screen Recording for the terminal)
-  local id; id=$($WINID "$1")
-  [ -n "$id" ] && screencapture -x -o -l"$id" "$2" && echo "  screenshot $2"
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=80; else M=${1:-gnomac-e2e}; LEAST=45; fi; export GNOMAC_MACHINE=$M
+WINID=${TMPDIR:-/tmp}/gnomac-winid2
+[ -x "$WINID" ] || { echo 'import CoreGraphics
+for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where ((w["kCGWindowName"] as? String) ?? "").contains(CommandLine.arguments[1]) { print(w["kCGWindowNumber"]!); break }' > "$WINID.swift" && swiftc -O -o "$WINID" "$WINID.swift"; }
+winshot() { # screenshot the desktop's window (needs Screen Recording for the terminal, and an unlocked screen)
+  local id; id=$("$WINID" "$([ "$GNOMAC_DESKTOP" = kde ] && echo WL-0 || echo "GNOME — $M")")
+  if [ -n "$id" ] && screencapture -x -o -l"$id" "$1"; then echo "  screenshot $1"; else echo "SKIP screenshot (window not on screen, or no permission)"; fi
 }
+setup() { "$BIN" setup --extras chrome,t3code; }
+again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
-echo "== $(date '+%F %T') Gnomac e2e on '$M' ($($ORB version | head -1))"
-if grep -q "^$M " <<<"$($ORB list)"; then echo "== 0. delete old '$M'"; t $BIN delete; fi
-echo "== 1. setup from zero"; t $BIN setup || exit 1
-echo "== 2. setup again (must be all '(done)')"; t $BIN setup
-echo "== 3. open the desktop"; t $BIN open; sleep 8
-echo "== 3b. close + reopen (session must really stop)"; t $BIN close; sleep 2; [ -n "$(title)" ] && echo "  FAIL window still open" || echo "  PASS window gone"; t $BIN open; sleep 8
-winshot "$(title)" "$OUT/shots/$M-$GNOMAC_DESKTOP.png"
+about "Gnomac e2e: $GNOMAC_DESKTOP on '$M'"
+if exists; then echo "== 0. delete old '$M'"; t "$BIN" delete; fi
+echo "== 1. setup from zero"; t setup || exit 1
+echo "== 2. setup again"; ok "second setup: every step already done" again
+echo "== 3. open the desktop"; t "$BIN" open; ok "window open" opened; sleep 8
+echo "== 3b. close + reopen (session must really stop)"; t "$BIN" close; sleep 2; ok "window gone" closed; t "$BIN" open; ok "window back" opened; sleep 8
+winshot "$OUT/shots/$M-$GNOMAC_DESKTOP.png"
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
-[ "$GNOMAC_DESKTOP" = kde ] && { echo "== 4b. clipboard, both ways"; BIN=$BIN ORB=$ORB bash scripts/e2e-clip.sh "$M"; }
-echo "== 5. machine restart: the desktop autostarts"; s=$(date +%s); $ORB restart $M
-for _ in $(seq 180); do [ -n "$(title)" ] && break; sleep 1; done; [ -n "$(title)" ] || echo "  FAIL no window after a restart"; echo "  window back after $(( $(date +%s) - s )) s"
-echo "== 6. status"; $BIN status
+echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi
+echo "== 5. machine restart: the desktop autostarts"; B=$(boot_id); t $ORB restart "$M"
+ok "machine really restarted" within 60 rebooted_since "$B"; ok "window back by itself" within 180 opened
+echo "== 6. update: a snapshot, then Fedora, Flatpak and setup"
+for n in 20200101-000000 20200102-000000; do $ORB snapshot create "$M" "pre-update-$n" >/dev/null; done
+t "$BIN" update | tail -4
+is "the new snapshot and one older one are kept" "pre-update-20200102-000000 1" "$("$BIN" snapshots | awk '/^pre-update-2020/{o=o $1} /^pre-update-20[3-9]|^pre-update-202[1-9]/{n++} END{print o, n+0}')"
+t "$BIN" close; t "$BIN" open; ok "the updated desktop opens" opened
+echo "== 7. a stopped machine is left alone"; t "$BIN" stop; ok "stopped" within 30 in_state stopped
+t "$BIN" close; "$BIN" set dark on; "$BIN" set dark off; ok "status says stopped, no window" closed; sleep 3; ok "close, set and status didn't start it" in_state stopped
+t "$BIN" open; ok "open starts it" opened
+echo "== 8. the other desktop's setup is refused"
+O=$(GNOMAC_DESKTOP=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde) "$BIN" setup 2>&1); ok "setup refuses this machine for the other desktop" grep -q 'needs a machine of its own' <<<"$O"
 if [ "$GNOMAC_DESKTOP" = kde ]; then
-  state() { $ORB list | awk -v m="$M" '$1==m{print $2}'; }
-  power() { $ORB run -m "$M" bash -c "DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown $1"; }
-  boot() { $ORB run -m "$M" cat /proc/sys/kernel/random/boot_id /proc/1/stat | awk 'NR==1{b=$1} NR==2{print b, $22}'; }
-  echo "== 7. Restart from Plasma: the machine reboots and Plasma comes back"; B=$(boot); power logoutAndReboot
-  for _ in $(seq 120); do sleep 1; [ "$(state)" = running ] && [ "$(boot 2>/dev/null)" != "$B" ] && [ -n "$(title)" ] && break; done
-  if [ -n "$(title)" ] && [ "$(boot)" != "$B" ]; then echo "  PASS Restart: rebooted, window back"; else echo "  FAIL Restart ($(state))"; fi
-  echo "== 8. Shut Down from Plasma stops the machine"; sleep 5; power logoutAndShutdown
-  for _ in $(seq 60); do [ "$(state)" = stopped ] && break; sleep 1; done
-  if [ "$(state)" = stopped ]; then echo "  PASS Shut Down: machine stopped"; else echo "  FAIL Shut Down: $(state)"; fi
+  echo "== 9. Restart from Plasma: the machine reboots and Plasma comes back"; sleep 5; B=$(boot_id); plasma logoutAndReboot
+  ok "Restart: rebooted" within 120 rebooted_since "$B"; ok "Restart: window back" within 120 opened
+  echo "== 10. Log Out ends Plasma, not the machine"; sleep 8; plasma logout; ok "Log Out: window gone" within 40 closed; sleep 5
+  ok "Log Out: machine still runs" in_state running; t "$BIN" open; ok "Log Out: opens again" opened
+  echo "== 11. Shut Down in Plasma's own dialog stops the machine"; sleep 8
+  guest "busctl --user call org.kde.LogoutPrompt /LogoutPrompt org.kde.LogoutPrompt promptShutDown" & sleep 6
+  ok "Plasma shows its dialog" guest "pgrep -f ksmserver-logout-greeter >/dev/null"
+  { echo "GNOMAC_REPO='$PWD'"; echo 'set -- 28'; cat scripts/bridge-key.sh; } | $ORB run -m "$M" bash -s   # Return: Shut Down Now
+  ok "Shut Down: machine stopped" within 60 in_state stopped; sleep 20; ok "Shut Down: still stopped 20 s later" in_state stopped
 fi
-} 2>&1 | sed -u "s|$HOME|/Users/me|g; s/ as $USER / as the user /" | tee $OUT/$M-run.txt   # no personal paths in the committed log
-# Summary: any failed step (non-zero exit) or failed check fails the run
-LOG=$OUT/$M-run.txt
-BAD=$(grep -cE '^ *FAIL|-> exit [1-9]' "$LOG")
-echo "== summary: $(grep -cE '^ *PASS' "$LOG") passed, $BAD failed (log: $LOG)"
-grep -E '^ *(FAIL|SKIP)|-> exit [1-9]' "$LOG"
-[ "$BAD" = 0 ]
+echo "== last. status"; "$BIN" status
+} 2>&1 | clean | tee $OUT/"$M"-run.txt
+finish "$OUT/$M-run.txt" $LEAST

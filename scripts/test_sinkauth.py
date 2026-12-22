@@ -9,6 +9,13 @@ sinkauth.TOKEN_PATH = os.path.join(tempfile.mkdtemp(), 'bridge.token')
 tok = sinkauth.token()
 assert len(tok) == 32 and sinkauth.token() == tok, 'token is made once and kept'
 assert oct(os.stat(sinkauth.TOKEN_PATH).st_mode & 0o777) == '0o600'
+open(sinkauth.TOKEN_PATH, 'w').close()  # a disk that was full
+new = sinkauth.token(); assert len(new) == 32 and new != tok, 'an empty token is never accepted, but made again'
+os.remove(sinkauth.TOKEN_PATH); made = []
+ts = [threading.Thread(target=lambda: made.append(sinkauth.token())) for _ in range(8)]
+[t.start() for t in ts]; [t.join() for t in ts]
+assert len(set(made)) == 1, 'services starting together agree on one token'
+tok = sinkauth.token()
 gone = []
 def handle(c):
     sinkauth.ack(c)
@@ -25,6 +32,7 @@ def client(t):
     except OSError:
         return c, b''
 _, r = client('wrong'); assert r == b'', r
+_, r = client(''); assert r == b'', r
 a, r = client(tok); assert r == b'ok\n', r
 b, r = client(tok); assert r == b'ok\n', r
 a.settimeout(2); assert a.recv(10) == b'', 'the first client was replaced (closed)'

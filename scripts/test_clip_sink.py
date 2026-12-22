@@ -1,0 +1,51 @@
+#!/usr/bin/python3
+# Self-check for guest/clip-sink.py's rules (runs on the Mac or in CI, with a pretend Plasma clipboard): what is
+# reported to the Mac, what isn't, and that the same text copied again after a secret is.
+import importlib.util, os, socket, struct, sys, time
+G = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'guest')
+sys.path.insert(0, G)
+spec = importlib.util.spec_from_file_location('clip_sink', os.path.join(G, 'clip-sink.py'))
+sink = importlib.util.module_from_spec(spec); spec.loader.exec_module(sink)
+
+plasma = (False, None)  # what current() finds: (is anything copied, (kind, data) or None when it must not be sent)
+sink.current = lambda env: plasma
+sink.copy = lambda env, kind, data: globals().update(plasma=(True, (kind, data)))
+def linux_copies(some, clip):
+    globals().update(plasma=(some, clip)); board.report()
+
+def frames(s):
+    """Everything received within a moment."""
+    s.settimeout(0.2); got = b''
+    try:
+        while d := s.recv(65536):
+            got += d
+    except TimeoutError:
+        pass
+    out = []
+    while got:
+        kind, n = struct.unpack('>cI', got[:5]); out.append((kind, got[5:5 + n])); got = got[5 + n:]
+    return out
+
+def connect():
+    mac, ours = socket.socketpair(); board.attach(ours); assert mac.recv(3) == b'ok\n'; return mac, ours
+
+board = sink.Clipboard()
+try:
+    connect(); raise SystemExit('connected without Plasma')
+except RuntimeError:
+    pass
+board.start({})
+mac, ours = connect()
+assert frames(mac) == [(b'a', b'')], 'nothing in the clipboard yet'
+A, B = (b't', b'A'), (b't', b'B')
+linux_copies(True, A); assert frames(mac) == [A]
+board.put(*B); board.report(); assert frames(mac) == [], 'no echo of what came from the Mac'
+linux_copies(True, None); assert frames(mac) == [], 'a secret stays'
+linux_copies(True, B); assert frames(mac) == [B], 'copied again after a secret: the Mac may hold another one by now'
+board.put(*A); board.report(); linux_copies(True, A); assert frames(mac) == [A], 'our own write is ignored once, a later copy of it is not'
+time.sleep(1.1); board.detach(ours); mac, ours = connect()
+assert frames(mac) == [(b'a', b'1')], 'how old the clipboard is, not its contents'
+linux_copies(False, None); board.detach(ours); mac, ours = connect(); assert frames(mac) == [(b'a', b'')], 'emptied'
+globals().update(plasma=(True, A)); board.detach(); assert mac.recv(1) == b'', 'Plasma ended: disconnected'
+board.start({}); mac, ours = connect(); board.report(); assert [f[0] for f in frames(mac)] == [b'a'], 'what was there at the start is not news'
+print('clip-sink: ok')

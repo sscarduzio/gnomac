@@ -8,14 +8,15 @@ unset PIPEWIRE_RUNTIME_DIR PULSE_SERVER
 export GIO_USE_VFS=local
 FAILS=0
 r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; FAILS=$((FAILS + 1)); fi; }
-DESK=$(cat ~/.config/gnomac/desktop 2>/dev/null || echo gnome)  # gnome | kde (kdesession step)
+DESK=$(cat ~/.config/gnomac/desktop)  # gnome | kde, written by setup
+r "setup marked the machine's desktop" "[ '$DESK' = gnome ] || [ '$DESK' = kde ]" "${DESK:-nothing}"
 SH=$(pgrep -xu "$(id -u)" "$([ "$DESK" = kde ] && echo plasmashell || echo gnome-shell)" | head -1)
 echo "desktop: $DESK, shell pid: ${SH:-none}"
 r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
 r "uint8 text fix loaded in the shell" "grep -q liborb_uint8_layer /proc/$SH/maps" "liborb_uint8_layer.so mapped"
 if [ "$DESK" = gnome ]; then
 r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/gnomac/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
-r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "grep -aq 'emblem-system-symbolic' /opt/gnomac/mdk/mutter-devkit && grep -aq 'background-color: #1d1d20' /opt/gnomac/mdk/mutter-devkit" "0004 patch: Gnomac buttons + opaque title bar"
+r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "grep -aq 'emblem-system-symbolic' /opt/gnomac/mdk/mutter-devkit && grep -aq 'background-color: #1d1d20' /opt/gnomac/mdk/mutter-devkit" "0003 patch: Gnomac buttons + opaque title bar"
 r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu \"\$(id -u)\" gsd-media-keys && pgrep -xu \"\$(id -u)\" at-spi2-registr" "started by session-manager.py"
 fi
 # The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
@@ -72,15 +73,7 @@ gn() { DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session "$@"; }
 ov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive; }
 setov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null; sleep 1; }
 idle() { gn -d org.gnome.Mutter.IdleMonitor -o /org/gnome/Mutter/IdleMonitor/Core -m org.gnome.Mutter.IdleMonitor.GetIdletime | grep -oE '[0-9]+' | tail -1; }
-bridge_key() { python3 - "$@" <<'PY'   # no argument: only connect
-import os, socket, sys, time
-s = socket.create_connection(('127.0.0.1', 5602), 5)
-s.sendall(open(os.path.expanduser('~/.config/gnomac/bridge.token')).read().strip().encode() + b'\n'); assert s.recv(3) == b'ok\n'
-for k in sys.argv[1:]:
-    s.sendall(f'{k} 1\n'.encode()); time.sleep(.05); s.sendall(f'{k} 0\n'.encode())
-time.sleep(.3)
-PY
-}
+bridge_key() { bash "$GNOMAC_REPO/scripts/bridge-key.sh" "$@"; }
 sleep 3; bridge_key; I1=$(idle); bridge_key 56; I2=$(idle)
 r "keys: a key sent through the bridge reaches GNOME" "[ '${I1:-0}' -ge 3000 ] && [ '${I2:-99999}' -lt 2000 ]" "GNOME's idle time $I1 ms (connected, no key) -> $I2 ms (key)"
 # The overview only opens and closes while frames are drawn: not while the Mac's screen sleeps
@@ -103,5 +96,11 @@ r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 3
 fi
 # shellcheck disable=SC1091
 [ "$DESK" != kde ] || . "$GNOMAC_REPO/scripts/e2e-verify-kde.sh"
+# Crashes: systemd-coredump records nothing here (the kernel hands dumps to OrbStack's VM, not to the machine), so look
+# for services and apps that died of a signal. First one of our own, to know that such a death is seen.
+crashed() { journalctl --user -b --no-pager -o cat | grep -E "code=(dumped|killed), status=[0-9]+/(SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS)|Failed with result '(core-dump|signal)'"; grep -aE 'Segmentation fault|Aborted|core dumped' "/run/user/$(id -u)/gnomac-session.log"; }
+XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus systemd-run --user --quiet --wait --unit "gnomac-e2e-crash-$$" python3 -c 'import os; os.abort()' 2>/dev/null; sleep 1
+r "crashes: a crash would be noticed" "crashed | grep -q 'gnomac-e2e-crash-$$'" "our own test crash"
+CR=$(crashed | grep -v gnomac-e2e-crash | sort | uniq -c | head -5); r "crashes: none this boot" "[ -z \"\$CR\" ]" "${CR:-none}"
 echo "e2e-verify: $FAILS check(s) failed"
 exit $((FAILS > 0))

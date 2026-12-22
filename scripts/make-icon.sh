@@ -14,7 +14,8 @@ iconutil -c icns "$T/AppIcon.iconset" -o assets/AppIcon.icns
 cp "$T/1024.png" assets/logo.png
 # the banner embeds logo.svg by reference, which NSImage does not follow: render it with the logo drawn in
 sed "s|<image href=\"logo.svg\" x=\"60\" y=\"40\" width=\"320\" height=\"320\"/>|<g transform=\"translate(60 40) scale(0.3125)\">$(sed -n '/<defs>/,$p' assets/logo.svg | sed '$d' | tr '\n' ' ')</g>|" assets/banner.svg > "$T/banner.svg"
-"$T/render" "$T/banner.svg" assets/banner.png 2560 800
+"$T/render" "$T/banner.svg" assets/banner.png 1600 500
+! command -v magick >/dev/null || magick assets/banner.png -strip +dither -colors 256 PNG8:assets/banner.png  # a quarter of the size
 "$T/render" assets/dmg-background.svg assets/dmg-background.png 1320 800
 sips -s dpiWidth 144 -s dpiHeight 144 assets/dmg-background.png >/dev/null   # @2x: Finder shows it at 660x400
 echo "icons written to assets/"

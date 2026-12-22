@@ -16,6 +16,7 @@ use app::Config;
 const USAGE: &str = "gnomac: a GNOME (or KDE Plasma) desktop on your Mac, run by OrbStack.
 
 With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
+  version                   Gnomac's version
   status                    OrbStack, machine, setup and window state
   setup [--desktop gnome|kde] [--extras a,b]
                             create the machine if needed and provision it (extras: chrome, t3code).
@@ -88,6 +89,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["close"] => app::close_window(&orb()?, &cfg)?,
         // For the e2e tests (scripts/e2e-clip.sh): the app's clipboard bridge without the app, on a private pasteboard
         ["clipboard"] if std::env::var("GNOMAC_PASTEBOARD").is_ok_and(|n| !n.is_empty()) => loop {
+            clip::ANY_APP.store(true, std::sync::atomic::Ordering::SeqCst);
             clip::tick(&cfg, true, false, |l| eprintln!("{l}"));
             std::thread::sleep(std::time::Duration::from_millis(500));
         },
@@ -130,6 +132,7 @@ fn cli(args: &[String]) -> Result<(), String> {
                 app::apply_prefs(&o, &c)?;
             }
         }
+        ["version" | "--version"] => println!("{}", env!("CARGO_PKG_VERSION")),
         ["help" | "--help" | "-h"] => println!("{USAGE}"),
         _ => return Err(USAGE.into()),
     }

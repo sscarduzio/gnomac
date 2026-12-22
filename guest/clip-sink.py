@@ -73,7 +73,7 @@ class Clipboard:
 
     def attach(self, conn):
         with self.lock:
-            if not self.env:
+            if self.env is None:
                 raise RuntimeError('Plasma is not running')
             sinkauth.ack(conn)
             self.conn = conn
