@@ -5,6 +5,17 @@ BIN=${BIN:-dist/Gnomac.app/Contents/MacOS/Gnomac}; ORB=${ORB:-/Applications/OrbS
 OUT=target/e2e; mkdir -p $OUT/shots
 [ -n "${GNOMAC_SUPPORT_DIR:-}" ] || { GNOMAC_SUPPORT_DIR=$(mktemp -d); export GNOMAC_SUPPORT_DIR; }
 
+# The user's clipboard, camera and microphone never reach a test machine: off in the settings of every run. (e2e-app.sh turns
+# them on to test them: with a pasteboard of its own, the camera and microphone connected but never in use.)
+private() { # settings file
+  { grep -vE '^(clipboard|camera|mic)=' "$1" 2>/dev/null; printf 'clipboard=0\ncamera=0\nmic=0\n'; } > "$1.new" && mv "$1.new" "$1"
+}
+private "$GNOMAC_SUPPORT_DIR/settings"
+testapp() { # the app itself, for a test by hand: never start it any other way
+  private "$GNOMAC_SUPPORT_DIR/settings"
+  [ "$(grep -cE '^(clipboard|camera|mic)=0$' "$GNOMAC_SUPPORT_DIR/settings")" = 3 ] || { echo "sharing is not off: not started" >&2; return 1; }
+  open -n --env GNOMAC_SUPPORT_DIR="$GNOMAC_SUPPORT_DIR" --env GNOMAC_PASTEBOARD="gnomac-e2e-$$" "${BIN%/Contents/*}"
+}
 about() { # what is being tested: a log without this proves nothing about a release
   echo "== $(date '+%F %T') $1"
   echo "commit $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo ' + uncommitted changes'), Gnomac $("$BIN" version), binary $(shasum -a 256 "$BIN" | cut -c1-16), OrbStack $($ORB version | head -1), macOS $(sw_vers -productVersion)"

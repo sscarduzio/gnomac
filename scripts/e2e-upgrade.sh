@@ -13,6 +13,7 @@ export -n GNOMAC_DESKTOP; unset GNOMAC_MACHINE
 H=$(mktemp -d); ln -s "$HOME/.orbstack" "$H/.orbstack"; mkdir -p "$H/Library/Application Support/gnomac" "$H/Library/Logs"
 for d in "$H/Library/Application Support/gnomac" "$GNOMAC_SUPPORT_DIR"; do
   { echo "machine=$M"; [ "$GNOMAC_DESKTOP" = gnome ] || echo "desktop=$GNOMAC_DESKTOP"; } > "$d/settings"
+  private "$d/settings"
 done
 OLD=$PWD/target/old/$TAG/gnomac
 if [ ! -x "$OLD" ]; then

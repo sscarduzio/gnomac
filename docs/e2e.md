@@ -40,6 +40,9 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 - The Mac's Bluetooth and a real phone for passkeys: by hand, before a release that changes them. Last on 2026-12-22 (0.2.2, GNOME, Chrome 159, webauthn.io):
   registering a passkey on the phone worked, and so did signing in with it (the Mac heard the phone 7 s after the QR code appeared). With the phone's Bluetooth
   off, the same sign-in did not go through and nothing was passed on.
+  The same day on KDE Plasma, on a machine in daily use that 0.2.1 had set up and this version updated (4 s, 14 of 14 steps): signing in to a real Google account
+  in Linux Chrome with the phone's passkey worked. Before that, the update was rehearsed on a throwaway 0.2.1 machine: Chrome's cookies, passwords, bookmarks and
+  history and T3 Code's settings were the same afterwards, and restoring the snapshot brought the old state back.
 - Real key presses through the event tap: `keys::tests` covers every rule, the scripts only the connection.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
