@@ -27,6 +27,9 @@ swiftc -o "$T/pb" "$T/pb.swift" || exit 1
 trap 'exec 9>&-; wait $HOLD; rm -rf "$T"' EXIT
 within 10 grep -q held "$T/held" || { echo "FAIL clipboard with GNOME: could not keep the Mac's clipboard"; exit 1; }
 
+# not under someone's hands: it needs GNOME in front, and would take the keyboard from them
+untouched() { [ $(( $(ioreg -c IOHIDSystem -d 4 | sed -n 's/.*"HIDIdleTime" = //p' | head -1) / 1000000000 )) -ge 10 ]; }
+within 600 untouched || echo "the Mac is in use: GNOME may not be in front"
 "$BIN" open; sleep 2
 # close the overview (nothing gets focus there), then run the command on GNOME's Wayland socket
 ingnome() { $ORB run -m "$M" bash -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u)
