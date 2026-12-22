@@ -6,7 +6,7 @@
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh; M=$1; export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=gnome
-if screen_locked; then echo "SKIP clipboard with GNOME: the Mac's screen is locked (GNOME draws nothing and has no focus)"; exit 0; fi
+if screen_locked; then skip 2 "clipboard with GNOME: the Mac's screen is locked (GNOME draws nothing and has no focus)"; exit 0; fi
 T=$(mktemp -d); mkfifo "$T/hold"
 cat > "$T/pb.swift" <<'S'
 import AppKit
