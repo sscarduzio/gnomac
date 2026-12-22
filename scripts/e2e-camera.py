@@ -239,6 +239,11 @@ def answer(new=None):
 def start():
     """Everything up to the page: the desktop, Gnomac's stand-in, the site. Chrome's own question about the site is answered by a policy; the desktop's is the test's."""
     atexit.register(screen_off)
+    # a profile that was started before: a new one shows Google's terms first, which are for a person to accept
+    os.makedirs(f'{HOME}/.config/google-chrome', exist_ok=True)
+    open(f'{HOME}/.config/google-chrome/First Run', 'a').close()
+    if not os.path.exists(f'{HOME}/.config/google-chrome/Local State'):  # where the opening desktop switches the camera on
+        open(f'{HOME}/.config/google-chrome/Local State', 'w').write('{}')
     sh('systemctl --user start mac-mic')  # before the desktop, as when Gnomac runs already: it must live through that
     host = screen()
     gnomac('on')
@@ -269,7 +274,9 @@ def opened(entry):
     """Starts Chrome and waits until the page asks for the camera; then what it says without anyone answering the desktop."""
     quit_chrome()
     launch(entry)
-    return hear('open', 30) and hear('result', 7)
+    if not hear('open', 30):  # something else may be in front, and the next key would answer that
+        sys.exit("FAIL the page did not open: no key is pressed")
+    return hear('result', 7)
 
 
 def allow():
