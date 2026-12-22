@@ -1,6 +1,6 @@
 //! Accessibility (AX): whether Gnomac is trusted, asking for it, and the desktop's window: its title, real macOS full screen.
 use objc2::rc::Retained;
-use objc2_app_kit::NSWorkspace;
+use objc2_app_kit::{NSRunningApplication, NSWorkspace};
 use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
 use std::ffi::c_void;
 
@@ -23,6 +23,14 @@ unsafe extern "C" {
 }
 /// OrbStack's window host for Linux GUI apps
 pub const LINUX_APPS: &str = "dev.kdrag0n.MacVirt.wayland-host";
+
+pub fn is_linux_apps(a: &NSRunningApplication) -> bool {
+    a.bundleIdentifier().is_some_and(|b| b.to_string() == LINUX_APPS)
+}
+
+pub fn linux_front() -> bool {
+    NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|a| is_linux_apps(&a))
+}
 
 /// An attribute of an accessibility element: the caller releases it. Err: the accessibility error.
 unsafe fn copy(el: *mut c_void, name: &str) -> Result<*mut c_void, i32> {
@@ -64,7 +72,7 @@ pub fn fullscreen(rule: &str, on: Option<bool>) -> Result<(), String> {
     let pid = NSWorkspace::sharedWorkspace()
         .runningApplications()
         .iter()
-        .find(|a| a.bundleIdentifier().map(|b| b.to_string()).as_deref() == Some(LINUX_APPS))
+        .find(|a| is_linux_apps(a))
         .map(|a| a.processIdentifier())
         .ok_or("OrbStack's Linux Apps is not running")?;
     unsafe {

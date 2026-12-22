@@ -35,12 +35,7 @@ impl Controller {
     pub(super) fn offer_setup_upgrade(&self) {
         let c = cfg();
         let Some(st) = current(&c) else { return };
-        let Some(r) = &st.setup else { return };
-        // only after an app update: drift on the same version (a mutter update) shows in the status instead
-        let older = r.installed && !r.complete() && r.other.is_none() && r.by.as_deref() != Some(env!("CARGO_PKG_VERSION"));
-        if !older || !st.running() || is_busy() || st.locked || UPGRADE_ASKED.lock().unwrap().contains(&st.about) {
-            return;
-        }
+        let Some(r) = older_setup(&c, &st) else { return };
         UPGRADE_ASKED.lock().unwrap().push(st.about.clone());
         self.show();
         let a = NSAlert::new(self.mtm());
@@ -239,14 +234,40 @@ impl Controller {
         });
     }
 
+    /// Can someone see the window now? (Behind others or on another Space it still counts as visible to AppKit.)
+    /// Coming back, it gets a fresh status.
+    pub(super) fn look(&self) -> bool {
+        let seen = self.ivars().borrow().window.as_ref().is_some_and(|w| w.occlusionState().contains(NSWindowOcclusionState::Visible));
+        if seen && !VISIBLE.swap(seen, Ordering::SeqCst) {
+            REFRESH.store(true, Ordering::SeqCst);
+        }
+        VISIBLE.store(seen, Ordering::SeqCst);
+        seen
+    }
+
     pub(super) fn redraw(&self) {
         let c = cfg();
-        let v = View { st: current(&c).unwrap_or_default(), c, busy: is_busy(), update: shared(|s| s.update.clone()) };
+        let st = current(&c).unwrap_or_default();
+        self.draw(c, st);
+    }
+
+    pub(super) fn draw(&self, c: Config, st: Status) {
+        let v = View { st, c, busy: is_busy(), update: shared(|s| s.update.clone()) };
         let ui = self.ivars().borrow();
-        ui.draw_labels(&v);
-        ui.draw_controls(&v);
+        if VISIBLE.load(Ordering::SeqCst) {
+            ui.draw_labels(&v);
+            ui.draw_controls(&v);
+        }
         ui.draw_menus(&v);
     }
+}
+
+/// The setup of the running machine, if an older Gnomac did it and nobody was asked yet.
+pub(super) fn older_setup<'a>(c: &Config, st: &'a Status) -> Option<&'a provision::Recorded> {
+    // only after an app update: drift on the same version (a mutter update) shows in the status instead
+    let r = st.setup.as_ref().filter(|r| r.installed && !r.complete() && r.other.is_none() && r.by.as_deref() != Some(env!("CARGO_PKG_VERSION")))?;
+    let ask = st.about == c.machine() && st.running() && !is_busy() && !st.locked && !UPGRADE_ASKED.lock().unwrap().contains(&st.about);
+    ask.then_some(r)
 }
 
 /// What a redraw shows.
@@ -383,7 +404,9 @@ impl Ui {
         if let Some(b) = &self.launch {
             let (title, icon) = text::launch_button(&v.st);
             b.setTitle(&ns(&if title == "Get OrbStack" { title.into() } else { format!("{title} {name}") }));
-            b.setImage(symbol(icon, 14.0).as_deref());
+            if self.launch_icon.replace(icon) != icon {
+                b.setImage(symbol(icon, 14.0).as_deref());
+            }
             b.setEnabled(v.enabled(act::LAUNCH));
         }
         if let Some(bar) = &self.bar {

@@ -601,7 +601,13 @@ pub fn run() {
     let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) }; // alerts don't stop it
     let events = NSWorkspace::sharedWorkspace().notificationCenter();
-    unsafe { events.addObserver_selector_name_object(target, sel!(activated:), Some(NSWorkspaceDidActivateApplicationNotification), None) };
+    unsafe {
+        events.addObserver_selector_name_object(target, sel!(activated:), Some(NSWorkspaceDidActivateApplicationNotification), None);
+        events.addObserver_selector_name_object(target, sel!(came:), Some(NSWorkspaceDidLaunchApplicationNotification), None);
+        events.addObserver_selector_name_object(target, sel!(came:), Some(NSWorkspaceDidTerminateApplicationNotification), None);
+        let center = NSNotificationCenter::defaultCenter();
+        center.addObserver_selector_name_object(target, sel!(uncovered:), Some(NSWindowDidChangeOcclusionStateNotification), Some(&window));
+    }
     crate::clip::WAKE.get_or_init(|| clip_arrived);
     poller();
     window.center();

@@ -38,7 +38,7 @@ struct Shared {
 
 static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0 });
 static REFRESH: AtomicBool = AtomicBool::new(true);
-/// Gnomac's window is on screen (set by the UI tick): the poller refreshes every 3 s then, else every 30 s.
+/// Someone can see Gnomac's window, or part of it (Controller::look): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 /// Machines whose owner was asked this run whether to bring an older setup up to date (Repair stays available).
 static UPGRADE_ASKED: Mutex<Vec<String>> = Mutex::new(vec![]);
@@ -64,14 +64,6 @@ fn is_busy() -> bool {
 
 use app::log;
 
-fn is_linux_apps(a: &NSRunningApplication) -> bool {
-    a.bundleIdentifier().is_some_and(|b| b.to_string() == ax::LINUX_APPS)
-}
-
-fn linux_front() -> bool {
-    NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|a| is_linux_apps(&a))
-}
-
 /// The clipboard, without waiting for the timer. On the main thread.
 fn clip_now(front: bool) {
     let c = cfg();
@@ -86,7 +78,7 @@ fn clip_arrived() {
         fn dispatch_async_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
     }
     extern "C" fn work(_: *mut std::ffi::c_void) {
-        clip_now(linux_front());
+        clip_now(ax::linux_front());
     }
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), work) }
 }
@@ -132,12 +124,13 @@ fn poller() {
             let _ = Kind::ALL.map(crate::bridge::state); // for the window
             // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
             // processes (and a shell in the machine).
-            let (busy, prev) = (is_busy(), current(&cfg()));
-            let moving = prev.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped");
+            let busy = is_busy();
+            let moving = shared(|s| s.status.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped"));
             let every = if VISIBLE.load(Ordering::SeqCst) || busy || moving { 12 } else { 120 };
             if REFRESH.swap(false, Ordering::SeqCst) || ticks >= every {
                 ticks = 0;
                 let c = cfg();
+                let prev = current(&c);
                 let update = if c.update_check { app::available_update() } else { None }; // cached: one request a day
                 shared(|s| s.update = update);
                 let mut st = app::status(&c, !busy);
@@ -324,6 +317,8 @@ struct Ui {
     spinners: Vec<(isize, Retained<NSProgressIndicator>)>,
     menu: Vec<(isize, Retained<NSMenuItem>)>,
     launch: Option<Retained<NSButton>>,
+    /// the symbol on it: a new picture lays the whole window out again, so only when it changes
+    launch_icon: std::cell::Cell<&'static str>,
     logo: Option<Retained<NSImageView>>,
     bar: Option<Retained<NSProgressIndicator>>,
     snapshots: Option<Retained<NSPopUpButton>>,
@@ -359,19 +354,19 @@ define_class!(
 
         #[unsafe(method(tick:))]
         fn tick(&self, _t: &NSTimer) {
-            let visible = self.ivars().borrow().window.as_ref().is_some_and(|w| w.isVisible() && !w.isMiniaturized());
-            VISIBLE.store(visible, Ordering::SeqCst);
+            self.look();
             let c = cfg();
             let st = current(&c).unwrap_or_default();
             let busy = is_busy() || st.locked;
             keys::tap::tick(&c, busy, log);
-            crate::clip::tick(&c, st.open(), busy, linux_front(), log);
-            self.redraw();
+            crate::clip::tick(&c, st.open(), busy, ax::linux_front(), log);
+            let ask = ACCESS_READY.load(Ordering::SeqCst) != 0 || actions::older_setup(&c, &st).is_some();
+            self.draw(c, st);
             static TICKS: AtomicU32 = AtomicU32::new(0);
             if TICKS.fetch_add(1, Ordering::SeqCst) % 1200 == 1199 {
                 show_logo(self.mtm(), self.ivars().borrow().logo.as_deref()); // every 10 minutes
             }
-            if NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
+            if ask && NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
                 // not from here: the timer waits for its callback, and with it keys, clipboard and window would freeze
                 unsafe { self.performSelector_withObject_afterDelay(sel!(prompts), None, 0.0) };
             }
@@ -381,8 +376,28 @@ define_class!(
         #[unsafe(method(activated:))]
         fn activated(&self, n: &NSNotification) {
             let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
-            if app.is_some_and(|a| is_linux_apps(&a)) {
+            if app.is_some_and(|a| ax::is_linux_apps(&a)) {
                 clip_now(true); // by the notification: NSWorkspace may still name the app before
+                if !current(&cfg()).is_some_and(|s| s.open()) {
+                    REFRESH.store(true, Ordering::SeqCst); // perhaps the desktop, opened by someone else
+                }
+            }
+        }
+
+        /// An app started or ended. OrbStack's Linux Apps: so did the desktop, perhaps.
+        #[unsafe(method(came:))]
+        fn came(&self, n: &NSNotification) {
+            let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
+            if app.is_some_and(|a| ax::is_linux_apps(&a)) {
+                REFRESH.store(true, Ordering::SeqCst);
+            }
+        }
+
+        /// The window was covered or uncovered.
+        #[unsafe(method(uncovered:))]
+        fn uncovered(&self, _n: &NSNotification) {
+            if self.look() {
+                self.redraw();
             }
         }
 
