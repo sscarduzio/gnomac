@@ -1,24 +1,24 @@
-== 2026-12-22 12:11:19 upgrade: gnome on 'up020-e2e'
-commit 9d2fb20, Gnomac 0.2.1, binary 43439dd29b83722c, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 2026-12-22 13:55:18 upgrade: gnome on 'up020-e2e'
+commit b7e390e, Gnomac 0.2.1, binary 96102d66773425aa, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
 from Gnomac v0.2.0 (4f0856b), binary 625ceb6673d67cb9; settings: machine=up020-e2e
+== 0. delete 'up020-e2e'
+  -> exit 0 in 6 s
 == 1. set up by the old Gnomac
-[   8s] 1/12 Installing GNOME desktop packages
-[ 377s] 2/12 Installing build tools
-[ 454s] 3/12 Copying setup files into the machine
-[ 456s] 4/12 Building the GPU text fix (Vulkan layer)
-[ 456s] 5/12 Building the patched GNOME window viewer
-[ 486s] 6/12 Trusting the Mac user: no Linux password prompts
-[ 487s] 7/12 Turning off NetworkManager (apps see the network as online)
-[ 487s] 8/12 Setting up Flathub with GPU drivers
-[ 491s] 9/12 GNOME settings: Option key, extension, never locks or sleeps
-[ 491s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
-[ 492s] 11/12 Files: Mac Downloads, Documents and Home
-[ 492s] 12/12 Installing the GNOME autostart unit
-[ 492s] setup complete
+[   7s] 1/12 Installing GNOME desktop packages
+[ 323s] 2/12 Installing build tools
+[ 397s] 3/12 Copying setup files into the machine
+[ 398s] 4/12 Building the GPU text fix (Vulkan layer)
+[ 398s] 5/12 Building the patched GNOME window viewer
+[ 415s] 6/12 Trusting the Mac user: no Linux password prompts
+[ 415s] 7/12 Turning off NetworkManager (apps see the network as online)
+[ 415s] 8/12 Setting up Flathub with GPU drivers
+[ 416s] 9/12 GNOME settings: Option key, extension, never locks or sleeps
+[ 417s] 10/12 Audio: larger buffers, volume at 100%, rtkit fix
+[ 417s] 11/12 Files: Mac Downloads, Documents and Home
+[ 417s] 12/12 Installing the GNOME autostart unit
+[ 417s] setup complete
 PASS the machine named in the settings file
-  -> exit 0 in 0 s
-dbus-daemon[5060]: [session uid=501 pid=5060 pidfd=5] Activating service name='ca.desrt.dconf' requested by ':1.0' (uid=501 pid=5061 comm="gsettings set org.gnome.desktop.interface text-sca")
-dbus-daemon[5060]: [session uid=501 pid=5060 pidfd=5] Successfully activated service 'ca.desrt.dconf'
+  -> exit 0 in 4 s
   -> exit 0 in 0 s
 PASS a text size set in Linux
 Created snapshot 'as-old'
@@ -31,28 +31,29 @@ PASS the first open leaves Linux's settings alone
 PASS the upgrade is noticed
 [   0s] 1/13 Installing GNOME desktop packages
 [   1s] 2/13 Installing build tools
-[   2s] 3/13 Copying setup files into the machine
-[   3s] 4/13 Building the GPU text fix (Vulkan layer)
-[   3s] 5/13 Building the patched GNOME window viewer
+[   1s] 3/13 Copying setup files into the machine
+[   2s] 4/13 Building the GPU text fix (Vulkan layer)
+[   2s] 5/13 Building the patched GNOME window viewer
 [  24s] 6/13 Trusting the Mac user: no Linux password prompts
 [  24s] 7/13 Turning off NetworkManager (apps see the network as online)
-[  25s] 8/13 Setting up Flathub with GPU drivers
+[  24s] 8/13 Setting up Flathub with GPU drivers
 [  25s] 9/13 GNOME settings: Option key, extension, never locks or sleeps
 [  25s] 10/13 Gnomac's wallpaper, unless you chose one
-[  26s] 11/13 Audio: larger buffers, volume at 100%, rtkit fix
-[  26s] 12/13 Files: Mac Downloads, Documents and Home
-[  26s] 13/13 Installing the GNOME autostart unit
-[  27s] setup complete
-  -> exit 0 in 27 s
+[  25s] 11/13 Audio: larger buffers, volume at 100%, rtkit fix
+[  25s] 12/13 Files: Mac Downloads, Documents and Home
+[  25s] 13/13 Installing the GNOME autostart unit
+[  26s] setup complete
+  -> exit 0 in 25 s
 PASS every step current
 PASS the open desktop was left open
 PASS so does the upgrade
-PASS a preference switched now is applied, alone
   -> exit 0 in 0 s
   -> exit 0 in 4 s
 PASS opens again
+PASS the first wallpaper is on screen (target/e2e/shots/up020-e2e-first.png)
+PASS a preference switched now is applied, alone
 PASS setup marked the machine's desktop: gnome
-desktop: gnome, shell pid: 8457
+desktop: gnome, shell pid: 8479
 PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
 PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
 PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
@@ -76,10 +77,10 @@ PASS updates: GNOME Software has no offline updates or upgrade banner: false/fal
 PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
 PASS software: NetworkManager off: inactive
 PASS flatpak: Flathub remote + Venus driver: GL.host extension present
-PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 12127 ms (connected, no key) -> 323 ms (key)
+PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 21119 ms (connected, no key) -> 315 ms (key)
 PASS keys: Option toggles the overview: OverviewActive (<false>,) -> (<true>,)
 PASS keys: overlay key is Option: Alt_L
-PASS files: Mac Home bookmark: file:///var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T/tmp.ISiAw7Uuvd Mac Home
+PASS files: Mac Home bookmark: file:///var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T/tmp.BYA6gltSq9 Mac Home
 file:///Users/me Mac Home
 PASS wallpaper: Gnomac's by default, light and dark, and the user can change it: 'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true 
 PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
@@ -93,28 +94,24 @@ PASS the upgraded wallpaper is on screen (target/e2e/shots/up020-e2e-upgraded.pn
 == 3. upgrade while it is stopped
   -> exit 0 in 8 s
 PASS back to the old one, stopped
-dbus-daemon[1259]: [session uid=501 pid=1259 pidfd=5] Activating service name='ca.desrt.dconf' requested by ':1.0' (uid=501 pid=1260 comm="gsettings set org.gnome.desktop.background picture")
-dbus-daemon[1259]: [session uid=501 pid=1259 pidfd=5] Successfully activated service 'ca.desrt.dconf'
-dbus-daemon[1276]: [session uid=501 pid=1276 pidfd=5] Activating service name='ca.desrt.dconf' requested by ':1.0' (uid=501 pid=1277 comm="gsettings set org.gnome.desktop.background picture")
-dbus-daemon[1276]: [session uid=501 pid=1276 pidfd=5] Successfully activated service 'ca.desrt.dconf'
 PASS with a wallpaper of the user's own
   -> exit 0 in 8 s
 PASS stopped again
 [   0s] 1/13 Installing GNOME desktop packages
 [   1s] 2/13 Installing build tools
-[   2s] 3/13 Copying setup files into the machine
+[   1s] 3/13 Copying setup files into the machine
 [   3s] 4/13 Building the GPU text fix (Vulkan layer)
-[   4s] 5/13 Building the patched GNOME window viewer
-[  25s] 6/13 Trusting the Mac user: no Linux password prompts
-[  25s] 7/13 Turning off NetworkManager (apps see the network as online)
-[  25s] 8/13 Setting up Flathub with GPU drivers
-[  25s] 9/13 GNOME settings: Option key, extension, never locks or sleeps
-[  26s] 10/13 Gnomac's wallpaper, unless you chose one
-[  26s] 11/13 Audio: larger buffers, volume at 100%, rtkit fix
-[  26s] 12/13 Files: Mac Downloads, Documents and Home
-[  26s] 13/13 Installing the GNOME autostart unit
-[  27s] setup complete
-  -> exit 0 in 27 s
+[   3s] 5/13 Building the patched GNOME window viewer
+[  16s] 6/13 Trusting the Mac user: no Linux password prompts
+[  16s] 7/13 Turning off NetworkManager (apps see the network as online)
+[  17s] 8/13 Setting up Flathub with GPU drivers
+[  17s] 9/13 GNOME settings: Option key, extension, never locks or sleeps
+[  17s] 10/13 Gnomac's wallpaper, unless you chose one
+[  17s] 11/13 Audio: larger buffers, volume at 100%, rtkit fix
+[  17s] 12/13 Files: Mac Downloads, Documents and Home
+[  18s] 13/13 Installing the GNOME autostart unit
+[  18s] setup complete
+  -> exit 0 in 18 s
 PASS every step current
   -> exit 0 in 1 s
 PASS opens
@@ -124,4 +121,15 @@ PASS and the wallpaper
 PASS an upgraded machine is refused for the other desktop
   -> exit 0 in 8 s
 PASS one never touched by this version is refused too
-== summary: 54 passed, 0 failed, 0 skipped (log: target/e2e/up020-e2e-upgrade.txt)
+== 5. a preference switched while it is stopped, before this Gnomac first opens it
+  -> exit 0 in 6 s
+  -> exit 0 in 4 s
+PASS opens
+PASS it is applied, the text size left alone
+== 6. the upgrade put off, then an update that fails half way
+PASS the update fails and names its snapshot
+  -> exit 0 in 0 s
+  -> exit 0 in 4 s
+PASS opens all the same
+PASS and on the GPU
+== summary: 60 passed, 0 failed, 0 skipped (log: target/e2e/up020-e2e-upgrade.txt)
