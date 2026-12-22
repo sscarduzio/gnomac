@@ -20,6 +20,11 @@ about() { # what is being tested: a log without this proves nothing about a rele
   echo "== $(date '+%F %T') $1"
   echo "commit $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo ' + uncommitted changes'), Gnomac $("$BIN" version), binary $(shasum -a 256 "$BIN" | cut -c1-16), OrbStack $($ORB version | head -1), macOS $(sw_vers -productVersion)"
 }
+# shellcheck disable=SC2034 # used by the scripts that source this
+CAMERA_CHECKS=11
+camera() { # machine with Chrome and WhatsApp, its desktop closed: camera and microphone in real Chrome (e2e-camera.py). Never skipped: what is missing fails the run
+  $ORB run -m "$1" bash -c 'rpm -q sway >/dev/null || sudo -n dnf install -yq sway >/dev/null 2>&1; rpm -q google-chrome-stable; timeout 280 python3 "$0/scripts/e2e-camera.py"' "$PWD"
+}
 skip() { echo "SKIP $2 [$1 checks]"; }
 ok() { local what=$1; shift; if "$@"; then echo "PASS $what"; else echo "FAIL $what"; fi; }
 is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:80}, got ${3:0:80})"; fi; }

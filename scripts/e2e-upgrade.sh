@@ -29,7 +29,7 @@ echo "from Gnomac $TAG ($(git rev-parse --short "$TAG^{commit}")), binary $(shas
 if [ -z "${KEEP:-}" ]; then
   if exists; then echo "== 0. delete '$M'"; t "$BIN" delete; fi
   echo "== 1. set up by the old Gnomac"; # up to 3 times: before 0.2.1 one refused download ended a setup
-  for i in 1 2 3; do old setup && break; echo "  try $i failed"; sleep 10; done; [ -n "$(old status | grep '^setup: ')" ] || exit 1; ok "the machine named in the settings file" exists
+  for i in 1 2 3; do old setup --extras chrome,whatsapp && break; echo "  try $i failed"; sleep 10; done; [ -n "$(old status | grep '^setup: ')" ] || exit 1; ok "the machine named in the settings file" exists
 fi
 t old open; sleep 5; linux_text $SIZE; t old close; is "a text size set in Linux" "light $SIZE" "$(looks)"
 $ORB snapshot delete "$M" as-old >/dev/null 2>&1; t $ORB snapshot create "$M" as-old
@@ -41,6 +41,7 @@ is "so does the upgrade" "light $SIZE" "$(looks)"
 t "$BIN" close; t "$BIN" open; ok "opens again" opened; sleep 8; sky_is light first   # before anything is switched
 "$BIN" set dark on; is "a preference switched now is applied, alone" "dark $SIZE" "$(looks)"; "$BIN" set dark off; sleep 3
 checks; sky_is light upgraded
+echo "== 2b. the Mac's camera and microphone in Chrome, whose launchers the old Gnomac wrote"; t "$BIN" close; camera "$M"
 echo "== 3. upgrade while it is stopped"; t "$BIN" restore as-old; ok "back to the old one, stopped" within 30 in_state stopped
 $ORB start "$M"; within 60 opened; sleep 5; pick_wallpaper; ok "with a wallpaper of the user's own" picked; sleep 3; t "$BIN" stop; ok "stopped again" within 30 in_state stopped
 t "$BIN" setup; ok "every step current" current; t "$BIN" open; ok "opens" opened; is "Linux's settings are as they were" "light $SIZE" "$(looks)"; ok "and the wallpaper" picked
@@ -59,4 +60,4 @@ if [ "$GNOMAC_DESKTOP" = gnome ]; then
 fi
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
 rm -rf "$H"
-finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo 72 || echo 60)"
+finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo $((75 + CAMERA_CHECKS)) || echo $((61 + CAMERA_CHECKS)))"

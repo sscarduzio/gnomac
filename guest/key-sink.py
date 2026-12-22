@@ -11,13 +11,9 @@ port = int(sys.argv[1])
 signal.signal(signal.SIGTERM, lambda *_: sys.exit(0))
 RD, S = 'org.gnome.Mutter.RemoteDesktop', 'org.gnome.Mutter.RemoteDesktop.Session'
 
-def shell_bus():  # gnome-shell --devkit runs on its own session bus
-    env = open(f'/proc/{sinkauth.pid_of("gnome-shell")}/environ', 'rb').read().decode(errors='replace')
-    return re.search(r'DBUS_SESSION_BUS_ADDRESS=([^\0]+)', env).group(1)
-
 def gnome():
     """(send(code, down), stop) through a mutter RemoteDesktop session."""
-    bus = Gio.DBusConnection.new_for_address_sync(shell_bus(), Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+    bus = sinkauth.desktop_bus()
     call = lambda path, iface, m, args=None, rt=None: bus.call_sync(RD, path, iface, m, args, rt, 0, -1, None)
     sess = call('/org/gnome/Mutter/RemoteDesktop', RD, 'CreateSession', None, GLib.VariantType('(o)'))[0]
     call(sess, S, 'Start')

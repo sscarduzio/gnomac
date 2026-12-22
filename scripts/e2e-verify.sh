@@ -104,6 +104,9 @@ r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 3
 fi
 # shellcheck disable=SC1091
 [ "$DESK" != kde ] || . "$GNOMAC_REPO/scripts/e2e-verify-kde.sh"
+if rpm -q google-chrome-stable >/dev/null; then
+  CF=$(bash "$GNOMAC_REPO/scripts/chrome-features.sh" 2>&1); r "chrome: it knows every feature we switch on" "bash \"\$GNOMAC_REPO/scripts/chrome-features.sh\"" "$(xargs <<<"$CF")"
+fi
 # Crashes: systemd-coredump records nothing here (the kernel hands dumps to OrbStack's VM, not to the machine), so look
 # for services and apps that died of a signal. First one of our own, to know that such a death is seen.
 crashed() { journalctl --user -b --no-pager -o cat | grep -E "code=(dumped|killed), status=[0-9]+/(SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS)|Failed with result '(core-dump|signal)'"; grep -aE 'Segmentation fault|Aborted|core dumped' "/run/user/$(id -u)/gnomac-session.log"; }

@@ -87,6 +87,10 @@ The row shows how it goes and, if it fails, why. An import that takes too long i
 Linux app uses it). Sound plays through the Mac out of the box. Nothing inside Linux asks for a password: your Mac
 account is the security boundary.
 
+The first time Chrome in Linux opens the camera, Linux asks whether **Chrome** may use it: choose Allow (GNOME) or OK (KDE Plasma). Linux
+remembers a "no", and also takes it as one when you close that question, or Chrome, without answering: websites then find no camera. To be asked
+again, turn **Mac Camera** off and on in Gnomac, then quit Chrome in Linux and open it again.
+
 Each row says what its bridge is doing: waiting for the machine, ready, in use, or not allowed by macOS (then allow it in
 System Settings → Privacy & Security, and turn the switch off and on).
 

@@ -1,0 +1,312 @@
+#!/usr/bin/python3
+# The machine's part of e2e-camera.sh: the machine's own desktop, opened in a compositor without a screen (sway) where OrbStack's
+# window would be; in it Chrome, started from its launcher, on a page that opens the camera and the microphone. Gnomac's place is taken by
+# feed(): three colours in turn and a 440 Hz tone, nothing of the Mac's.
+import array, atexit, http.server, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+
+UID, HOME = os.getuid(), os.path.expanduser('~')
+RUN = f'/run/user/{UID}'
+KDE = os.path.exists('/usr/bin/kwin_wayland')
+APPS = f'{HOME}/.local/share/applications'
+CHROME, WHATSAPP = f'{APPS}/google-chrome.desktop', f'{APPS}/chrome-web.whatsapp.com__-Default.desktop'
+SITE = 'http://localhost:8766'
+sh = lambda c, **k: subprocess.run(c, shell=True, capture_output=True, text=True, **k).stdout.strip()
+
+PAGE = '''<!doctype html><title>camera test</title><h1>camera test</h1><video id=v autoplay muted playsinline></video><canvas id=c width=16 height=9></canvas><script>
+const say = m => fetch('/r', {method: 'POST', body: JSON.stringify(m)}), rest = ms => new Promise(r => setTimeout(r, ms))
+const devices = async () => (await navigator.mediaDevices.enumerateDevices()).map(d => d.kind + ':' + d.label)
+addEventListener('load', async () => {
+  await rest(3000)  // the window is up and in front by now
+  await say({step: 'open'})
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({video: true})
+    if (location.search == '?both') {  // by name, never the default: that may be the Mac's real one
+      const mic = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind == 'audioinput' && d.label == 'Mac Microphone')
+      if (mic) s.addTrack((await navigator.mediaDevices.getUserMedia({audio: {deviceId: {exact: mic.deviceId}, echoCancellation: false, noiseSuppression: false, autoGainControl: false}})).getAudioTracks()[0])
+    }
+    v.srcObject = s
+    const m = {step: 'result', devices: await devices(), video: s.getVideoTracks()[0].label, colours: [], hertz: 0, loud: 0}
+    let fft, ctx
+    if (s.getAudioTracks().length) {
+      ctx = new AudioContext(); fft = ctx.createAnalyser(); fft.fftSize = 8192; ctx.createMediaStreamSource(s).connect(fft); m.audio = s.getAudioTracks()[0].label
+    }
+    const x = c.getContext('2d', {willReadFrequently: true})
+    for (let i = 0; i < 28; i++) {
+      await rest(100)
+      x.drawImage(v, 0, 0, 16, 9); const p = x.getImageData(8, 4, 1, 1).data
+      m.colours.push([p[0], p[1], p[2]])
+      if (fft) { const f = new Float32Array(fft.frequencyBinCount); fft.getFloatFrequencyData(f); const k = f.indexOf(Math.max(...f)); if (f[k] > m.loud || !m.loud) { m.loud = f[k]; m.hertz = k * ctx.sampleRate / fft.fftSize } }
+    }
+    await say(m)
+    await fetch('/wait')
+    s.getTracks().forEach(t => t.stop())
+    await say({step: 'closed'})
+  } catch (e) { await say({step: 'result', error: e.name, devices: await devices()}) }
+})</script>'''
+
+heard, go_on = queue.Queue(), threading.Event()
+
+
+class Site(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == '/wait':
+            go_on.wait(60)
+        self.send_response(200); self.send_header('Content-Type', 'text/html'); self.end_headers()
+        self.wfile.write(PAGE.encode() if self.path.startswith('/cam') else b'')
+
+    def do_POST(self):
+        heard.put(json.loads(self.rfile.read(int(self.headers['Content-Length']))))
+        self.send_response(200); self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def hear(step, seconds):
+    end = time.time() + seconds
+    while time.time() < end:
+        try:
+            m = heard.get(timeout=max(.1, end - time.time()))
+        except queue.Empty:
+            break
+        if m['step'] == step:
+            return m
+    return None
+
+
+def unit(name, *cmd, env=()):
+    subprocess.run(['systemctl', '--user', 'stop', name], capture_output=True)
+    subprocess.run(['systemd-run', '--user', '--quiet', '--collect', '--unit', name, *(f'--setenv={e}' for e in env), *cmd], check=True)
+
+
+DROPIN = f'{RUN}/systemd/user/gnomac-session.service.d'
+
+
+def screen():
+    """The machine's desktop, as gnomac-session.service opens it, but on a screen nobody sees. Returns that screen's name."""
+    if sh('systemctl --user is-active gnomac-session') == 'active':
+        sys.exit('FAIL the desktop is open: close it first')
+    with open(f'{RUN}/e2e-sway', 'w') as f:
+        f.write('output HEADLESS-1 resolution 1440x900\ndefault_border none\nxwayland disable\n')
+    before = set(os.listdir(RUN))
+    session = sh(f'set -a; . {HOME}/.config/gnomac/session.env; env').splitlines()
+    keep = [e for e in session if re.match(r'(VK_|MESA_|ANGLE_|GSK_|QSG_)', e)]
+    unit('e2e-screen', 'env', '-u', 'WAYLAND_DISPLAY', '-u', 'DISPLAY', 'sway', '-c', f'{RUN}/e2e-sway', env=[*keep, 'WLR_BACKENDS=headless', 'WLR_LIBINPUT_NO_DEVICES=1'])
+    for _ in range(40):
+        time.sleep(.5)
+        new = [n for n in set(os.listdir(RUN)) - before if re.fullmatch(r'wayland-\d+', n)]
+        if new:
+            break
+    else:
+        sys.exit('FAIL no compositor without a screen')
+    os.makedirs(DROPIN, exist_ok=True)
+    with open(f'{RUN}/e2e-session.env', 'w') as f:
+        f.write(f'WAYLAND_DISPLAY={new[0]}\n')
+    with open(f'{DROPIN}/e2e.conf', 'w') as f:  # after the other files: the last one counts
+        f.write(f'[Service]\nEnvironmentFile={RUN}/e2e-session.env\n')
+    sh('systemctl --user daemon-reload; systemctl --user start gnomac-session')
+    for _ in range(60):
+        time.sleep(1)
+        if sh(f"pgrep -xu {UID} {'plasmashell' if KDE else 'gnome-shell'}"):
+            break
+    time.sleep(10)
+    if not KDE:  # it opens in its overview, where no app is in front
+        subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method', 'org.freedesktop.DBus.Properties.Set',
+                        'org.gnome.Shell', 'OverviewActive', '<false>'], env=desk(), capture_output=True)
+        time.sleep(1)
+    return new[0]
+
+
+def screen_off():
+    quit_chrome()
+    sh('systemctl --user stop gnomac-session e2e-screen mac-camera mac-mic')
+    for f in f'{DROPIN}/e2e.conf', f'{RUN}/e2e-session.env', f'{RUN}/e2e-sway':
+        if os.path.exists(f):
+            os.remove(f)
+    sh('systemctl --user daemon-reload')
+    sh('sudo -n rm -f /etc/opt/chrome/policies/managed/e2e-camera.json')
+
+
+def desk():
+    name = 'plasmashell' if KDE else 'gnome-shell'
+    e = dict(v.split('=', 1) for v in open(f"/proc/{sh(f'pgrep -xu {UID} {name}').split()[0]}/environ").read().split('\0') if '=' in v)
+    if not KDE:
+        e['WAYLAND_DISPLAY'] = 'gnome-wl'
+    # all of it and nothing of ours: an `orb` shell's variables lead to OrbStack's sound, and so to the Mac's real microphone
+    e.pop('DISPLAY', None)
+    return e
+
+
+def quit_chrome():
+    sh(f'pkill -TERM -xu {UID} chrome')
+    for _ in range(20):
+        if not sh(f'pgrep -xu {UID} chrome'):
+            return
+        time.sleep(.5)
+
+
+def launch(entry, page='/cam?both'):
+    """Chrome from this launcher, on the test's page. WhatsApp's opens web.whatsapp.com: the same command with the page's address. None: as from a terminal."""
+    env = desk()
+    go_on.clear()
+    while not heard.empty():
+        heard.get()
+    if not entry:
+        subprocess.Popen(['google-chrome-stable', SITE + page], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    elif entry == WHATSAPP:
+        cmd = re.search(r'^Exec=(.*)$', open(entry).read(), re.M).group(1).replace('https://web.whatsapp.com/', SITE + page)
+        subprocess.Popen(shlex.split(cmd), env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    else:
+        subprocess.Popen(['gio', 'launch', entry, SITE + page], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+
+
+class Feed:
+    """Gnomac's place: made-up picture and sound, and what the machine says about being used."""
+    def __init__(self):
+        self.stop, self.told = False, []
+        tok = open(f'{HOME}/.config/gnomac/bridge.token').read().strip().encode()
+        jpg = [subprocess.run(['gst-launch-1.0', '-q', 'videotestsrc', f'pattern={c}', 'num-buffers=1', '!', 'video/x-raw,width=1280,height=720', '!', 'jpegenc', '!', 'fdsink'],
+                              capture_output=True).stdout for c in ('red', 'green', 'blue')]
+        tone = b''.join(int(12000 * math.sin(2 * math.pi * 440 * i / 48000)).to_bytes(2, 'little', signed=True) for i in range(4800))
+        for port, what, every in (5600, lambda n: jpg[n // 20 % 3], .033), (5601, lambda n: tone, .1):
+            s = socket.create_connection(('127.0.0.1', port), 5)
+            s.sendall(tok + b'\n')
+            assert s.recv(3) == b'ok\n'
+            s.settimeout(None)
+            threading.Thread(target=self.send, args=(s, what, every), daemon=True).start()
+            if port == 5600:
+                threading.Thread(target=self.listen, args=(s,), daemon=True).start()
+
+    def send(self, s, what, every):
+        n, t = 0, time.time()
+        try:
+            while not self.stop:
+                s.sendall(what(n)); n += 1
+                time.sleep(max(0, t + n * every - time.time()))
+        except OSError:  # the service was stopped
+            pass
+
+    def listen(self, s):
+        try:
+            while (d := s.recv(1)):
+                self.told.append(d.decode())
+        except OSError:
+            pass
+
+    def says(self, want, seconds=6):
+        for _ in range(seconds * 10):
+            if self.told and self.told[-1] == want:
+                return True
+            time.sleep(.1)
+        return False
+
+
+def key(*names):
+    subprocess.run(['bash', os.path.join(os.path.dirname(os.path.abspath(__file__)), 'bridge-key.sh'), *names], check=True, capture_output=True)
+    time.sleep(1)
+
+
+def answer(new=None):
+    """What the desktop remembers about Chrome and the camera ("yes", "no" or nothing); new='forget' clears it."""
+    store = ['gdbus', 'call', '--session', '--dest', 'org.freedesktop.impl.portal.PermissionStore', '--object-path', '/org/freedesktop/impl/portal/PermissionStore',
+             '--method', 'org.freedesktop.impl.portal.PermissionStore.']
+    if new == 'forget':
+        subprocess.run([*store[:-1], store[-1] + 'DeletePermission', 'devices', 'camera', 'google-chrome'], env=desk(), capture_output=True)
+    m = re.search(r"'google-chrome': \['(\w+)'\]", subprocess.run([*store[:-1], store[-1] + 'Lookup', 'devices', 'camera'], env=desk(), capture_output=True, text=True).stdout)
+    return m and m.group(1)
+
+
+def start():
+    """Everything up to the page: the desktop, Gnomac's stand-in, the site. Chrome's own question about the site is answered by a policy; the desktop's is the test's."""
+    atexit.register(screen_off)
+    host = screen()
+    sh('systemctl --user restart mac-camera mac-mic')
+    sh("sudo -n mkdir -p /etc/opt/chrome/policies/managed; echo '{\"VideoCaptureAllowedUrls\": [\"%s\"], \"AudioCaptureAllowedUrls\": [\"%s\"], \"DefaultSearchProviderEnabled\": false}' | sudo -n tee /etc/opt/chrome/policies/managed/e2e-camera.json" % (SITE, SITE))
+    time.sleep(4)
+    srv = http.server.ThreadingHTTPServer(('127.0.0.1', 8766), Site)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    return host, Feed()
+
+
+def check(what, good, got=''):
+    print(f'PASS {what}' if good else f'FAIL {what}: {got}', flush=True)
+
+
+def seen(m):
+    """The made-up picture and sound, as the page got them."""
+    m = m or {'error': 'the page said nothing'}
+    near = lambda c: next((n for n, w in (('red', (232, 0, 1)), ('green', (20, 255, 9)), ('blue', (2, 0, 239))) if all(abs(a - b) < 40 for a, b in zip(c, w))), None)
+    names = [near(c) for c in m.get('colours', [])]
+    return {'video': m.get('video'), 'audio': m.get('audio'), 'error': m.get('error'), 'colours': sorted({n for n in names if n}), 'other': names.count(None), 'hertz': round(m.get('hertz', 0))}
+
+
+ALL = {'video': 'Mac Camera', 'audio': 'Mac Microphone', 'error': None, 'colours': ['blue', 'green', 'red']}
+works = lambda g: all(g[k] == v for k, v in ALL.items()) and g['other'] < 6 and 430 < g['hertz'] < 450
+
+
+def opened(entry):
+    """Starts Chrome and waits until the page asks for the camera; then what it says without anyone answering the desktop."""
+    quit_chrome()
+    launch(entry)
+    return hear('open', 30) and hear('result', 7)
+
+
+def allow():
+    key(*(['28'] if KDE else ['15', '28']))
+
+
+def main():
+    host, feed = start()
+    answer('forget')
+    # 1. the first time: the desktop asks
+    early = opened(CHROME)
+    check('Chrome from its launcher: the desktop asks about the camera, the first time', not early, seen(early))
+    if not early:
+        allow()
+    m = early or hear('result', 12)
+    g = seen(m)
+    check('allowed: Mac Camera and Mac Microphone are listed', m and {'videoinput:Mac Camera', 'audioinput:Mac Microphone'} <= set(m['devices']), m and m['devices'])
+    check("allowed: the Mac's picture, as it changes, and its sound arrive", works(g), g)
+    check('the Mac is told that the camera is in use', feed.says('1', 3), feed.told)
+    go_on.set()
+    hear('closed', 5)
+    check('and that it is not, once the page closes it: the light goes off', '1' in feed.told and feed.says('0'), feed.told)
+    # 2. from then on it does not, however Chrome starts
+    for what, entry in ('Chrome started again', CHROME), ("WhatsApp's launcher", WHATSAPP), ('Chrome started without a launcher', None):
+        g = seen(opened(entry))
+        check(f'{what}: picture and sound, no question', works(g), g)
+        go_on.set()
+    # 3. no: nothing arrives, and Mac Camera off and on makes the desktop ask again
+    def again(what):
+        nonlocal feed
+        feed.stop = True
+        sh('systemctl --user restart mac-camera mac-mic')
+        time.sleep(3)
+        feed = Feed()
+        time.sleep(2)
+        early = opened(CHROME)
+        if not early:
+            allow()
+        g = seen(early or hear('result', 12))
+        check(f'{what}: Mac Camera off and on, and it asks again and works', not early and works(g), g)
+    quit_chrome()
+    answer('forget')
+    if not opened(CHROME):
+        key('1')
+    g = seen(hear('result', 8))
+    check('denied: the page gets no camera', g['error'] not in (None, 'the page said nothing') and answer() == 'no', [g, answer()])
+    again('denied')
+    # 4. Chrome closed while the desktop still asks: that counts as no, though nobody said it
+    quit_chrome()
+    answer('forget')
+    asked = not opened(CHROME)
+    quit_chrome()
+    time.sleep(1)
+    print('  the desktop remembers, after Chrome closed on its question:', answer())
+    key('1')
+    again('closed while it asked') if asked else check('closed while it asked: Mac Camera off and on, and it asks again and works', False, 'it never asked')
+
+
+if __name__ == '__main__':
+    main()

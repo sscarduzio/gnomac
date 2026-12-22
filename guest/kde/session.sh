@@ -20,4 +20,5 @@ fi
 exec 3< <(exec python3 /opt/gnomac/kde/portal-name.py)
 read -r -t 15 _ <&3 || true
 exec 3<&-
+python3 /opt/gnomac/chrome-camera.py
 exec startplasma-wayland

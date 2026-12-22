@@ -6,7 +6,7 @@ on:
   schedule: [{ cron: "17 5 * * 1" }]
   workflow_dispatch:
   pull_request:
-    paths: [guest/mdk/**, guest/layer/**, guest/kde/**, guest/steps.sh, .github/workflows/canary.yml]
+    paths: [guest/mdk/**, guest/layer/**, guest/kde/**, guest/steps.sh, guest/chrome-camera.py, .github/workflows/canary.yml]
   workflow_call:  # by release.yml
 permissions:
   contents: read
@@ -35,6 +35,19 @@ jobs:
         run: rm guest/mdk/mutter-devkit && GNOMAC_KOJI_ONLY=1 bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
       - name: Build the uint8 layer (guest/layer/install.sh)
         run: bash guest/layer/install.sh && test -f /usr/local/lib/gnomac/liborb_uint8_layer.so
+  chrome:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 15
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Today's Chrome still knows the features we switch on (the Mac's camera)
+        run: |
+          # shellcheck disable=SC1091
+          . guest/steps.sh
+          sudo() { shift; "$@"; }
+          apply_chrome && apply_whatsapp && check_whatsapp
+          bash scripts/chrome-features.sh
   kde:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30

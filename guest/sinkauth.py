@@ -46,6 +46,17 @@ def pid_of(name):
     return int(out[0]) if out else None
 
 
+def desktop_bus():
+    """The open desktop's session bus: gnome-shell --devkit runs on one of its own, Plasma on the user's."""
+    from gi.repository import Gio
+    address = f'unix:path=/run/user/{os.getuid()}/bus'
+    if desktop() == 'gnome':
+        with open(f'/proc/{pid_of("gnome-shell")}/environ', errors='replace') as f:
+            address = re.search(r'DBUS_SESSION_BUS_ADDRESS=([^\0]+)', f.read()).group(1)
+    return Gio.DBusConnection.new_for_address_sync(
+        address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
+
+
 def plasma_env():
     """Environment for a Wayland client of the running Plasma session (its startup puts the socket's name in the user
     manager's environment)."""

@@ -35,6 +35,7 @@ if [ ! -f /etc/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ ! -f ~/.local
 fi
 # Software GL is set on gnome-shell only; the gnomac@gnomac extension unsets it once the Shell's GL is up.
 SW=; [ "${SHELL_GPU:-1}" = 1 ] || SW=LIBGL_ALWAYS_SOFTWARE=1
+python3 "$(dirname "$SELF")/chrome-camera.py"
 exec dbus-run-session -- bash -c '
   pipewire & sleep 1; wireplumber & pipewire-pulse 2>/dev/null &
   # Power Off / Restart / Log Out (no gnome-session in --devkit mode)

@@ -311,15 +311,16 @@ apply_kdesession() {
 # Optional extras
 # has_<app>: is it still there at all? (Someone may have removed it inside Linux; the app also asks this for its status.)
 has_chrome() { rpm -q google-chrome-stable >/dev/null; }
-check_chrome() { has_chrome && grep -q WebRTCPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
+check_chrome() { has_chrome && grep -q WebRtcPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
 apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
   retry sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
   dnf_install google-chrome-stable
-  # Chrome's PipeWire camera (the Mac camera bridge) needs a flag; user override, packaged file untouched
+  # Chrome's PipeWire camera (the Mac camera bridge) needs a flag, spelled exactly so: Chrome ignores a name it doesn't know
+  # (scripts/e2e-verify.sh and the canary look for it in Chrome). User override, packaged file untouched
   mkdir -p ~/.local/share/applications
-  sed -E 's|^(Exec=/usr/bin/google-chrome-stable)|\1 --enable-features=WebRTCPipeWireCamera|' \
+  sed -E 's|^(Exec=/usr/bin/google-chrome-stable)|\1 --enable-features=WebRtcPipeWireCamera|' \
     /usr/share/applications/google-chrome.desktop > ~/.local/share/applications/google-chrome.desktop
 }
 
@@ -339,12 +340,12 @@ remove_telegram() { ! has_telegram || flatpak uninstall --user -y --noninteracti
 WA=~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop
 WAICON=~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg
 has_whatsapp() { [ -f $WA ] && has_chrome; }
-check_whatsapp() { has_whatsapp && [ -f $WAICON ]; }
+check_whatsapp() { has_whatsapp && [ -f $WAICON ] && grep -q WebRtcPipeWireCamera $WA; }
 apply_whatsapp() {
   has_chrome || { echo "WhatsApp needs Google Chrome, which is not installed"; return 1; }
   mkdir -p ${WA%/*} ${WAICON%/*}
   printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="8" y="8" width="112" height="112" rx="26" fill="#25b75a"/><path d="M64 28a36 36 0 0 0-31 54.500L28 100l18-4.700A36 36 0 1 0 64 28z" fill="#fff"/><path d="M52 47c-3 1-6 5-5 10 2 11 13 22 24 24 5 1 9-2 10-5l-1-4-9-4-4 4c-5-2-9-6-11-11l4-4-4-9z" fill="#25b75a"/></svg>' > $WAICON
-  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --enable-features=WebRTCPipeWireCamera --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
+  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --enable-features=WebRtcPipeWireCamera --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
 }
 remove_whatsapp() { rm -f $WA $WAICON; }
 
