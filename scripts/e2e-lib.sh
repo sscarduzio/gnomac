@@ -21,9 +21,15 @@ about() { # what is being tested: a log without this proves nothing about a rele
   echo "commit $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo ' + uncommitted changes'), Gnomac $("$BIN" version), binary $(shasum -a 256 "$BIN" | cut -c1-16), OrbStack $($ORB version | head -1), macOS $(sw_vers -productVersion)"
 }
 # shellcheck disable=SC2034 # used by the scripts that source this
-CAMERA_CHECKS=11
-camera() { # machine with Chrome and WhatsApp, its desktop closed: camera and microphone in real Chrome (e2e-camera.py). Never skipped: what is missing fails the run
+CAMERA_CHECKS=12
+camera() { # The switch is Gnomac's own (no app runs with these settings, so the Mac's camera stays off): the machine wishes, in a file. Machine with Chrome and WhatsApp, its desktop closed: camera and microphone in real Chrome (e2e-camera.py). Never skipped: what is missing fails the run
+  local w; $ORB run -m "$1" rm -f /tmp/e2e-camera.wish; GNOMAC_MACHINE=$1 "$BIN" set camera off
+  while sleep .4; do
+    wish=$($ORB run -m "$1" cat /tmp/e2e-camera.wish 2>/dev/null </dev/null)
+    [ -z "$wish" ] || { GNOMAC_MACHINE=$1 "$BIN" set camera "$wish" && $ORB run -m "$1" rm /tmp/e2e-camera.wish </dev/null; }
+  done & w=$!
   $ORB run -m "$1" bash -c 'rpm -q sway >/dev/null || sudo -n dnf install -yq sway >/dev/null 2>&1; rpm -q google-chrome-stable; timeout 280 python3 "$0/scripts/e2e-camera.py"' "$PWD"
+  kill $w; wait $w 2>/dev/null; GNOMAC_MACHINE=$1 "$BIN" set camera off
 }
 skip() { echo "SKIP $2 [$1 checks]"; }
 ok() { local what=$1; shift; if "$@"; then echo "PASS $what"; else echo "FAIL $what"; fi; }

@@ -229,6 +229,12 @@ pub fn chrome_runs(o: &Orb, machine: &str) -> bool {
     o.peek(machine, "pgrep -cxu $(id -u) chrome || true", orb::QUICK).is_ok_and(|n| n.trim() != "0")
 }
 
+/// Mac Camera was switched from off to on: if the desktop keeps a "no" about Chrome and the camera, it asks again
+/// (guest/chrome-camera.py). Not worth failing the switch for.
+pub fn ask_again(o: &Orb, machine: &str) {
+    let _ = o.peek(machine, &format!("python3 {}/chrome-camera.py ask-again", crate::provision::GUEST_DIR), orb::QUICK);
+}
+
 /// The machine side: enabled units come back with the machine.
 pub fn guest(o: &Orb, machine: &str, kind: Kind, on: bool) -> Result<(), String> {
     let verb = if on { "enable" } else { "disable" };

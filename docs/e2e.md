@@ -33,8 +33,8 @@ Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth
 | Imports and apps, KDE Plasma ([log](e2e/gnomac-kde-e2e-import.txt)) | 38 | 0 | 0 |
 | Phone passkeys, GNOME ([log](e2e/gnomac-e2e-passkey.txt)) | 15 | 0 | 0 |
 | Phone passkeys, KDE Plasma ([log](e2e/gnomac-kde-e2e-passkey.txt)) | 15 | 0 | 0 |
-| Camera and microphone in Chrome, GNOME ([log](e2e/gnomac-e2e-camera.txt)) | 11 | 0 | 0 |
-| Camera and microphone in Chrome, KDE Plasma ([log](e2e/gnomac-kde-e2e-camera.txt)) | 11 | 0 | 0 |
+| Camera and microphone in Chrome, GNOME ([log](e2e/gnomac-e2e-camera.txt)) | 12 | 0 | 0 |
+| Camera and microphone in Chrome, KDE Plasma ([log](e2e/gnomac-kde-e2e-camera.txt)) | 12 | 0 | 0 |
 | Trackpad swipes, GNOME ([log](e2e/gnomac-e2e-swipe.txt)) | 9 | 0 | 0 |
 | Trackpad swipes, KDE Plasma ([log](e2e/gnomac-kde-e2e-swipe.txt)) | 9 | 0 | 0 |
 
@@ -78,7 +78,7 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
 | systemd-coredump records nothing in an OrbStack machine | "no crashes" always passed | the check looks for services killed by a signal, after making one |
 | The session bus of a new machine starts before Flatpak is installed and never looks at its services | KDE: Telegram, and Flatpak apps like it, did not start from Plasma's menu ("The name is not activatable") until the machine restarted | Flatpak's services linked into `/usr/local/share/dbus-1/services` |
 | Chrome's feature was misspelled (`WebRTC…` for `WebRtcPipeWireCamera`), which Chrome ignores silently; the tests looked at the camera only outside Chrome | no Mac camera in Linux Chrome or WhatsApp, ever | the right name, also in Chrome's saved settings; `chrome-features.sh` looks for each name in Chrome, weekly too; `e2e-camera.sh` |
-| Linux's desktop portal keeps a "no" about the camera, also when its question was only closed | no camera in Chrome and no question any more | turning Mac Camera on forgets it, and Linux asks again |
+| Linux's desktop portal keeps a "no" about the camera, also when its question was only closed | no camera in Chrome and no question any more | switching Mac Camera off and on in Gnomac forgets it, and Linux asks again; a reconnect or a restart doesn't |
 | KWin in a window, and GNOME's viewer, drop that a scroll came from fingers and when they lifted; the viewer also multiplies its distance by ten | no swipe back in Chrome, no scrolling that runs on; on GNOME far too fast, and quick scrolls were lost | `guest/kde/scroll.c`, loaded into KWin; a patch to the viewer |
 | `gh auth login` tries the keyring first | GNOME: the GitHub import waited minutes | gh keeps the sign-in in its own file (`--insecure-storage`) |
 | T3 Code crashes when started hidden | its import waited forever | started in the open desktop, with a time limit |

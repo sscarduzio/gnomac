@@ -34,20 +34,8 @@ def poll():
         demand = d; print('cam-sink:', 'in use' if d else 'idle', flush=True); tell()
         if not d: src.emit('push-buffer', black.copy())  # an idle camera shows black, not the last frame
     return True
-def forget_no():
-    """The desktop asks once whether Chrome may use the camera, and keeps a "no", also when its question was only closed, or Chrome was:
-    from then on there is no camera and no question. Whoever turns Mac Camera on wants it: forget the "no", and it asks again. Never a "yes"."""
-    S = 'org.freedesktop.impl.portal.PermissionStore'
-    call = lambda m, a: sinkauth.desktop_bus().call_sync(S, '/' + S.replace('.', '/'), S, m, GLib.Variant(*a), None, 0, 3000, None)
-    try:
-        if call('Lookup', ('(ss)', ('devices', 'camera'))).unpack()[0].get('google-chrome') == ['no']:
-            call('DeletePermission', ('(sss)', ('devices', 'camera', 'google-chrome')))
-            print('cam-sink: the desktop will ask again about Chrome', flush=True)
-    except Exception as e:  # nothing remembered yet, or the desktop is closed
-        print('cam-sink: no answer about Chrome to forget:', type(e).__name__, flush=True)
 def serve(c):
     global conn
-    forget_no()
     sinkauth.ack(c); conn = c; tell()
     try:
         while (d := c.recv(65536)): src.emit('push-buffer', Gst.Buffer.new_wrapped(d))

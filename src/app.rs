@@ -502,6 +502,9 @@ pub fn set_extra(o: &Orb, id: &str, install: bool, on: &mut dyn FnMut(provision:
 pub fn set_bridge(o: &Orb, cfg: &Config, kind: Kind, on: bool) -> Result<(), String> {
     if o.running(cfg.machine())? {
         bridge::guest(o, cfg.machine(), kind, on)?;
+        if kind == Kind::Camera && on && !cfg.camera {
+            bridge::ask_again(o, cfg.machine());
+        }
     }
     Config::update(|c| {
         *match kind {

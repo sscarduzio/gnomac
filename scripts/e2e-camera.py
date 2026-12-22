@@ -11,6 +11,7 @@ KDE = os.path.exists('/usr/bin/kwin_wayland')
 APPS = f'{HOME}/.local/share/applications'
 CHROME, WHATSAPP = f'{APPS}/google-chrome.desktop', f'{APPS}/chrome-web.whatsapp.com__-Default.desktop'
 SITE = 'http://localhost:8766'
+WISH = '/tmp/e2e-camera.wish'  # not in a shared folder: the machine sees a file the Mac removed there for a while longer
 sh = lambda c, **k: subprocess.run(c, shell=True, capture_output=True, text=True, **k).stdout.strip()
 
 PAGE = '''<!doctype html><title>camera test</title><h1>camera test</h1><video id=v autoplay muted playsinline></video><canvas id=c width=16 height=9></canvas><script>
@@ -112,9 +113,15 @@ def screen():
             break
     time.sleep(10)
     if not KDE:  # it opens in its overview, where no app is in front
-        subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method', 'org.freedesktop.DBus.Properties.Set',
-                        'org.gnome.Shell', 'OverviewActive', '<false>'], env=desk(), capture_output=True)
-        time.sleep(1)
+        ov = lambda how, *a: subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method',
+                                             'org.freedesktop.DBus.Properties.' + how, 'org.gnome.Shell', 'OverviewActive', *a], env=desk(), capture_output=True, text=True).stdout
+        for _ in range(20):  # while it still starts, it comes back
+            ov('Set', '<false>')
+            time.sleep(1.5)
+            if 'false' in ov('Get'):
+                break
+        else:
+            sys.exit("FAIL GNOME's overview does not close")
     return new[0]
 
 
@@ -126,6 +133,18 @@ def screen_off():
             os.remove(f)
     sh('systemctl --user daemon-reload')
     sh('sudo -n rm -f /etc/opt/chrome/policies/managed/e2e-camera.json')
+
+
+def gnomac(what):
+    """Mac Camera switched "on" or "off" with Gnomac's own command, on the Mac: e2e-lib.sh does it when it finds the wish."""
+    with open(f'{WISH}.new', 'w') as f:
+        f.write(what)
+    os.rename(f'{WISH}.new', WISH)
+    for _ in range(100):
+        time.sleep(.3)
+        if not os.path.exists(WISH):
+            return
+    sys.exit(f'FAIL nobody switched Mac Camera {what}')
 
 
 def desk():
@@ -221,7 +240,8 @@ def start():
     """Everything up to the page: the desktop, Gnomac's stand-in, the site. Chrome's own question about the site is answered by a policy; the desktop's is the test's."""
     atexit.register(screen_off)
     host = screen()
-    sh('systemctl --user restart mac-camera mac-mic')
+    sh('systemctl --user restart mac-mic')
+    gnomac('on')
     sh("sudo -n mkdir -p /etc/opt/chrome/policies/managed; echo '{\"VideoCaptureAllowedUrls\": [\"%s\"], \"AudioCaptureAllowedUrls\": [\"%s\"], \"DefaultSearchProviderEnabled\": false}' | sudo -n tee /etc/opt/chrome/policies/managed/e2e-camera.json" % (SITE, SITE))
     time.sleep(4)
     srv = http.server.ThreadingHTTPServer(('127.0.0.1', 8766), Site)
@@ -281,7 +301,8 @@ def main():
     def again(what):
         nonlocal feed
         feed.stop = True
-        sh('systemctl --user restart mac-camera mac-mic')
+        gnomac('off')
+        gnomac('on')
         time.sleep(3)
         feed = Feed()
         time.sleep(2)
@@ -296,6 +317,18 @@ def main():
         key('1')
     g = seen(hear('result', 8))
     check('denied: the page gets no camera', g['error'] not in (None, 'the page said nothing') and answer() == 'no', [g, answer()])
+    feed.stop = True
+    feed = Feed()  # as when Gnomac starts, or the Mac wakes up
+    time.sleep(1)
+    kept = [answer()]
+    feed.stop = True
+    sh('systemctl --user restart mac-camera')
+    time.sleep(3)
+    feed = Feed()
+    gnomac('on')  # it was on
+    kept.append(answer())
+    g = seen(opened(CHROME))
+    check('the "no" holds when Gnomac connects again, its service restarts, or what is on is switched on: no question, no camera', kept == ['no', 'no'] and g['error'] == 'NotFoundError', [kept, g])
     again('denied')
     # 4. Chrome closed while the desktop still asks: that counts as no, though nobody said it
     quit_chrome()
