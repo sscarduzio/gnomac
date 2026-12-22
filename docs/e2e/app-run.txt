@@ -1,0 +1,43 @@
+== 2026-12-22 09:21:39 the app, with 'gnome' (GNOME) and 'gnomac-kde-e2e' (KDE)
+commit 96c1cc2, Gnomac 0.2.1, binary 884360d6a40a9f6a, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 0. GNOME, then KDE, then GNOME again, with machine names of one's own
+[   1s] setup complete
+  -> exit 0 in 1 s
+PASS KDE's machine is selected
+PASS GNOME's name is remembered
+[   1s] setup complete
+  -> exit 0 in 1 s
+PASS back to GNOME's own machine
+PASS the machines are still what they were
+PASS gnome open
+PASS gnomac-kde-e2e open
+== 1. KDE selected
+PASS the app runs
+PASS clipboard connected to gnomac-kde-e2e
+PASS camera connected to gnomac-kde-e2e
+PASS microphone connected to gnomac-kde-e2e
+PASS nothing connected to gnome
+== 2. GNOME selected
+PASS camera connected to gnome
+PASS microphone connected to gnome
+PASS nothing left connected to gnomac-kde-e2e
+== 3. KDE again
+PASS clipboard back
+PASS camera connected to gnomac-kde-e2e
+PASS microphone connected to gnomac-kde-e2e
+PASS nothing left connected to gnome
+== 4. the front window
+PASS a Mac app is in front
+PASS the Mac's copy isn't read while a Mac app is in front
+PASS it crosses once Plasma's window is in front
+SKIP keys follow the selected machine: Gnomac has no Accessibility permission
+== 5. Plasma's Shut Down while the app is hidden (it then looks only every 30 s)
+PASS stopped
+PASS still stopped 65 s later
+== 6. Log Out
+PASS opens
+PASS clipboard reconnects by itself
+PASS window gone
+PASS stays closed, machine still runs
+PASS the app is still alive
+== summary: 28 passed, 0 failed, 1 skipped (log: target/e2e/app-run.txt)

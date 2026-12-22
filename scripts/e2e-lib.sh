@@ -33,4 +33,4 @@ finish() { # log, the PASS lines a run has with everything SKIPped that can be: 
   grep -E '^ *(FAIL|SKIP)|-> exit [1-9]' "$1"
   [ "$bad" = 0 ]
 }
-clean() { sed -u "s|$HOME|/Users/me|g; s/ as $USER / as the user /"; }  # no personal paths in a committed log
+clean() { sed -u "s|$HOME|/Users/me|g; s/$USER/me/g"; }  # no personal data in a committed log

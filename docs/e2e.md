@@ -21,6 +21,16 @@ Only the checks inside a machine, on one you already have (nothing is deleted):
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
+## Results: 0.2.1, 2026-12-22
+M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards.
+
+| Run | Passed | Failed | Skipped |
+|---|---|---|---|
+| GNOME from zero ([log](e2e/gnomac-e2e-run.txt)) | 48 | 0 | 1 screenshot |
+| KDE Plasma from zero ([log](e2e/gnomac-kde-e2e-run.txt)) | 93 | 0 | 1 screenshot |
+| Upgrade from 0.1.6 ([log](e2e/gnomac-e2e-old-upgrade.txt)) | 43 | 0 | 0 |
+| The app with two machines ([log](e2e/app-run.txt)) | 28 | 0 | keys following the front window (no Accessibility permission) |
+
 ## Not covered
 - Chrome, T3 Code and GitHub imports need real accounts and Keychain prompts: tested by hand with a throwaway profile.
 - Real key presses through the event tap: `keys::tests` covers every rule, the scripts only the connection.
