@@ -429,7 +429,7 @@ fn ask_accessibility(mtm: MainThreadMarker, desktop: &str) {
         mtm,
         &format!("Make {desktop} full screen from the Mac"),
         "OrbStack's window has no full screen command of its own, so Gnomac switches it through Accessibility. \
-         Turn Gnomac on in System Settings → Privacy & Security → Accessibility, then try again. Immersive Mode \
+         Turn Gnomac on in System Settings → Privacy & Security → Accessibility, then try again (already on there? Remove it with −, then add it again). Immersive Mode \
          then also opens the desktop in full screen.",
         "Allow Accessibility…",
     ) {

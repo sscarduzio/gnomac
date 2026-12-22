@@ -111,6 +111,9 @@ overview. Keys without Cmd keep going through OrbStack.
 - **Control-Option-Esc** hands Cmd back to macOS until GNOME leaves the front.
 - Capture stops the moment another app, an alert or the windowed GNOME is in front, and GNOME gets key-ups for
   anything still held.
+- **Gnomac is on in the Accessibility list, but still says "Waiting for you to allow Gnomac":** the entry belongs to a copy with
+  another signature (Gnomac 0.1.2, or one you built yourself). Turning it off and on doesn't help: select Gnomac there, remove
+  it with **−**, then add the app again with **+**. Or run `tccutil reset Accessibility dev.gnomac.app` and allow it when asked.
 - Gnomac needs the Accessibility permission for this (an event tap). It never records or logs which keys you press;
   its log only says when capture starts and stops. Turning the switch off, or removing the permission, stops it.
 - Keys reach GNOME through a small helper in the machine (`mac-keys`, TCP 5602). It, and the camera and microphone

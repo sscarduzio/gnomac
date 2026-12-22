@@ -64,7 +64,7 @@ pub fn status(cfg: &Config) -> String {
         return format!("Off: Cmd stays with macOS (Option opens the {} in {d})", cfg.desktop.launcher());
     }
     if !trusted() {
-        return "Waiting for you to allow Gnomac in Privacy & Security → Accessibility".into();
+        return "Waiting for you to allow Gnomac in Privacy & Security → Accessibility. Already on there? Remove it with −, then add it again".into();
     }
     if let Some(e) = PROBLEM.lock().unwrap().as_ref() {
         return format!("Can't reach {d}'s key helper, trying again (Repair if this stays): {e}");
