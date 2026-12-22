@@ -60,4 +60,4 @@ if [ "$GNOMAC_DESKTOP" = gnome ]; then
 fi
 } 2>&1 | clean | tee $OUT/"$M"-upgrade.txt
 rm -rf "$H"
-finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo $((75 + CAMERA_CHECKS)) || echo $((61 + CAMERA_CHECKS)))"
+finish "$OUT/$M-upgrade.txt" "$([ "$GNOMAC_DESKTOP" = kde ] && echo $((76 + CAMERA_CHECKS)) || echo $((61 + CAMERA_CHECKS)))"

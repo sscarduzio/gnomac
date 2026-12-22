@@ -80,6 +80,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/portal-name.py",
     "kde/org.kde.Shutdown.service",
     "kde/kscreenlockerrc",
+    "kde/kwinrc",
     "kde/powerdevilrc",
 ];
 
@@ -222,7 +223,7 @@ pub const STEPS: &[Step] = &[
     kde(
         "kde",
         "Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine",
-        &["kde/kscreenlockerrc", "kde/powerdevilrc", "kde/org.kde.Shutdown.service", "kde/shutdown.py", "gnomac-settings.desktop"],
+        &["kde/kscreenlockerrc", "kde/kwinrc", "kde/powerdevilrc", "kde/org.kde.Shutdown.service", "kde/shutdown.py", "gnomac-settings.desktop"],
     ),
     gnome("gnomewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/gnome-"]),
     kde("kdewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/kde-"]),

@@ -249,7 +249,7 @@ apply_kdekeys() {
 KDEB=~/.local/share/dbus-1/services/org.kde.Shutdown.service
 PLACES=~/.local/share/user-places.xbel
 check_kde() {
-  sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc &&
+  sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc && sudo -n cmp -s $D/kde/kwinrc /etc/xdg/kwinrc &&
   same $D/kde/org.kde.Shutdown.service $KDEB && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   [ "$(kreadconfig6 --file plasma-welcomerc --group General --key LastSeenVersion)" = 999 ] &&
   [ "$(kreadconfig6 --file kwalletrc --group Wallet --key Enabled)" = false ] &&
@@ -260,6 +260,7 @@ apply_kde() {
   # The Mac locks and sleeps itself: no Plasma lock screen (it would ask for a Linux password), no dimming,
   # blanking or suspend. System files with [$i]: nothing in the session turns them back on.
   sudo -n install -m 644 $D/kde/kscreenlockerrc $D/kde/powerdevilrc /etc/xdg/
+  sudo -n install -m 644 $D/kde/kwinrc /etc/xdg/  # no on-screen keyboard
   # Shut Down and Restart stop or reboot the machine (see shutdown.py)
   install -D -m 644 $D/kde/org.kde.Shutdown.service $KDEB
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop

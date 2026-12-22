@@ -9,6 +9,7 @@ SUP=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation 2>
 GL=$(sed -n 's/^OpenGL renderer string: //p' <<<"$SUP")
 r "kwin: composites on the GPU" "grep -q 'Venus' <<<\"\$GL\"" "$GL"
 r "kwin: Retina scale 2" "grep -qx 'Scale: 2' <<<\"\$SUP\"" "$(grep -E '^(Geometry|Scale|Refresh Rate):' <<<"$SUP" | tr '\n' ' ')"
+r "kwin: no on-screen keyboard (closing Plasma would wait 15 s for it)" "! pgrep -xu $(id -u) plasma-keyboard && [ \"\$(systemctl --user show plasma-kwin_wayland -p TimeoutStopUSec --value)\" = 3s ]" "InputMethod is empty, 3 s at most"
 r "session: Plasma runs under gnomac-session" "systemctl --user is-active -q gnomac-session && systemctl --user is-active -q plasma-kwin_wayland && systemctl --user is-active -q plasma-plasmashell" "units active"
 WD=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p')
 r "session: apps started by systemd or D-Bus open inside Plasma" "[ -n \"\$WD\" ] && WAYLAND_DISPLAY=\$WD timeout 10 wayland-info | grep -q org_kde_plasma_shell" "WAYLAND_DISPLAY=$WD"

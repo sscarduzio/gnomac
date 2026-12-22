@@ -1,0 +1,5 @@
+# /etc/xdg/kwinrc from Gnomac, over Fedora's default (System Settings > Virtual Keyboard still changes it): no on-screen
+# keyboard. The Mac has a real one, and Plasma's holds up every close for 15 s: KWin waits for it to quit, and it waits
+# for KWin to draw. It also takes 60 MB.
+[Wayland]
+InputMethod=
