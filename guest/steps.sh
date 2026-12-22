@@ -300,7 +300,7 @@ check_chrome() { rpm -q google-chrome-stable >/dev/null && grep -q WebRTCPipeWir
 apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
-  sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
+  retry sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
   dnf_install google-chrome-stable
   # Chrome's PipeWire camera (the Mac camera bridge) needs a flag; user override, packaged file untouched
   mkdir -p ~/.local/share/applications
@@ -337,7 +337,7 @@ check_t3code() { [ -x $T3 ] && [ -f ~/.local/share/applications/t3code-appimage.
 apply_t3code() {
   mkdir -p ~/Applications/t3code ~/.local/share/applications
   if [ ! -x $T3 ]; then  # the app updates itself from here on: never put an older one back
-    curl -fsSL -o $T3.part "https://github.com/pingdotgg/t3code/releases/download/v$T3_VER/T3-Code-arm64.AppImage"
+    retry curl -fsSL -o $T3.part "https://github.com/pingdotgg/t3code/releases/download/v$T3_VER/T3-Code-arm64.AppImage"
     echo "$T3_SHA256  $T3.part" | sha256sum -c --quiet
     chmod +x $T3.part; mv $T3.part $T3
   fi
