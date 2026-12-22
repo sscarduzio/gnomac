@@ -46,6 +46,7 @@ r "power: Log Out shown" "[ \"\$(gsettings get org.gnome.shell always-show-log-o
 r "settings: Gnomac Settings launcher and Quick Settings button" "[ -f ~/.local/share/applications/gnomac-settings.desktop ] && DBUS_SESSION_BUS_ADDRESS=$SB gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Extensions.GetExtensionInfo gnomac@gnomac | grep -q \"'state': <1.0>\"" "launcher + gnomac@gnomac enabled"
 fi
 VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)
+for _ in 1 2 3 4 5; do [ "$SINK" = auto_null ] || break; sleep 1; SINK=$(timeout 5 pactl get-default-sink 2>/dev/null); done  # sound started just now
 r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
 r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"
 Q=$(pw-metadata -n settings 0 clock.min-quantum 2>/dev/null | grep -o "value:'[0-9]*'")
