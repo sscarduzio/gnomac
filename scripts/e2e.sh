@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=88; else M=${1:-gnomac-e2e}; LEAST=44; fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=88; else M=${1:-gnomac-e2e}; LEAST=62; fi; export GNOMAC_MACHINE=$M
 WINID=${TMPDIR:-/tmp}/gnomac-winid2-$M  # one each: two runs may go side by side
 [ -x "$WINID" ] || { echo 'import CoreGraphics
 for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where ((w["kCGWindowName"] as? String) ?? "").contains(CommandLine.arguments[1]) { print(w["kCGWindowNumber"]!); break }' > "$WINID.swift" && swiftc -O -o "$WINID" "$WINID.swift"; }

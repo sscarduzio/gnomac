@@ -132,6 +132,7 @@ if rpm -q google-chrome-stable >/dev/null; then
   curl -s -X PUT 'http://127.0.0.1:9333/json/new?file:///tmp/og-raf.html' >/dev/null
   for _ in $(seq 15); do sleep 1; FPS=$(curl -s http://127.0.0.1:9333/json/list | sed -n 's/.*"title": "FPS \([0-9]*\)".*/\1/p' | head -1); [ -n "$FPS" ] && break; done
   HZ=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation | sed -n 's/^Refresh Rate: //p' | head -1); HZ=$(( ${HZ:-60000} / 1000 ))
-  r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display"
+  if [ -n "${LOCKED:-}" ]; then echo "SKIP smooth: the Mac's screen is locked, no frames are drawn [1 checks]"; else
+  r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display"; fi
   pkill -u "$(id -u)" -f 'user-data-dir=/tmp/og-chrome'; sleep 1; rm -rf /tmp/og-chrome
 else echo "SKIP chrome: not installed (extra) [0 checks]"; fi
