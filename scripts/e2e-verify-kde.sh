@@ -116,7 +116,7 @@ case $ON in *" active "*) ;; *) systemctl --user stop mac-mic;; esac
 
 # --- a Flatpak app gets the GPU ---
 APP=org.gnome.TextEditor  # any small app; its runtime carries the GL extension point
-flatpak info --user $APP >/dev/null 2>&1 || timeout 400 flatpak install --user -y --noninteractive flathub $APP >/dev/null 2>&1
+for _ in 1 2 3; do flatpak info --user $APP >/dev/null 2>&1 && break; timeout 400 flatpak install --user -y --noninteractive flathub $APP >/dev/null 2>&1 || sleep 10; done
 FP=$(timeout 30 flatpak run --user --command=sh $APP -c 'ls /usr/lib/aarch64-linux-gnu/GL/host/lib/libvulkan_virtio.so 2>&1; ls -d /dev/dri/renderD128 2>&1' | tr '\n' ' ')
 KW flatpak run --user $APP >/dev/null 2>&1 &
 sleep 7; FPID=$(pgrep -u "$(id -u)" -f '(^|/)gnome-text-editor' | while read -r p; do grep -q libvulkan_virtio "/proc/$p/maps" 2>/dev/null && echo "$p"; done | head -1)
