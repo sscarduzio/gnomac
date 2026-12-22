@@ -1,11 +1,13 @@
 //! Accessibility (AX): whether Gnomac is trusted, asking for it, and the desktop's window: its title, real macOS full screen.
 use objc2::rc::Retained;
 use objc2_app_kit::{NSRunningApplication, NSWorkspace};
-use objc2_foundation::{NSDictionary, NSNumber, NSString, NSURL};
+use objc2::runtime::AnyObject;
+use objc2_foundation::{NSArray, NSDictionary, NSNumber, NSString, NSURL};
 use std::ffi::c_void;
 
 #[link(name = "ApplicationServices", kind = "framework")]
 unsafe extern "C" {
+    fn CGWindowListCopyWindowInfo(option: u32, relative_to: u32) -> *mut c_void;
     fn AXIsProcessTrusted() -> bool;
     fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
     fn AXUIElementCreateApplication(pid: i32) -> *mut c_void;
@@ -30,6 +32,19 @@ pub fn is_linux_apps(a: &NSRunningApplication) -> bool {
 
 pub fn linux_front() -> bool {
     NSWorkspace::sharedWorkspace().frontmostApplication().is_some_and(|a| is_linux_apps(&a))
+}
+
+/// The numbers of Linux Apps' windows, on any Space (no permission needed): the desktop opened or closed if they changed.
+pub fn linux_windows() -> Vec<i64> {
+    let apps = NSRunningApplication::runningApplicationsWithBundleIdentifier(&NSString::from_str(LINUX_APPS));
+    let Some(pid) = apps.firstObject().map(|a| i64::from(a.processIdentifier())) else { return vec![] };
+    // kCGWindowListExcludeDesktopElements
+    let list: Option<Retained<NSArray<NSDictionary<NSString, AnyObject>>>> = unsafe { Retained::from_raw(CGWindowListCopyWindowInfo(16, 0).cast()) };
+    let num = |d: &NSDictionary<NSString, AnyObject>, k: &str| d.objectForKey(&NSString::from_str(k))?.downcast::<NSNumber>().ok().map(|n| n.longLongValue());
+    let ours = |d: &NSDictionary<NSString, AnyObject>| num(d, "kCGWindowOwnerPID") == Some(pid) && num(d, "kCGWindowLayer") == Some(0); // no menus
+    let mut n: Vec<i64> = list.iter().flat_map(|l| l.iter()).filter(|d| ours(d)).filter_map(|d| num(&d, "kCGWindowNumber")).collect();
+    n.sort_unstable(); // else in the order they lie on each other
+    n
 }
 
 /// An attribute of an accessibility element: the caller releases it. Err: the accessibility error.

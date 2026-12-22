@@ -603,8 +603,6 @@ pub fn run() {
     let events = NSWorkspace::sharedWorkspace().notificationCenter();
     unsafe {
         events.addObserver_selector_name_object(target, sel!(activated:), Some(NSWorkspaceDidActivateApplicationNotification), None);
-        events.addObserver_selector_name_object(target, sel!(came:), Some(NSWorkspaceDidLaunchApplicationNotification), None);
-        events.addObserver_selector_name_object(target, sel!(came:), Some(NSWorkspaceDidTerminateApplicationNotification), None);
         let center = NSNotificationCenter::defaultCenter();
         center.addObserver_selector_name_object(target, sel!(uncovered:), Some(NSWindowDidChangeOcclusionStateNotification), Some(&window));
     }

@@ -320,6 +320,7 @@ struct Ui {
     /// the symbol on it: a new picture lays the whole window out again, so only when it changes
     launch_icon: std::cell::Cell<&'static str>,
     logo: Option<Retained<NSImageView>>,
+    linux_windows: RefCell<Vec<i64>>,
     bar: Option<Retained<NSProgressIndicator>>,
     snapshots: Option<Retained<NSPopUpButton>>,
     desktop: Option<Retained<NSPopUpButton>>,
@@ -363,7 +364,14 @@ define_class!(
             let ask = ACCESS_READY.load(Ordering::SeqCst) != 0 || actions::older_setup(&c, &st).is_some();
             self.draw(c, st);
             static TICKS: AtomicU32 = AtomicU32::new(0);
-            if TICKS.fetch_add(1, Ordering::SeqCst) % 1200 == 1199 {
+            let ticks = TICKS.fetch_add(1, Ordering::SeqCst);
+            if !VISIBLE.load(Ordering::SeqCst) && ticks.is_multiple_of(8) {
+                let (now, ui) = (ax::linux_windows(), self.ivars().borrow());
+                if ui.linux_windows.replace(now.clone()) != now {
+                    REFRESH.store(true, Ordering::SeqCst); // perhaps the desktop, opened or closed from Linux
+                }
+            }
+            if ticks % 1200 == 1199 {
                 show_logo(self.mtm(), self.ivars().borrow().logo.as_deref()); // every 10 minutes
             }
             if ask && NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
@@ -378,18 +386,6 @@ define_class!(
             let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
             if app.is_some_and(|a| ax::is_linux_apps(&a)) {
                 clip_now(true); // by the notification: NSWorkspace may still name the app before
-                if !current(&cfg()).is_some_and(|s| s.open()) {
-                    REFRESH.store(true, Ordering::SeqCst); // perhaps the desktop, opened by someone else
-                }
-            }
-        }
-
-        /// An app started or ended. OrbStack's Linux Apps: so did the desktop, perhaps.
-        #[unsafe(method(came:))]
-        fn came(&self, n: &NSNotification) {
-            let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
-            if app.is_some_and(|a| ax::is_linux_apps(&a)) {
-                REFRESH.store(true, Ordering::SeqCst);
             }
         }
 
