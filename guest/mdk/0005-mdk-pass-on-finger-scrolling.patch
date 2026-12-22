@@ -1,0 +1,70 @@
+mdk: pass on a trackpad's scrolling as a trackpad's
+
+The viewer multiplied every distance by ten, right for a wheel's steps but not for a trackpad's pixels, and mutter takes all
+scrolling from the viewer for a wheel's. So a trackpad scrolled ten times too far, nothing ran on after the fingers lifted,
+and Chrome never went back on a swipe.
+
+--- a/mdk/mdk-monitor.c
++++ b/mdk/mdk-monitor.c
+@@ -210,7 +210,11 @@
+       mdk_pointer_notify_scroll_discrete (pointer, direction);
+       break;
+     case GDK_SCROLL_SMOOTH:
+-      mdk_pointer_notify_scroll (pointer, dx * 10.0, dy * 10.0);
++      if (gdk_scroll_event_get_unit (event) == GDK_SCROLL_UNIT_SURFACE)
++        mdk_session_notify_finger_scroll (mdk_context_get_session (monitor->context),
++                                          dx, dy, FALSE);
++      else
++        mdk_pointer_notify_scroll (pointer, dx * 10.0, dy * 10.0);
+       break;
+     }
+ 
+@@ -223,14 +227,12 @@
+                double                    dy,
+                MdkMonitor               *monitor)
+ {
+-  MdkPointer *pointer;
+-
+   if (mdk_context_get_emulate_touch (monitor->context))
+     return TRUE;
+ 
+-  pointer = get_pointer (monitor);
+-  if (pointer)
+-    mdk_pointer_notify_scroll_end (pointer);
++  /* GTK ends only what fingers scrolled */
++  mdk_session_notify_finger_scroll (mdk_context_get_session (monitor->context),
++                                    0.0, 0.0, TRUE);
+ 
+   return TRUE;
+ }
+--- a/mdk/mdk-session.c
++++ b/mdk/mdk-session.c
+@@ -1037,3 +1037,17 @@
+ {
+   return mdk_ei_get_default_seat (session->ei);
+ }
++
++/* Over D-Bus: mutter takes every scroll that comes over EI for a wheel's */
++void
++mdk_session_notify_finger_scroll (MdkSession *session,
++                                  double      dx,
++                                  double      dy,
++                                  gboolean    lifted)
++{
++  mdk_dbus_remote_desktop_session_call_notify_pointer_axis (
++    session->remote_desktop_session_proxy,
++    dx, dy,
++    4 /* source_finger */ | (lifted ? 1 /* finish */ : 0),
++    NULL, NULL, NULL);
++}
+--- a/mdk/mdk-session.h
++++ b/mdk/mdk-session.h
+@@ -35,3 +35,8 @@
+ MdkContext * mdk_session_get_context (MdkSession *session);
+ 
+ MdkSeat * mdk_session_get_default_seat (MdkSession *session);
++
++void mdk_session_notify_finger_scroll (MdkSession *session,
++                                       double      dx,
++                                       double      dy,
++                                       gboolean    lifted);
