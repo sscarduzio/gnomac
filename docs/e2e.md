@@ -23,6 +23,15 @@ Only the checks inside a machine, on one you already have (nothing is deleted):
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
+## Results: 0.2.2 (not released yet), 2026-12-22
+
+| Run | Passed | Failed | Skipped |
+|---|---|---|---|
+| Imports and apps, GNOME ([log](e2e/gnomac-e2e-import.txt)) | 38 | 0 | 0 |
+| Imports and apps, KDE Plasma ([log](e2e/gnomac-kde-e2e-import.txt)) | 38 | 0 | 0 |
+| Phone passkeys, GNOME ([log](e2e/gnomac-e2e-passkey.txt)) | 15 | 0 | 0 |
+| Phone passkeys, KDE Plasma ([log](e2e/gnomac-kde-e2e-passkey.txt)) | 15 | 0 | 0 |
+
 ## Results: 0.2.1, 2026-12-22
 M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards.
 

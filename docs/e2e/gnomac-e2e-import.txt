@@ -1,0 +1,60 @@
+== 2026-12-22 17:30:04 imports and apps: gnome on 'gnomac-e2e'
+commit e231585, Gnomac 0.2.2, binary ced3ae4bf06091da, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+Login Data [('https://own.e2e.example/', 'me', 19), ('https://both.e2e.example/', 'me', 19)]
+Login Data For Account [('https://account.e2e.example/', 'me', 19), ('https://both.e2e.example/', 'me', 19)]
+== 0. the desktop closed
+PASS T3 Code's import (0 s): error: Open the desktop first: T3 Code has to start there for a moment
+PASS Chrome's needs no desktop (0 s): imported 2 cookies, 3 passwords, bookmarks, history. Google accounts are not copied: sign in once in Linux.
+  -> exit 0 in 4 s
+PASS open
+PASS its window is named after the machine
+  -> exit 0 in 1 s
+PASS closed
+  -> exit 0 in 3 s
+PASS opens again
+PASS its window is named after the machine
+== the Mac is free again
+== 1. the apps, before any import
+["google-chrome.desktop google-chrome What's New - Google Chrome"]
+PASS Chrome starts from its launcher, shows its window and stays
+PASS importing while Chrome is open in Linux (0 s): error: Chrome is open in Linux: quit it there, then import again
+['chrome-web.whatsapp.com__-Default.desktop chrome-web.whatsapp.com__-Default web.whatsapp.com']
+PASS WhatsApp starts from its launcher, shows its window and stays
+['org.telegram.desktop.desktop org.telegram.desktop Telegram']
+PASS Telegram starts from its launcher, shows its window and stays
+['com.t3tools.T3Code.desktop com.t3tools.T3Code T3 Code (Beta)']
+PASS T3 Code starts from its launcher, shows its window and stays
+PASS importing while T3 Code is open in Linux (0 s): error: T3 Code is open in Linux: quit it there, then import again
+== 2. Chrome's profile
+PASS the import (1 s): imported 2 cookies, 3 passwords, bookmarks, history. Google accounts are not copied: sign in once in Linux.
+PASS Linux Chrome has all of it, but no Google sign-in
+PASS a second import (0 s): imported 2 cookies, 3 passwords, bookmarks, history. Google accounts are not copied: sign in once in Linux.
+PASS and Linux's own Google sign-in is still there
+['google-chrome.desktop google-chrome New Tab - Google Chrome']
+PASS Chrome with the import starts from its launcher, shows its window and stays
+['chrome-web.whatsapp.com__-Default.desktop chrome-web.whatsapp.com__-Default web.whatsapp.com']
+PASS WhatsApp with the import starts from its launcher, shows its window and stays
+PASS a profile that isn't there (0 s): error: no Chrome profile 'Nobody' on this Mac
+== 3. T3 Code's settings
+PASS the import (8 s): imported 1 T3 settings and 2 saved items (2 stored)
+PASS T3 Code has them after a new start
+PASS a second import (7 s): imported 1 T3 settings and 2 saved items (2 stored)
+PASS and has them still
+['com.t3tools.T3Code.desktop com.t3tools.T3Code T3 Code (Beta)']
+PASS T3 Code with the import starts from its launcher, shows its window and stays
+PASS T3 Code dying at once (1 s): error: T3 Code closed right after it started. Is the desktop open? Then import again
+PASS T3 Code starting but never answering (110 s): error: T3 Code did not start within 90 s
+PASS and nothing of it is left running
+PASS T3 Code not installed (0 s): error: T3 Code isn't installed in Linux: turn it on in Apps first
+== 4. SSH and GitHub
+PASS SSH (0 s): imported 3 SSH files (linked to your Mac's ~/.ssh)
+PASS Linux reads the Mac's config, Apple's words in it included
+PASS and its key
+PASS SSH again (0 s): imported 3 SSH files (linked to your Mac's ~/.ssh)
+PASS Linux's own file is kept
+PASS a Mac without ~/.ssh (0 s): error: this Mac has no ~/.ssh folder: nothing to link
+PASS GitHub, with a stand-in for its server (1 s): imported GitHub CLI, signed in as e2e-user
+PASS gh in Linux is signed in, with the Mac's settings
+PASS GitHub refusing the sign-in (0 s): error: gh auth login failed: error validating token: HTTP 401: Bad credentials (https://api.github.com/)
+Try authenticating with:  gh auth refresh -h github.com
+== summary: 38 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-e2e-import.txt)

@@ -1,0 +1,18 @@
+== 2026-12-22 17:18:30 phone passkeys: 'gnomac-kde-e2e'
+commit c7531d9 + uncommitted changes, Gnomac 0.2.2, binary ced3ae4bf06091da, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+PASS off: nobody stands in for BlueZ
+PASS off: Chrome doesn't offer a phone
+PASS on: the service runs
+PASS to all but Chrome there is no Bluetooth
+PASS the Mac isn't asked to listen yet
+PASS Chrome finds the adapter
+PASS while Chrome asks, the Mac is told to listen
+PASS Chrome shows a QR code for a phone
+PASS another phone's advertisement is not taken
+PASS and Chrome still waits
+PASS the right phone's advertisement matches the QR code
+PASS and Chrome connects to that phone
+PASS Chrome gone: the Mac stops listening
+PASS anything but a passkey advertisement ends the connection
+PASS off again
+== summary: 15 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-kde-e2e-passkey.txt)
