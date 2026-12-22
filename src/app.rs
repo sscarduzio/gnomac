@@ -899,7 +899,13 @@ mod tests {
         let held = lock_setup(&m).unwrap();
         assert!(setup_running(&m) && lock_setup(&m).is_err());
         drop(held);
-        assert!(!setup_running(&m) && lock_setup(&m).is_ok());
+        // a program another test starts just now holds a copy of the file until it runs
+        assert!(
+            (0..50).any(|_| !setup_running(&m) || {
+                std::thread::sleep(Duration::from_millis(20));
+                false
+            }) && lock_setup(&m).is_ok()
+        );
         let _ = std::fs::remove_file(lock_file(&m));
     }
 
