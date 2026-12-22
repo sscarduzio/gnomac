@@ -243,7 +243,8 @@ fn start(machine: String, sock: TcpStream) -> std::io::Result<Link> {
             while let Ok(newer) = copies.try_recv() {
                 c = newer;
             }
-            if sendable(c).is_some_and(|c| wr.write_all(&frame(&c)).is_err()) {
+            // a pool of its own: this thread has no run loop to empty one, and an image would stay in memory until it ends
+            if objc2::rc::autoreleasepool(|_| sendable(c)).is_some_and(|c| wr.write_all(&frame(&c)).is_err()) {
                 break;
             }
         }
@@ -310,6 +311,40 @@ mod tests {
         let tiff = NSData::with_bytes(include_bytes!("../assets/banner.png"));
         let tiff = objc2_app_kit::NSBitmapImageRep::imageRepWithData(&tiff).unwrap().TIFFRepresentation().unwrap().to_vec();
         assert!(sendable((b'i', tiff)).is_some_and(|c| c.0 == b'p' && c.1.starts_with(b"\x89PNG")));
+    }
+
+    /// What this process holds, as Activity Monitor counts it.
+    fn memory() -> u64 {
+        unsafe extern "C" {
+            fn proc_pid_rusage(pid: i32, flavor: i32, out: *mut u64) -> i32;
+        }
+        let mut b = [0u64; 64];
+        assert_eq!(unsafe { proc_pid_rusage(std::process::id() as i32, 0, b.as_mut_ptr()) }, 0);
+        b[9] // rusage_info_v0.ri_phys_footprint
+    }
+
+    fn tiff(side: isize) -> Vec<u8> {
+        use objc2::AnyThread;
+        let rep = unsafe {
+            objc2_app_kit::NSBitmapImageRep::initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel(
+                objc2_app_kit::NSBitmapImageRep::alloc(), std::ptr::null_mut(), side, side, 8, 4, true, false, objc2_app_kit::NSDeviceRGBColorSpace, 0, 0)
+        };
+        objc2::rc::autoreleasepool(|_| rep.unwrap().TIFFRepresentation().unwrap().to_vec())
+    }
+
+    #[test]
+    fn copies_leave_no_memory_behind() {
+        let srv = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let l = start("m".into(), TcpStream::connect(srv.local_addr().unwrap()).unwrap()).unwrap();
+        let (mut got, image) = (srv.accept().unwrap().0, tiff(2000));
+        let mut after = vec![];
+        for _ in 0..20 {
+            l.out.send((b'i', image.clone())).unwrap();
+            assert_eq!(read_frame(&mut got).unwrap().0, b'p');
+            after.push(memory() >> 20);
+        }
+        println!("MB after each copy of {} MB: {after:?}", image.len() >> 20);
+        assert!(after[19] < after[4] + 40, "{after:?}");
     }
 
     #[test]
