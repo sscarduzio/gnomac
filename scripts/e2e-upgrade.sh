@@ -27,7 +27,8 @@ about "upgrade: $GNOMAC_DESKTOP on '$M'"
 echo "from Gnomac $TAG ($(git rev-parse --short "$TAG^{commit}")), binary $(shasum -a 256 "$OLD" | cut -c1-16); settings: $(xargs < "$GNOMAC_SUPPORT_DIR/settings")"
 if [ -z "${KEEP:-}" ]; then
   if exists; then echo "== 0. delete '$M'"; t "$BIN" delete; fi
-  echo "== 1. set up by the old Gnomac"; t old setup || exit 1; ok "the machine named in the settings file" exists
+  echo "== 1. set up by the old Gnomac"; # up to 3 times: before 0.2.1 one refused download ended a setup
+  for i in 1 2 3; do old setup && break; echo "  try $i failed"; sleep 10; done; [ -n "$(old status | grep '^setup: ')" ] || exit 1; ok "the machine named in the settings file" exists
 fi
 t old open; sleep 5; linux_text $SIZE; t old close; is "a text size set in Linux" "light $SIZE" "$(looks)"
 $ORB snapshot delete "$M" as-old >/dev/null 2>&1; t $ORB snapshot create "$M" as-old
