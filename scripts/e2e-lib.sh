@@ -27,7 +27,8 @@ rebooted_since() { local b; b=$(boot_id); [ -n "$b" ] && [ "$b" != "$1" ]; }
 guest() { $ORB run -m "$M" bash -c "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
 plasma() { guest "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown $1"; }
 # The desktop's style and text size, as Linux has them: "dark 1.1" (GNOME: a factor, KDE: points)
-gset() { guest "GIO_USE_VFS=local dbus-run-session gsettings $*"; }
+# Through the running GNOME's own bus, as its Settings app does: a second dconf service's change is lost when GNOME's writes next
+gset() { guest "export GIO_USE_VFS=local; P=\$(pgrep -xu \$(id -u) gnome-shell | head -1); if [ -n \"\$P\" ]; then export \$(tr '\\0' '\\n' < /proc/\$P/environ | grep ^DBUS_SESSION_BUS_ADDRESS=); gsettings $*; else dbus-run-session gsettings $*; fi"; }
 looks() {
   if [ "$GNOMAC_DESKTOP" = kde ]; then guest 'case $(kreadconfig6 --group General --key ColorScheme) in BreezeDark) echo dark;; *) echo light;; esac; kreadconfig6 --group General --key font | cut -d, -f2'
   else gset get org.gnome.desktop.interface color-scheme | sed "s/.*dark.*/dark/; s/'default'/light/"; gset get org.gnome.desktop.interface text-scaling-factor | awk "{print \$1 + 0}"; fi | xargs
