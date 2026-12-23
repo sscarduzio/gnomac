@@ -1,0 +1,273 @@
+mdk: draw on a steady beat, not whenever the shell has something
+
+With nothing to draw for a moment, which is between any two frames of a 30 fps video, the viewer drew the next frame the moment the shell
+asked. The shell tells apps that moment as the screen's refresh, so Chrome set its clock to it, again and again: uneven video, and 2-7% of
+its frames dropped. While frames keep coming, draw at evenly spaced moments instead, as many a second as the window's screen has. The shell
+hears that rate too (it was 60, whatever the screen; it hears a change once the window's size changes). The first frame after a pause, and
+what answers a key or a click, is still drawn at once.
+
+--- a/mdk/mdk-monitor.c
++++ b/mdk/mdk-monitor.c
+@@ -57,6 +57,7 @@
+   MdkStream *stream;
+   gulong invalidate_size_handler_id;
+   gulong surface_scale_changed_handler_id;
++  GdkMonitor *screen;
+ 
+   gboolean emulated_touch_down;
+ 
+@@ -261,6 +262,7 @@
+   if (!keyboard)
+     return TRUE;
+ 
++  mdk_stream_notify_input (monitor->stream);
+   mdk_keyboard_notify_key (keyboard, evdev_key_code, 1);
+ 
+   return TRUE;
+@@ -408,6 +410,7 @@
+   switch (gdk_event_get_event_type (event))
+     {
+     case GDK_BUTTON_PRESS:
++      mdk_stream_notify_input (monitor->stream);
+       if (mdk_context_get_emulate_touch (monitor->context))
+         {
+           if (gtk_button_code == GDK_BUTTON_PRIMARY)
+@@ -596,6 +599,44 @@
+   mdk_stream_set_scale (monitor->stream, scale);
+ }
+ 
++/* The rate of the screen the window is on, also when it moves to another one or the screen changes */
++static void
++update_refresh_rate (MdkMonitor *monitor)
++{
++  GtkNative *native = gtk_widget_get_native (GTK_WIDGET (monitor));
++  GdkSurface *surface = gtk_native_get_surface (native);
++  GdkMonitor *screen;
++  int refresh_rate;
++
++  screen = gdk_display_get_monitor_at_surface (gdk_surface_get_display (surface),
++                                               surface);
++  if (!screen)  /* not shown yet: the shell keeps the first rate it hears until the size changes */
++    {
++      g_autoptr (GdkMonitor) first =
++        g_list_model_get_item (gdk_display_get_monitors (gdk_surface_get_display (surface)), 0);
++
++      screen = first;
++    }
++  if (screen != monitor->screen)
++    {
++      if (monitor->screen)
++        g_signal_handlers_disconnect_by_data (monitor->screen, monitor);
++      g_set_object (&monitor->screen, screen);
++      if (screen)
++        {
++          g_signal_connect_swapped (screen, "notify::refresh-rate",
++                                    G_CALLBACK (update_refresh_rate), monitor);
++        }
++    }
++
++  refresh_rate = screen ? gdk_monitor_get_refresh_rate (screen) : 0;
++  if (monitor->stream && refresh_rate > 0)
++    {
++      mdk_stream_set_refresh_rate (monitor->stream,
++                                   CLAMP (refresh_rate, 24000, 240000));
++    }
++}
++
+ static void
+ init_stream (MdkMonitor *monitor)
+ {
+@@ -638,6 +679,14 @@
+     g_signal_connect (surface, "notify::scale",
+                       G_CALLBACK (on_surface_scale_changed),
+                       monitor);
++
++  g_signal_connect_data (surface, "enter-monitor",
++                         G_CALLBACK (update_refresh_rate), monitor,
++                         NULL, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++  g_signal_connect_data (surface, "leave-monitor",
++                         G_CALLBACK (update_refresh_rate), monitor,
++                         NULL, G_CONNECT_SWAPPED | G_CONNECT_AFTER);
++  update_refresh_rate (monitor);
+ }
+ 
+ static void
+@@ -808,6 +857,10 @@
+   g_clear_signal_handler (&monitor->invalidate_size_handler_id,
+                           monitor->stream);
+   g_clear_object (&monitor->stream);
++  g_signal_handlers_disconnect_by_func (surface, update_refresh_rate, monitor);
++  if (monitor->screen)
++    g_signal_handlers_disconnect_by_data (monitor->screen, monitor);
++  g_clear_object (&monitor->screen);
+ 
+   g_clear_signal_handler (&monitor->surface_scale_changed_handler_id,
+                           surface);
+--- a/mdk/mdk-stream.c
++++ b/mdk/mdk-stream.c
+@@ -103,6 +103,12 @@
+ 
+   guint reinvalidate_source_id;
+ 
++  GSource *beat;
++  int64_t beat_time_us;
++  int64_t last_draw_us;
++  int refresh_rate; /* mHz */
++  int64_t last_input_us;
++
+   struct pw_buffer *active_buffer;
+ 
+   GMainContext *main_context;
+@@ -292,7 +298,7 @@
+ 
+       rect = SPA_RECTANGLE (stream->width, stream->height);
+       min_framerate = SPA_FRACTION (0, 1);
+-      max_framerate = SPA_FRACTION (60, 1);
++      max_framerate = SPA_FRACTION (stream->refresh_rate, 1000);
+       spa_pod_builder_add (
+         pod_builder,
+         SPA_FORMAT_VIDEO_size, SPA_POD_Rectangle (&rect),
+@@ -313,7 +319,7 @@
+       max_rect = SPA_RECTANGLE (INT32_MAX, INT32_MAX);
+ 
+       min_framerate = SPA_FRACTION (0, 1);
+-      max_framerate = SPA_FRACTION (60, 1);
++      max_framerate = SPA_FRACTION (stream->refresh_rate, 1000);
+       spa_pod_builder_add (
+         pod_builder,
+         SPA_FORMAT_VIDEO_size, SPA_POD_CHOICE_RANGE_Rectangle (&min_rect,
+@@ -971,6 +977,46 @@
+   g_clear_pointer (&damage_region, cairo_region_destroy);
+ }
+ 
++static gboolean
++on_beat (GSource     *source,
++         GSourceFunc  callback,
++         gpointer     user_data)
++{
++  g_source_set_ready_time (source, -1);
++  return callback (user_data);
++}
++
++static GSourceFuncs beat_funcs = { .dispatch = on_beat };
++
++static gboolean
++draw_cb (gpointer user_data)
++{
++  gdk_paintable_invalidate_contents (GDK_PAINTABLE (user_data));
++  return G_SOURCE_CONTINUE;
++}
++
++/* Draw at the next of evenly spaced moments, as many a second as the screen has; after a pause at once, and count from there.
++ * What answers a key or a click doesn't wait either */
++static void
++draw_on_beat (MdkStream *stream)
++{
++  const int64_t interval_us = G_USEC_PER_SEC * 1000 / stream->refresh_rate;
++  int64_t now_us = g_get_monotonic_time ();
++
++  if (now_us - stream->last_input_us < G_USEC_PER_SEC / 20)
++    {
++      g_source_set_ready_time (stream->beat, now_us);
++      return;
++    }
++
++  if (now_us - stream->last_draw_us > G_USEC_PER_SEC / 10)
++    stream->beat_time_us = now_us;
++  else if (stream->beat_time_us <= now_us)
++    stream->beat_time_us += ((now_us - stream->beat_time_us) / interval_us + 1) * interval_us;
++
++  g_source_set_ready_time (stream->beat, stream->beat_time_us);
++}
++
+ static void
+ on_stream_command (void                     *user_data,
+                    const struct spa_command *command)
+@@ -983,7 +1029,7 @@
+       {
+         g_debug ("Received RequestProcess command");
+         stream->process_requested = TRUE;
+-        gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
++        draw_on_beat (stream);
+         break;
+       }
+     default:
+@@ -1072,6 +1118,7 @@
+     pw_stream_queue_buffer (stream->pipewire_stream, active_buffer);
+   /* Not once the frame is here: what the compositor asks for in between is for the next one */
+   stream->process_requested = FALSE;
++  stream->last_draw_us = g_get_monotonic_time ();
+   pw_stream_trigger_process (stream->pipewire_stream);
+ 
+   mdk_pipewire_push_main_context (pipewire, stream->main_context);
+@@ -1092,7 +1139,7 @@
+   MdkStream *stream = MDK_STREAM (user_data);
+ 
+   stream->reinvalidate_source_id = 0;
+-  gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
++  draw_on_beat (stream);
+ }
+ 
+ static void
+@@ -1462,6 +1509,8 @@
+ 
+   g_clear_pointer (&stream->pipewire_stream, pw_stream_destroy);
+   g_clear_handle_id (&stream->reinvalidate_source_id, g_source_remove);
++  g_source_destroy (stream->beat);
++  g_source_unref (stream->beat);
+   if (stream->proxy)
+     mdk_dbus_screen_cast_stream_call_stop (stream->proxy, NULL, NULL, NULL);
+   g_clear_object (&stream->proxy);
+@@ -1520,7 +1569,11 @@
+ {
+   stream->process_requested = TRUE;
+   stream->main_context = g_main_context_new ();
++  stream->beat = g_source_new (&beat_funcs, sizeof (GSource));
++  g_source_set_callback (stream->beat, draw_cb, stream, NULL);
++  g_source_attach (stream->beat, NULL);
+   stream->scale = 1.0f;
++  stream->refresh_rate = 60000;
+ }
+ 
+ MdkStream *
+@@ -1582,6 +1635,26 @@
+ }
+ 
+ void
++mdk_stream_notify_input (MdkStream *stream)
++{
++  stream->last_input_us = g_get_monotonic_time ();
++  if (stream->beat && g_source_get_ready_time (stream->beat) != -1)
++    g_source_set_ready_time (stream->beat, stream->last_input_us);
++}
++
++void
++mdk_stream_set_refresh_rate (MdkStream *stream,
++                             int        refresh_rate)
++{
++  if (stream->refresh_rate == refresh_rate)
++    return;
++
++  stream->refresh_rate = refresh_rate;
++  if (stream->pipewire_stream)
++    mdk_stream_renegotiate (stream);
++}
++
++void
+ mdk_stream_set_scale (MdkStream *stream,
+                       double     scale)
+ {
+--- a/mdk/mdk-stream.h
++++ b/mdk/mdk-stream.h
+@@ -45,6 +45,11 @@
+ 
+ double mdk_stream_get_scale (MdkStream *stream);
+ 
++void mdk_stream_notify_input (MdkStream *stream);
++
++void mdk_stream_set_refresh_rate (MdkStream *stream,
++                                  int        refresh_rate);
++
+ void mdk_stream_set_scale (MdkStream *stream,
+                            double     scale);
+ 

@@ -51,8 +51,8 @@ VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeo
 for _ in 1 2 3 4 5; do [ "$SINK" = auto_null ] || break; sleep 1; SINK=$(timeout 5 pactl get-default-sink 2>/dev/null); done  # sound started just now
 r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
 r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"
-Q=$(pw-metadata -n settings 0 clock.min-quantum 2>/dev/null | grep -o "value:'[0-9]*'")
-r "sound: min quantum 2048" "echo \"$Q\" | grep -q 2048" "$Q"
+Q=$(timeout 5 pw-cli info "$SINK" 2>/dev/null | grep -o 'node.force-quantum = "[0-9]*"')
+r "sound: OrbStack card gets blocks of 2048" "echo '$Q' | grep -q 2048" "$Q"
 python3 -c 'import math,sys; sys.stdout.buffer.write(b"".join(int(8000*math.sin(2*math.pi*440*i/48000)).to_bytes(2,"little",signed=True) for i in range(48000)))' > /tmp/og-tone.raw
 r "sound: 1 s tone plays through PipeWire" "timeout 10 pw-cat --playback --raw --format s16 --rate 48000 --channels 1 /tmp/og-tone.raw" "pw-cat exit 0"
 if [ "$DESK" = gnome ]; then

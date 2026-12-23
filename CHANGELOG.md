@@ -12,6 +12,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - In Terminal: `gnomac install claude codex omp` (`remove` takes several too), or at setup `--extras claude,codex`.
 - **Your voice reaches Linux almost at once:** some 15 ms on the way instead of about 150, and still without holes.
 - **A sharper camera picture:** it is no longer compressed on its way to Linux.
+- **GNOME: even video in Chrome.** It dropped 2-7% of the pictures; now next to none. GNOME also follows the rate of the Mac's screen, 120 Hz too, instead of always 60.
 - **The camera and microphone no longer need macOS's Local Network permission**, and no port of theirs is open on your network. (Cmd keys, KDE's clipboard and phone passkeys still do.)
 
 ## 0.2.2 - 2026-12-23
