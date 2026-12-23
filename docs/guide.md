@@ -63,6 +63,25 @@ in Linux). Before Linux is set up, the page is a list of choices for the setup.
   back by itself. If an app can't be downloaded during setup, setup says so and finishes without it: click Install to try again.
 - Everything else: Software in GNOME or Discover in KDE Plasma (Flathub and Fedora), no password needed.
 
+### Coding agents
+
+The page's second card installs commands for Linux's terminal, each from its maker and 250 to 500 MB large. Open a terminal, type the command and sign in there:
+nothing is taken from the Mac. T3 Code finds Claude Code and Codex by itself, and OpenCode once you turn it on in T3 Code's settings; it has no support for the other two.
+
+| | Command | In Terminal on the Mac | Desktop app |
+|---|---|---|---|
+| **Claude Code** | `claude` | `gnomac install claude` | None: Anthropic's is for Ubuntu and Debian only |
+| **Codex** | `codex` | `gnomac install codex` | ChatGPT, which has Codex in it: `codexapp` |
+| **OpenCode** | `opencode` | `gnomac install opencode` | OpenCode: `opencodeapp` |
+| **Oh My Pi** | `omp` | `gnomac install omp` | None |
+| **Antigravity CLI** | `agy` | `gnomac install agy` | Antigravity: `agyapp` |
+
+- **+ Desktop App** installs the app of the same maker, with or without the command; **✓ Desktop App** removes it again.
+- Claude Code and ChatGPT come from their makers' signed Fedora repositories, so Update System updates them. The others are their makers' own downloads, over https and
+  checked against the maker's signature or checksum where it publishes one (OpenCode's command has none), and look for new versions themselves.
+- Removing one deletes the program only. Its settings, sign-in and history (`~/.claude`, `~/.codex`...) stay and are there again if you reinstall it.
+- A command you installed yourself is yours: Gnomac says where it is, and neither replaces nor removes it.
+
 ## Import
 
 ![Import page](screenshots/settings-import.png)

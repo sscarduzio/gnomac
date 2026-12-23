@@ -4,7 +4,7 @@
 use crate::app::{self, Config, Status};
 use crate::bridge::Kind;
 use crate::orb::{self, Detect, Resources};
-use crate::provision::{self, EXTRAS};
+use crate::provision::{self, AGENTS, EXTRAS};
 use crate::{ax, keys};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
@@ -286,6 +286,7 @@ mod lbl {
     pub const IMPORT: isize = 17;
     pub const PASSKEY: isize = 18;
     pub const LAN: isize = 19;
+    pub const AGENTS: isize = 20;
     pub const DONE: isize = 1000; // + act tag: what stands before a row's button
 }
 

@@ -112,6 +112,10 @@ struct Builder<'a> {
     mtm: MainThreadMarker,
     target: &'a AnyObject,
     ui: Ui,
+    /// above and below the texts of a row
+    pad: f64,
+    /// what a row with buttons has no text on: its icon, margins and buttons
+    side: f64,
 }
 
 /// A page's views, top to bottom.
@@ -142,7 +146,7 @@ impl Builder<'_> {
         let t = label(mtm, title, 14.0, false, None);
         let s = label(mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
         let narrow = control.as_ref().is_some_and(|c| c.downcast_ref::<NSSwitch>().is_none());
-        s.setPreferredMaxLayoutWidth(CARD - if narrow { 250.0 } else { 165.0 });
+        s.setPreferredMaxLayoutWidth(CARD - if narrow { self.side } else { 165.0 });
         match sub.into() {
             Sub::Fixed(text) => s.setStringValue(&ns(&text)),
             Sub::Live(key) => self.ui.labels.push((key, s.clone())),
@@ -155,10 +159,10 @@ impl Builder<'_> {
             v.push(c);
         }
         let r = hstack(mtm, &v, 14.0);
-        r.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 16.0, bottom: 12.0, right: 16.0 });
+        r.setEdgeInsets(NSEdgeInsets { top: self.pad, left: 16.0, bottom: self.pad, right: 16.0 });
         size(&r, Some(CARD), None);
         // a stack doesn't grow for its texts by itself: two lines would touch the separators
-        r.heightAnchor().constraintGreaterThanOrEqualToAnchor_constant(&texts.heightAnchor(), 24.0).setActive(true);
+        r.heightAnchor().constraintGreaterThanOrEqualToAnchor_constant(&texts.heightAnchor(), 2.0 * self.pad).setActive(true);
         r.into_super()
     }
 
@@ -244,6 +248,11 @@ impl Builder<'_> {
 
     /// A row whose button starts work that the row itself then shows: a spinner in place of the button, and the text.
     fn work_row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, button: &str, tag: isize) -> Retained<NSView> {
+        let control = self.work_button(button, tag);
+        self.row(sym, color, title, tag, Some(control))
+    }
+
+    fn work_button(&mut self, button: &str, tag: isize) -> Retained<NSView> {
         let spinner = NSProgressIndicator::new(self.mtm);
         spinner.setStyle(NSProgressIndicatorStyle::Spinning);
         spinner.setControlSize(NSControlSize::Small);
@@ -251,8 +260,21 @@ impl Builder<'_> {
         self.ui.spinners.push((tag, spinner.clone()));
         let state = label(self.mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
         self.ui.labels.push((lbl::DONE + tag, state.clone()));
-        let control = hstack(self.mtm, &[&spinner, &state, &self.button(button, tag)], 10.0);
-        self.row(sym, color, title, tag, Some(view(&control)))
+        view(&hstack(self.mtm, &[&spinner, &state, &self.button(button, tag)], 10.0))
+    }
+
+    /// A coding agent, with its maker's desktop app, if there is one, as a choice of its own.
+    fn agent_row(&mut self, id: &str, app: Option<&str>) -> Retained<NSView> {
+        let tag = extra_tag(id);
+        let mut control = self.work_button("Install", tag);
+        if let Some(app) = app {
+            let app = self.work_button("", extra_tag(app));
+            control = view(&hstack(self.mtm, &[&app, &control], 10.0));
+        }
+        self.side = if app.is_some() { 375.0 } else { 250.0 };
+        let row = self.row("terminal.fill", NSColor::blackColor(), EXTRAS[(tag - act::EXTRA) as usize].1, tag, Some(control));
+        self.side = 250.0;
+        row
     }
 
     /// The line under a page's title: what the page is for.
@@ -268,10 +290,12 @@ impl Builder<'_> {
 
     /// Apps to install in Linux, nothing else: what comes from the Mac is on Import.
     fn apps(&mut self) -> Views {
+        self.pad = 9.0; // two cards on one page
         let hint = self.hint(lbl::APPS);
         let rows: Vec<_> = EXTRAS
             .iter()
             .enumerate()
+            .take_while(|(_, e)| e.0 != AGENTS[0].0)
             .map(|(i, (id, name))| {
                 let (sym, color) = match *id {
                     "chrome" => ("globe", NSColor::systemOrangeColor()),
@@ -282,8 +306,14 @@ impl Builder<'_> {
                 self.work_row(sym, color, name, "Install", act::EXTRA + i as isize)
             })
             .collect();
-        let more = "Thousands more are in Linux's own app store: Software in GNOME, Discover in KDE Plasma. Neither asks for a password.";
-        vec![hint, view(&card(self.mtm, &rows)), note(self.mtm, more)]
+        let more = "Thousands more are in Linux's own app store: Software in GNOME, Discover in KDE Plasma.";
+        let agents: Vec<_> = AGENTS.iter().map(|(id, app)| self.agent_row(id, *app)).collect();
+        self.pad = 12.0;
+        let title = label(self.mtm, "Coding Agents", 14.0, true, None);
+        let about = self.hint(lbl::AGENTS);
+        let heading = hstack(self.mtm, &[&title, &about], 6.0);
+        heading.setEdgeInsets(NSEdgeInsets { top: 4.0, left: 4.0, bottom: 0.0, right: 0.0 });
+        vec![hint, view(&card(self.mtm, &rows)), view(&heading), view(&card(self.mtm, &agents)), note(self.mtm, more)]
     }
 
     /// What can come from the Mac into Linux.
@@ -541,6 +571,11 @@ fn note(mtm: MainThreadMarker, text: &str) -> Retained<NSView> {
     s.into_super()
 }
 
+/// The button of this extra.
+fn extra_tag(id: &str) -> isize {
+    act::EXTRA + EXTRAS.iter().position(|e| e.0 == id).expect("an extra") as isize
+}
+
 fn view<T: AsRef<NSView>>(v: &T) -> Retained<NSView> {
     v.as_ref().retain()
 }
@@ -576,28 +611,55 @@ fn window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     window
 }
 
+/// GNOMAC_PAGE=n opens on page n (docs screenshots)
+fn first_page() -> usize {
+    std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len()).unwrap_or(0)
+}
+
+fn picture(ctrl: &Controller, root: &NSView, file: &std::path::Path) {
+    let c = cfg();
+    let st = app::status(&c, true);
+    shared(|s| s.status = Some(st));
+    VISIBLE.store(true, Ordering::SeqCst);
+    ctrl.show_page(first_page());
+    ctrl.redraw();
+    root.layoutSubtreeIfNeeded();
+    let png = root.bitmapImageRepForCachingDisplayInRect(root.bounds()).and_then(|rep| {
+        root.cacheDisplayInRect_toBitmapImageRep(root.bounds(), &rep);
+        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
+    });
+    if let Err(e) = std::fs::write(file, png.expect("a picture").to_vec()) {
+        eprintln!("{}: {e}", file.display());
+    }
+}
+
 pub fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let ns_app = NSApplication::sharedApplication(mtm);
-    ns_app.setActivationPolicy(NSApplicationActivationPolicy::Regular);
+    // GNOMAC_PICTURE=file.png: a picture of the page GNOMAC_PAGE, without a window or anything else on the screen
+    let file = std::env::var_os("GNOMAC_PICTURE");
+    ns_app.setActivationPolicy(if file.is_some() { NSApplicationActivationPolicy::Prohibited } else { NSApplicationActivationPolicy::Regular });
     let window = window(mtm);
     let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };
     let target: &AnyObject = ctrl.as_ref();
 
-    let mut b = Builder { mtm, target, ui: Ui::default() };
+    let mut b = Builder { mtm, target, ui: Ui::default(), pad: 12.0, side: 250.0 };
     let root = NSView::new(mtm);
     root.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)));
     root.addSubview(&b.sidebar());
     root.addSubview(&b.content());
     window.setContentView(Some(&root));
     b.ui.window = Some(window.clone());
+    if let Some(file) = file {
+        *ctrl.ivars().borrow_mut() = b.ui;
+        return picture(&ctrl, &root, std::path::Path::new(&file));
+    }
     let status_item = b.menu_bar();
     ns_app.setMainMenu(Some(&main_menu(mtm)));
 
     *ctrl.ivars().borrow_mut() = b.ui;
-    // GNOMAC_PAGE=n opens on page n (docs screenshots)
-    ctrl.show_page(std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len()).unwrap_or(0));
+    ctrl.show_page(first_page());
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) }; // alerts don't stop it

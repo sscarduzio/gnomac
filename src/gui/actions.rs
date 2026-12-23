@@ -335,11 +335,12 @@ impl View {
         let (st, c) = (&self.st, &self.c);
         let update = self.update.as_deref();
         let (row, message) = shared(|s| (s.row, s.message.clone()));
-        if k == row && !message.is_empty() {
+        if k == text_row(row) && !message.is_empty() {
             return Some(message);
         }
         Some(match k {
             lbl::APPS => text::apps_hint(c.desktop, self.stage()),
+            lbl::AGENTS => "Commands for Linux's terminal, 250 to 500 MB each. Sign in there.".into(),
             lbl::IMPORT => text::import_hint(c.desktop, self.stage()),
             act::CHROME_IMPORT | act::T3_IMPORT if st.installed() && !self.enabled(k) && self.idle() && self.ready() => {
                 format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
@@ -349,7 +350,8 @@ impl View {
             act::SSH_IMPORT => "The Mac's own ~/.ssh, linked: always the same in both.".into(),
             act::GH_IMPORT => "The GitHub CLI (gh) in Linux, signed in as you are on the Mac.".into(),
             k if k >= lbl::DONE + act::EXTRA => match EXTRAS.get((k - lbl::DONE - act::EXTRA) as usize) {
-                _ if k - lbl::DONE == row && self.busy => String::new(), // the spinner's place
+                _ if k - lbl::DONE == row && self.busy => String::new(),              // the spinner's place
+                Some(_) if text_row(k - lbl::DONE) != k - lbl::DONE => String::new(), // its button says it
                 Some((id, _)) if self.has(id) => if self.before_setup() { "✓ Will be installed" } else { "✓ Installed" }.into(),
                 _ => String::new(),
             },
@@ -441,7 +443,10 @@ impl Ui {
                 act::CLOSE => b.setTitle(&ns(&format!("Close {name}"))),
                 k if k >= act::EXTRA => {
                     let has = v.has(EXTRAS[(k - act::EXTRA) as usize].0);
+                    let app = text_row(k) != k;
                     b.setTitle(&ns(match (has, v.before_setup()) {
+                        (false, _) if app => "+ Desktop App",
+                        (true, _) if app => "✓ Desktop App",
                         (false, _) => "Install",
                         (true, true) => "Cancel",
                         (true, false) => "Remove…",
@@ -497,6 +502,13 @@ fn toggle_pref(p: &'static app::Pref, running: bool) {
         work("Applying", move || app::apply_prefs(&orb::require()?, &c, p.key));
     }
     REFRESH.store(true, Ordering::SeqCst);
+}
+
+/// The row whose text says how the work of this button goes: a desktop app's button is in its agent's row.
+fn text_row(k: isize) -> isize {
+    let id = |i: isize| usize::try_from(i - act::EXTRA).ok().and_then(|i| EXTRAS.get(i)).map(|e| e.0);
+    let agent = id(k).and_then(|id| AGENTS.iter().find(|(_, app)| *app == Some(id)));
+    agent.and_then(|a| EXTRAS.iter().position(|e| e.0 == a.0)).map_or(k, |i| act::EXTRA + i as isize)
 }
 
 /// An app's button: install it, or remove it after asking.

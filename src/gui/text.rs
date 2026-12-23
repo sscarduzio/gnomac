@@ -102,7 +102,13 @@ pub fn app_text(id: &str) -> &'static str {
         "chrome" => "Google's own browser. Works with the Mac's camera.",
         "telegram" => "Telegram Desktop. Sign in by scanning a code with your phone.",
         "whatsapp" => "WhatsApp Web in its own window. Comes with Google Chrome.",
-        _ => "Coding agents in one window. Updates itself.",
+        "t3code" => "One window for Claude Code, Codex and OpenCode. Updates itself.",
+        "claude" => "By Anthropic. Has no desktop app for Fedora.",
+        "codex" => "By OpenAI. The app is ChatGPT, 1.7 GB.",
+        "opencode" => "Works with many models, some free.",
+        "omp" => "The omp command. Has no desktop app.",
+        "agy" => "By Google. The agy command.",
+        _ => "",
     }
 }
 

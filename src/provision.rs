@@ -56,6 +56,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/mac-passkey.service",
     "units/mac-keys.service",
     "gnomac.sudoers",
+    "openai.asc",
     "rtkit-orbstack.conf",
     "dconf/00-gnomac",
     "dconf/00-gnomac.locks",
@@ -241,6 +242,14 @@ pub const STEPS: &[Step] = &[
     extra("telegram", "Installing Telegram"),
     extra("whatsapp", "Installing WhatsApp"),
     extra("t3code", "Installing T3 Code"),
+    extra("claude", "Installing Claude Code"),
+    extra("codex", "Installing Codex"),
+    extra("opencode", "Installing OpenCode"),
+    extra("omp", "Installing Oh My Pi"),
+    extra("agy", "Installing Antigravity CLI"),
+    Step { deps: &["openai.asc"], ..extra("codexapp", "Installing ChatGPT with Codex") },
+    extra("opencodeapp", "Installing the OpenCode app"),
+    extra("agyapp", "Installing the Antigravity app"),
     gnome(
         "session",
         "Installing the GNOME autostart unit",
@@ -281,11 +290,28 @@ pub const STEPS: &[Step] = &[
     ),
 ];
 
-/// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "chrome", "telegram", "whatsapp", "t3code"];
+/// Steps an open desktop doesn't notice, as it doesn't an extra; after any other one it must be reopened to use what changed.
+const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
-pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("telegram", "Telegram"), ("whatsapp", "WhatsApp"), ("t3code", "T3 Code")];
+pub const EXTRAS: &[(&str, &str)] = &[
+    ("chrome", "Google Chrome"),
+    ("telegram", "Telegram"),
+    ("whatsapp", "WhatsApp"),
+    ("t3code", "T3 Code"),
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("opencode", "OpenCode"),
+    ("omp", "Oh My Pi"),
+    ("agy", "Antigravity CLI"),
+    ("codexapp", "ChatGPT with Codex"),
+    ("opencodeapp", "OpenCode's desktop app"),
+    ("agyapp", "Antigravity's desktop app"),
+];
+
+/// The coding agents, commands for the terminal, each with the extra that is its maker's desktop app.
+pub const AGENTS: &[(&str, Option<&str>)] =
+    &[("claude", None), ("codex", Some("codexapp")), ("opencode", Some("opencodeapp")), ("omp", None), ("agy", Some("agyapp"))];
 
 /// Does extra `id` need `other`? (WhatsApp is its website in a Chrome window.)
 fn needs(id: &str, other: &str) -> bool {
@@ -533,6 +559,9 @@ fn apply_step(orb: &Orb, machine: &str, s: &Step, (check, apply): (&str, &str), 
 /// Install or remove one extra (and what must come or go with it) on a machine that is set up, and nothing else.
 pub fn set_extra(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, id: &str, install: bool, on: &mut dyn FnMut(Event)) -> Result<(), String> {
     refuse_other_desktop(orb, machine, desktop)?;
+    if install {
+        refresh_files(orb, machine, desktop)?; // set up by an older Gnomac, it lacks what a newer step uses
+    }
     for s in STEPS.iter().filter(|s| along_with(id, install).any(|e| e == s.id)) {
         let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
         if install {
@@ -616,7 +645,7 @@ grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnom
             r => r?,
         }
         orb.ask(machine, &record_script(s.id, &want))?;
-        done.reopen |= !QUIET.contains(&s.id);
+        done.reopen |= !s.extra && !QUIET.contains(&s.id);
     }
     if let Some(e) = no_viewer {
         return Err(format!("{e}\nEverything else is set up, but {} can't open without its window viewer: Repair tries again.", desktop.name()));
@@ -778,7 +807,7 @@ mod tests {
         assert!(!ids(&[]).contains(&"chrome"));
         assert!(ids(&["chrome"]).contains(&"chrome") && !ids(&["chrome"]).contains(&"t3code"));
         assert!(ids(&["whatsapp"]).contains(&"chrome"), "WhatsApp runs in Chrome");
-        assert_eq!(ids(&["t3code", "whatsapp", "telegram"]).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
+        assert_eq!(ids(&EXTRAS.iter().map(|e| e.0).collect::<Vec<_>>()).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
         // per desktop: each gets its own packages, settings and session; shared steps (layer, audio, ...) in both
         let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
         let gn = ids(&[]);
@@ -795,6 +824,23 @@ mod tests {
         assert!(title_matches(&kde, "KDE Plasma — m") && !title_matches(&kde, "KDE Plasma — m2") && !title_matches(&kde, "GNOME — gnome"));
         assert!(asset("kde/window-title.c").contains(&format!("u\"{KDE_TITLE}\"")));
         assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
+    }
+
+    #[test]
+    fn agents_are_extras_after_the_apps() {
+        // the Apps page: a card with the extras before the first agent, a card with a row for each agent and its app
+        let first = EXTRAS.iter().position(|e| e.0 == AGENTS[0].0).unwrap();
+        let mut rows: Vec<_> = AGENTS.iter().flat_map(|(id, app)| std::iter::once(*id).chain(*app)).collect();
+        let mut listed: Vec<_> = EXTRAS[first..].iter().map(|e| e.0).collect();
+        rows.sort();
+        listed.sort();
+        assert_eq!(rows, listed);
+        // each can be told apart from a copy the user put there, and is fetched over https only
+        for (id, _) in AGENTS {
+            let code = step_code(id).unwrap();
+            assert!(code.contains("no_other"), "{id} could replace the user's own");
+            assert!(code.split("http://").count() == 1 && code.contains("https://"), "{id}");
+        }
     }
 
     #[test]

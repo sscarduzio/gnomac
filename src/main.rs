@@ -19,7 +19,8 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   version                   Gnomac's version
   status                    OrbStack, machine, setup and window state
   setup [--desktop gnome|kde] [--extras a,b]
-                            create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code).
+                            create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code; coding agents:
+                            claude, codex, opencode, omp, agy; their desktop apps: codexapp, opencodeapp, agyapp).
                             --desktop switches to that desktop and its own machine (gnome / gnomac-kde)
   open | close              open / close the desktop's window
   update                    snapshot, then update Fedora packages and Flatpak apps (same Fedora release)

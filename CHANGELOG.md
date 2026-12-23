@@ -2,6 +2,13 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
+## 0.3.0 - unreleased
+
+- **Coding agents:** the Apps page has a second card: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, each with one click. They come from their makers, and work at once in
+  every terminal; T3 Code finds Claude Code and Codex. Removing one keeps its settings, sign-in and history; a copy you installed yourself is left alone.
+- **Their desktop apps** are a choice of their own in the same row: ChatGPT with Codex, OpenCode and Antigravity.
+- In Terminal: `gnomac install codex`, or at setup `--extras claude,codex`.
+
 ## 0.2.2 - 2026-12-23
 
 **If you imported a Chrome profile with 0.2.1 or older:** that import copied Google's sign-in too, and Google could then sign you out,
