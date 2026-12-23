@@ -29,14 +29,15 @@ default: b.clearContents()
 }
 S
 swiftc -o "$T/tool" "$T/tool.swift" || exit 1
-# "5600 5601 ...": the bridge ports with a connection from the Mac, in machine $1
-ports() { $ORB run -m "$1" ss -Htn state established 2>/dev/null | grep -oE ':560[0-3] ' | tr -d ': ' | sort -u | tr '\n' ' '; }
+# "5602 camera mic ...": the bridges with a connection to the Mac, in machine $1: the port it came to, or what a helper there dialled out for
+# shellcheck disable=SC2016
+ports() { $ORB run -m "$1" bash -c 'ss -Htn state established | grep -oE ":560[2-4] " | tr -d ": "; for p in $(pgrep -x mac-media); do ss -Htnp state established dport = :5610 | grep -q "pid=$p," && tr "\0" "\n" < /proc/$p/cmdline | sed -n 2p; done' 2>/dev/null | sort -u | tr '\n' ' '; }
 has() { [[ " $(ports "$1")" == *" $2 "* ]]; }
 none() { [ "$(in_state running "$1" && ports "$1")" = "" ]; }
 lock_key() { grep "lock key: $1" <<<"$(tail -n "+$FROM" "$GLOG" | grep "lock key:" | tail -1)" >/dev/null; }  # who has Ctrl+Cmd+Q now. Pressing it is for a person: it locks the Mac
 logged() { grep -q "$1" <<<"$(tail -n "+$FROM" "$GLOG")"; }
 bridges() { # machine: camera and mic are connected there
-  for p in "5600 camera" "5601 microphone"; do read -r port what <<<"$p"
+  for p in "camera camera" "mic microphone"; do read -r port what <<<"$p"
     if logged "$what access denied"; then skip 1 "$what follows the selected machine: macOS has not allowed Gnomac to use it"
     else ok "$what connected to $1" within 45 has "$1" "$port"; fi; done
 }

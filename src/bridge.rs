@@ -1,7 +1,7 @@
 //! Camera, microphone and passkey bridges. Passkeys: see guest/passkey-sink.py. OrbStack has no camera passthrough, and its own microphone records silence
 //! (it never asks macOS for mic access). So Gnomac captures with AVFoundation itself (src/capture.swift, linked
-//! into this binary) and streams over TCP to <machine>.orb.local, where a user unit turns the stream into a
-//! PipeWire camera ("Mac Camera") or source ("Mac Microphone"). Same process: macOS asks permission for Gnomac.
+//! into this binary) and gives it to the machine's helper (guest/mac-media.c), which dials in and is a PipeWire camera
+//! ("Mac Camera") or source ("Mac Microphone") there. Same process: macOS asks permission for Gnomac.
 //! The capture lives as long as the app; the poller keeps it in line with the saved setting (`app::reconcile_bridges`).
 use crate::orb::{self, Orb};
 use std::collections::BTreeMap;
@@ -58,9 +58,9 @@ pub enum Kind {
     Passkey,
 }
 
-/// TCP ports of the guest's bridge services (their units pass the same number; a test checks).
-pub const CAMERA_PORT: u16 = 5600;
-pub const MIC_PORT: u16 = 5601;
+/// Where Gnomac waits for the machine's camera and microphone helpers, on the Mac's 127.0.0.1 only.
+pub const MEDIA_PORT: u16 = 5610;
+/// TCP ports of the guest's other bridge services (their units pass the same number; a test checks).
 pub const KEYS_PORT: u16 = 5602;
 pub const CLIP_PORT: u16 = 5603;
 pub const PASSKEY_PORT: u16 = 5604;
@@ -74,8 +74,7 @@ impl Kind {
     }
     fn port(self) -> u16 {
         match self {
-            Kind::Camera => CAMERA_PORT,
-            Kind::Mic => MIC_PORT,
+            Kind::Camera | Kind::Mic => MEDIA_PORT,
             Kind::Passkey => PASSKEY_PORT,
         }
     }
@@ -144,7 +143,9 @@ fn ask_lan(addr: SocketAddr) {
 /// Asked by the poller every few seconds: does macOS still refuse, or is it why a capture can't connect?
 pub fn watch_lan() {
     let refused = *NO_LAN.lock().unwrap();
-    let waiting = || Kind::ALL.into_iter().find(|k| last_state(*k) == State::Connecting).and_then(|k| address(&capturing(k)?, k.port()).ok());
+    // camera and microphone don't cross the local network
+    let passkey = || address(&capturing(Kind::Passkey)?, PASSKEY_PORT).ok();
+    let waiting = || if last_state(Kind::Passkey) == State::Connecting { passkey() } else { None };
     if let Some(a) = refused.or_else(waiting) {
         ask_lan(a);
     }
@@ -154,7 +155,7 @@ pub fn watch_lan() {
 pub fn state(kind: Kind) -> State {
     use State::*;
     let mut s = [Off, Connecting, Ready, InUse, Denied, NoDevice, Refused][unsafe { gnomac_capture_state(kind.id()) } as usize];
-    if s == Connecting && lan_denied() {
+    if kind == Kind::Passkey && s == Connecting && lan_denied() {
         s = NoLan;
     }
     LAST.lock().unwrap()[kind as usize] = s;
@@ -299,14 +300,13 @@ mod tests {
     #[test]
     fn mac_and_guest_agree() {
         use crate::provision::asset;
-        for (unit, sink, port) in [
-            ("mac-camera", "cam-sink", CAMERA_PORT),
-            ("mac-mic", "mic-sink", MIC_PORT),
-            ("mac-keys", "key-sink", KEYS_PORT),
-            ("mac-passkey", "passkey-sink", PASSKEY_PORT),
-        ] {
+        for (unit, sink, port) in [("mac-keys", "key-sink", KEYS_PORT), ("mac-passkey", "passkey-sink", PASSKEY_PORT)] {
             let u = asset(&format!("units/{unit}.service"));
             assert!(u.contains(&format!("{}/{sink}.py {port}\n", crate::provision::GUEST_DIR)), "{unit}: {u}");
+        }
+        for what in ["camera", "mic"] {
+            let u = asset(&format!("units/mac-{what}.service"));
+            assert!(u.contains(&format!("GNOMAC_PORT={MEDIA_PORT}\n")) && u.contains(&format!("{}/mac-media {what} ", crate::provision::GUEST_DIR)), "{u}");
         }
         assert!(asset("kde/mac-clip.service").contains(&format!("clip-sink.py {CLIP_PORT}\n")));
         assert!(asset("sinkauth.py").contains(&format!("'~/{TOKEN_PATH}'")));

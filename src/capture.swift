@@ -1,12 +1,12 @@
 // Camera/mic capture, linked into the Gnomac binary (build.rs) and driven from src/bridge.rs: same process, so
-// macOS asks camera/mic permission for Gnomac itself. Camera: AVFoundation -> hardware JPEG (VideoToolbox) -> TCP.
-// Mic: 48 kHz mono s16le PCM -> TCP. In the machine, cam-sink.py / mic-sink.py turn the streams into PipeWire nodes.
+// macOS asks camera/mic permission for Gnomac itself. Camera: NV12 as AVFoundation hands it over; mic: 48 kHz mono s16le
+// PCM. guest/mac-media.c dials in (Hub) and gives both to PipeWire as they are.
 // Passkeys: the Bluetooth advertisements with which a phone answers a passkey QR code -> TCP -> passkey-sink.py.
 // On demand: the device runs (green light / mic indicator) only while the machine says an app uses it: it sends
 // "1" (in use) / "0" (idle) on the same connection. Connected but idle costs nothing.
 import AVFoundation
 import CoreBluetooth
-import VideoToolbox
+import CryptoKit
 import Network
 import Foundation
 
@@ -18,11 +18,66 @@ func say(_ s: String) { s.withCString { log($0) } }
 /// What gnomac_capture_state returns (bridge.rs, enum State).
 enum State: Int32 { case off, connecting, ready, inUse, denied, noDevice, refused }
 
-/// TCP link to the machine: reconnects every second until stopped; drops data while not connected.
+/// Where the machine's camera and microphone helpers dial in. Only on 127.0.0.1: OrbStack brings them there as host.orb.internal, nothing on
+/// the network can, and it needs no Local Network permission. Every OrbStack machine and container can, though, so both ends prove that they
+/// know the machine's token, without sending it (guest/mac-media.c has the lines).
+final class Hub {
+    nonisolated(unsafe) static let shared = Hub()
+    let q = DispatchQueue(label: "gnomac.hub"); var listener: NWListener?; var links: [String: Link] = [:]
+    func add(_ what: String, _ l: Link) { q.async { self.links[what] = l; if self.listener == nil { self.open() } } }
+    func remove(_ what: String, _ l: Link) {
+        q.async { if self.links[what] === l { self.links[what] = nil }; if self.links.isEmpty { self.listener?.cancel(); self.listener = nil } }
+    }
+    func open() {
+        let t = NWProtocolTCP.Options(); t.noDelay = true
+        let p = NWParameters(tls: nil, tcp: t); p.allowLocalEndpointReuse = true
+        p.requiredLocalEndpoint = .hostPort(host: "127.0.0.1", port: NWEndpoint.Port(rawValue: mediaPort)!)
+        guard let l = try? NWListener(using: p) else { return say("cannot listen on port \(mediaPort)") }
+        l.newConnectionHandler = { c in c.start(queue: self.q); self.greet(c) }
+        l.stateUpdateHandler = { [weak l] st in
+            guard case .failed(let e) = st else { return }
+            say("port \(mediaPort): \(e)"); l?.cancel()
+            self.q.asyncAfter(deadline: .now() + 2) { if self.listener === l { self.listener = nil; if !self.links.isEmpty { self.open() } } }
+        }
+        listener = l; l.start(queue: q)
+    }
+    /// One byte at a time: what follows the line isn't ours.
+    func line(_ c: NWConnection, _ so: Data = Data(), _ then: @escaping (String?) -> Void) {
+        c.receive(minimumIncompleteLength: 1, maximumLength: 1) { d, _, _, _ in
+            guard let b = d?.first, so.count < 200 else { return then(nil) }
+            if b == 10 { then(String(data: so, encoding: .utf8)) } else { self.line(c, so + [b], then) }
+        }
+    }
+    func greet(_ c: NWConnection) {
+        var done = false
+        q.asyncAfter(deadline: .now() + 5) { if !done { c.cancel() } }
+        line(c) { hello in
+            let f = (hello ?? "").split(separator: " ").map(String.init)
+            guard f.count == 3, f[2].count == 32, let l = self.links[f[0]], l.machine == f[1] else { done = true; return c.cancel() }
+            let key = SymmetricKey(data: Data(l.token.utf8)), nonce = (0..<16).map { _ in String(format: "%02x", UInt8.random(in: 0...255)) }.joined()
+            let text = { (who: String) in Data("\(who) \(f[0]) \(f[1]) \(f[2]) \(nonce)".utf8) }
+            let mac = HMAC<SHA256>.authenticationCode(for: text("mac"), using: key).map { String(format: "%02x", $0) }.joined()
+            c.send(content: Data("\(nonce) \(mac)\n".utf8), completion: .contentProcessed { _ in })
+            self.line(c) { answer in
+                done = true
+                var bytes = [UInt8](), rest = Substring(answer ?? "")
+                while rest.count >= 2, let b = UInt8(rest.prefix(2), radix: 16) { bytes.append(b); rest = rest.dropFirst(2) }
+                guard HMAC<SHA256>.isValidAuthenticationCode(bytes, authenticating: text("linux"), using: key) else {
+                    c.cancel(); return l.q.async { l.hangups += 1 }  // an old token, after a few of these
+                }
+                l.adopt(c)
+            }
+        }
+    }
+}
+nonisolated(unsafe) var mediaPort: UInt16 = 0  // from src/bridge.rs
+
+/// TCP link to the machine: for passkeys it dials every second until stopped, the others wait for the Hub; drops data while not connected.
 class Link: NSObject {
     let q = DispatchQueue(label: "gnomac.capture"); let host: String, port: NWEndpoint.Port, token: String
     var conn: NWConnection?; var ready = false; var inflight = 0; var stopped = false
     var problem: State?; var hangups = 0  // hangups: in a row, connected but closed before the "ok"
+    var machine: String { host.hasSuffix(".orb.local") ? String(host.dropLast(10)) : host }
     lazy var session = AVCaptureSession()
     var running: Bool { session.isRunning }
     func set(_ on: Bool) { if on { session.startRunning() } else { session.stopRunning() } }
@@ -45,15 +100,30 @@ class Link: NSObject {
         }
         conn = c; c.start(queue: q)
     }
+    /// The machine's helper, proven to be it. A new one replaces the old: a stale connection must not hold the device.
+    func adopt(_ c: NWConnection) {
+        q.async { [self] in
+            guard !self.stopped else { return c.cancel() }
+            self.conn?.cancel(); self.conn = c; self.ready = true; self.hangups = 0; self.inflight = 0
+            say("connected to \(self.machine)")
+            c.stateUpdateHandler = { [weak self] st in
+                switch st {
+                case .failed, .cancelled: self?.q.async { if let self, self.conn === c { self.conn = nil; self.ready = false; self.want(false) } }
+                default: break
+                }
+            }
+            self.listen(c)
+        }
+    }
     func listen(_ c: NWConnection) {
-        c.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] d, _, done, err in
+        c.receive(minimumIncompleteLength: 1, maximumLength: 64) { [weak self] d, _, done, err in self?.q.async {
             guard let self, self.conn === c else { return }
             if !self.ready, let d, d.starts(with: Array("ok\n".utf8)) {
                 self.ready = true; self.hangups = 0; say("connected to \(self.host):\(self.port)")
             }
             if self.ready, let last = d?.last, last != UInt8(ascii: "\n") { self.want(last == UInt8(ascii: "1")) }
             if done || err != nil { c.cancel() } else { self.listen(c) }  // closed by the machine: .cancelled reconnects
-        }
+        } }
     }
     var state: State {
         q.sync { problem ?? (running ? .inUse : ready ? .ready : hangups > 5 ? .refused : .connecting) }
@@ -70,11 +140,23 @@ class Link: NSObject {
         inflight += 1
         conn.send(content: d, completion: .contentProcessed { _ in self.q.async { self.inflight -= 1 } })
     }
+    /// One picture or piece of sound: struct head in guest/mac-media.c, then the bytes. `at`: when it was captured.
+    func send(_ len: Int, at: CMTime, max: Int, _ fill: (UnsafeMutableRawPointer) -> Void) {
+        guard ready, inflight < max else { return }
+        let age = CMTimeSubtract(CMClockGetTime(CMClockGetHostTimeClock()), at)
+        var d = Data(count: 16 + len)
+        d.withUnsafeMutableBytes { b in
+            b.storeBytes(of: UInt32(len).littleEndian, as: UInt32.self)
+            b.storeBytes(of: UInt64(Swift.max(0, Swift.min(1, age.isNumeric ? age.seconds : 0)) * 1e9).littleEndian, toByteOffset: 8, as: UInt64.self)
+            fill(b.baseAddress! + 16)
+        }
+        send(d, max: max)
+    }
     func run(_ dev: AVCaptureDevice, _ out: AVCaptureOutput, preset: AVCaptureSession.Preset?) throws {
         session.addInput(try AVCaptureDeviceInput(device: dev))
         if let preset, session.canSetSessionPreset(preset) { session.sessionPreset = preset }  // after addInput, or it's ignored
         session.addOutput(out)
-        q.async { self.configured = true; self.connect() }  // the device starts on the machine's "1"
+        q.async { self.configured = true; self.connect() }
         say("ready: \(dev.localizedName)")
     }
     func stop() {
@@ -84,36 +166,49 @@ class Link: NSObject {
     }
 }
 
-final class Camera: Link, AVCaptureVideoDataOutputSampleBufferDelegate {
-    var vt: VTCompressionSession?
+/// Camera and microphone: the machine's helper dials in, and says when an app uses the device.
+class Media: Link {
+    var what: String { "" }
+    override func connect() { Hub.shared.add(what, self) }
+    override func stop() { Hub.shared.remove(what, self); super.stop() }
+}
+
+/// Always this size (guest/mac-media.c offers no other): AVFoundation scales what a camera makes.
+let width = 1280, height = 720
+
+final class Camera: Media, AVCaptureVideoDataOutputSampleBufferDelegate {
+    override var what: String { "camera" }
     func start() throws {
         let types: [AVCaptureDevice.DeviceType] = [.builtInWideAngleCamera, .external, .continuityCamera]
         guard let dev = AVCaptureDevice.default(for: .video)
             ?? AVCaptureDevice.DiscoverySession(deviceTypes: types, mediaType: .video, position: .unspecified).devices.first
         else { throw NSError(domain: "no camera", code: 3) }
         let out = AVCaptureVideoDataOutput(); out.alwaysDiscardsLateVideoFrames = true
-        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
+        out.videoSettings = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange,
+                             kCVPixelBufferWidthKey as String: width, kCVPixelBufferHeightKey as String: height,
+                             AVVideoScalingModeKey: AVVideoScalingModeResizeAspect]
         out.setSampleBufferDelegate(self, queue: q)
         try run(dev, out, preset: .hd1280x720)
     }
     func captureOutput(_ o: AVCaptureOutput, didOutput sb: CMSampleBuffer, from c: AVCaptureConnection) {
-        guard ready, inflight < 2, let px = CMSampleBufferGetImageBuffer(sb) else { return }
-        if vt == nil {
-            VTCompressionSessionCreate(allocator: nil, width: Int32(CVPixelBufferGetWidth(px)), height: Int32(CVPixelBufferGetHeight(px)),
-                codecType: kCMVideoCodecType_JPEG, encoderSpecification: nil, imageBufferAttributes: nil,
-                compressedDataAllocator: nil, outputCallback: nil, refcon: nil, compressionSessionOut: &vt)
-            VTSessionSetProperty(vt!, key: kVTCompressionPropertyKey_Quality, value: 0.7 as CFNumber)
-            VTSessionSetProperty(vt!, key: kVTCompressionPropertyKey_RealTime, value: kCFBooleanTrue)
-        }
-        VTCompressionSessionEncodeFrame(vt!, imageBuffer: px, presentationTimeStamp: CMSampleBufferGetPresentationTimeStamp(sb),
-                                        duration: .invalid, frameProperties: nil, infoFlagsOut: nil) { [self] st, _, out in
-            guard st == noErr, let out, let d = bytes(out) else { return }
-            q.async { self.send(d, max: 2) }
+        if let px = CMSampleBufferGetImageBuffer(sb) { show(px, at: CMSampleBufferGetPresentationTimeStamp(sb)) }
+    }
+    func show(_ px: CVPixelBuffer, at: CMTime) {  // on q
+        guard CVPixelBufferGetWidth(px) == width, CVPixelBufferGetHeight(px) == height, CVPixelBufferGetPlaneCount(px) == 2 else { return }
+        CVPixelBufferLockBaseAddress(px, .readOnly); defer { CVPixelBufferUnlockBaseAddress(px, .readOnly) }
+        send(width * height * 3 / 2, at: at, max: 2) { start in
+            var to = start
+            for (plane, rows) in [(0, height), (1, height / 2)] {  // the Mac may pad its rows
+                let from = CVPixelBufferGetBaseAddressOfPlane(px, plane)!, step = CVPixelBufferGetBytesPerRowOfPlane(px, plane)
+                if step == width { memcpy(to, from, width * rows) } else { for y in 0..<rows { memcpy(to + y * width, from + y * step, width) } }
+                to += width * rows
+            }
         }
     }
 }
 
-final class Mic: Link, AVCaptureAudioDataOutputSampleBufferDelegate {
+final class Mic: Media, AVCaptureAudioDataOutputSampleBufferDelegate {
+    override var what: String { "mic" }
     func start() throws {
         guard let dev = AVCaptureDevice.default(for: .audio) else { throw NSError(domain: "no microphone", code: 3) }
         let out = AVCaptureAudioDataOutput()
@@ -124,7 +219,10 @@ final class Mic: Link, AVCaptureAudioDataOutputSampleBufferDelegate {
         try run(dev, out, preset: nil)
     }
     func captureOutput(_ o: AVCaptureOutput, didOutput sb: CMSampleBuffer, from c: AVCaptureConnection) {
-        if let d = bytes(sb) { send(d, max: 8) }
+        guard let bb = CMSampleBufferGetDataBuffer(sb) else { return }  // can be several segments: all are copied
+        let n = CMBlockBufferGetDataLength(bb)
+        guard n > 0, n <= 65536 else { return }
+        send(n, at: CMSampleBufferGetPresentationTimeStamp(sb), max: 8) { CMBlockBufferCopyDataBytes(bb, atOffset: 0, dataLength: n, destination: $0) }
     }
 }
 
@@ -163,14 +261,6 @@ final class Passkey: Link, CBCentralManagerDelegate {
     }
 }
 
-func bytes(_ sb: CMSampleBuffer) -> Data? {
-    guard let bb = CMSampleBufferGetDataBuffer(sb) else { return nil }
-    // a block buffer can be several segments: copy them all (a data pointer covers only the first)
-    var d = Data(count: CMBlockBufferGetDataLength(bb))
-    let err = d.withUnsafeMutableBytes { CMBlockBufferCopyDataBytes(bb, atOffset: 0, dataLength: $0.count, destination: $0.baseAddress!) }
-    return err == noErr ? d : nil
-}
-
 // C API for Rust. kind: 0 camera, 1 mic, 2 passkeys. State lives on one serial queue.
 /// Does macOS keep this app off the local network (Privacy & Security > Local Network)? There is no call that says so (Apple's TN3179), but a
 /// connection to an address there is refused for that reason. UDP: nothing is sent. By address: a connection by name doesn't give the reason.
@@ -199,6 +289,7 @@ public func captureStart(_ kind: Int32, _ host: UnsafePointer<CChar>, _ port: UI
     let h = String(cString: host), t = String(cString: token)
     ctl.sync {
         if active[kind] != nil { return }
+        if kind != 2 { mediaPort = port }
         if kind == 2 {
             let l = Passkey(host: h, port: port, token: t)
             active[kind] = l; l.start()

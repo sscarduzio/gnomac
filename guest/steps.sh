@@ -21,7 +21,7 @@ KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsett
   google-noto-sans-fonts google-noto-sans-mono-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak dbus-daemon gnome-keyring wl-clipboard
-  gcc vulkan-headers vulkan-loader-devel wayland-devel plasma-wayland-protocols-devel"
+  gcc vulkan-headers vulkan-loader-devel wayland-devel plasma-wayland-protocols-devel pipewire-devel glib2-devel"
 BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
   pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel"
 gs() { dbus-run-session gsettings "$@"; }
@@ -48,6 +48,15 @@ check_viewer() {
   [ -x $D/mdk/mutter-devkit ] && [ "$(cat $D/mdk/mutter-devkit.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]
 }
 apply_viewer() { sudo -n bash $D/mdk/build.sh; }
+
+# The Mac's camera and microphone as PipeWire devices
+check_media() { [ -x $D/mac-media ] && [ $D/mac-media -nt $D/mac-media.c ]; }
+apply_media() {
+  # shellcheck disable=SC2046
+  sudo -n cc -O2 -Wall $D/mac-media.c -o $D/mac-media.new $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0)
+  sudo -n mv $D/mac-media.new $D/mac-media
+  userbus; for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
+}
 
 # Trust the Mac user (the Mac is the security boundary): no polkit prompts, and a login keyring with an empty
 # password so Chrome and other apps never ask for a keyring password (OrbStack users have no Linux password).

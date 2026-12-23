@@ -25,9 +25,8 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "prefs.sh",
     "gnome-session.sh",
     "flatpak-venus.sh",
-    "cam-sink.py",
+    "mac-media.c",
     "chrome-camera.py",
-    "mic-sink.py",
     "passkey-sink.py",
     "passkey-bus.conf",
     "key-sink.py",
@@ -222,6 +221,7 @@ pub const STEPS: &[Step] = &[
         "Building the key helper (Cmd as Super)",
         &["kde/kde-keys.c", "kde/window-title.c", "kde/scroll.c", "kde/hidden.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"],
     ),
+    step("media", "Building the camera and microphone helper", &["mac-media.c"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     step("spare", "Removing what nobody uses from Fedora's image", &[]),
@@ -244,18 +244,7 @@ pub const STEPS: &[Step] = &[
     gnome(
         "session",
         "Installing the GNOME autostart unit",
-        &[
-            "units/",
-            "gnomac.sudoers",
-            "key-sink.py",
-            "cam-sink.py",
-            "chrome-camera.py",
-            "mic-sink.py",
-            "passkey-",
-            "sinkauth.py",
-            "session-manager.py",
-            "gnome-session.sh",
-        ],
+        &["units/", "gnomac.sudoers", "key-sink.py", "chrome-camera.py", "passkey-", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
     ),
     kde(
         "kdesession",
@@ -264,9 +253,7 @@ pub const STEPS: &[Step] = &[
             "units/mac-",
             "gnomac.sudoers",
             "key-sink.py",
-            "cam-sink.py",
             "chrome-camera.py",
-            "mic-sink.py",
             "passkey-",
             "sinkauth.py",
             "clip-sink.py",
@@ -282,7 +269,7 @@ pub const STEPS: &[Step] = &[
 ];
 
 /// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "chrome", "telegram", "whatsapp", "t3code"];
+const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "media", "chrome", "telegram", "whatsapp", "t3code"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
 pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("telegram", "Telegram"), ("whatsapp", "WhatsApp"), ("t3code", "T3 Code")];

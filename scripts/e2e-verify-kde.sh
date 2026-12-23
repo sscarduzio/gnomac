@@ -61,25 +61,23 @@ r "clipboard: wl-copy / wl-paste inside Plasma" "KW wl-copy gnomac-clip && [ \"\
 # --- camera and mic bridges: a fake Mac sends video and a tone with the token, an app records them ---
 ON=$(systemctl --user is-active mac-camera mac-mic | tr '\n' ' ')
 systemctl --user start mac-camera mac-mic; sleep 3
-BR=$(timeout 60 python3 - <<'PY'
-import array, math, os, socket, subprocess, threading, time
-tok = open(os.path.expanduser('~/.config/gnomac/bridge.token')).read().strip().encode()
-def conn(port, t=tok):
-    s = socket.create_connection(('127.0.0.1', port), 5); s.settimeout(8); s.sendall(t + b'\n')
-    try: return s if s.recv(3) == b'ok\n' else None
-    except OSError: return None
-print('badtoken', conn(5600, b'0' * 32) is None and conn(5601, b'0' * 32) is None)
-jpg = subprocess.run('gst-launch-1.0 -q videotestsrc pattern=white num-buffers=1 ! video/x-raw,width=1280,height=720 ! jpegenc ! fdsink', shell=True, capture_output=True).stdout
+BR=$(GNOMAC_REPO=$GNOMAC_REPO timeout 60 python3 - <<'PY'
+import array, math, os, subprocess, sys, time
+sys.path.insert(0, os.environ['GNOMAC_REPO'] + '/scripts')
+from fakemac import WHITE, FakeMac, frame, picture
+stop, used = False, []
+bad = FakeMac(lambda what, c: used.append(what), wrong=True)
+time.sleep(4)
+bad.close()
+print('badtoken', bad.refused > 1 and not used)
 tone = b''.join(int(12000 * math.sin(2 * math.pi * 440 * i / 48000)).to_bytes(2, 'little', signed=True) for i in range(4800))
-cam, mic = conn(5600), conn(5601)
-stop = False
-def feed(s, d, dt):
+def feed(what, c):
+    d, dt = (frame(picture(WHITE)), .033) if what == 'camera' else (frame(tone), .098)
     while not stop:
-        try: s.sendall(d)
-        except OSError: return
+        c.sendall(d)
         time.sleep(dt)
-for a in ((cam, jpg, .033), (mic, tone, .098)):
-    if a[0]: threading.Thread(target=feed, args=a, daemon=True).start()
+FakeMac(feed)
+time.sleep(2)
 time.sleep(1)
 node = subprocess.run("pw-dump | python3 -c \"import json,sys; print(next((o['info']['props']['object.serial'] for o in json.load(sys.stdin) if o.get('info',{}).get('props',{}).get('node.name')=='mac-camera'),''))\"", shell=True, capture_output=True, text=True).stdout.strip()
 raw = subprocess.run(f'timeout 15 gst-launch-1.0 -q pipewiresrc target-object={node} num-buffers=40 ! videoconvert ! videoscale ! video/x-raw,format=GRAY8,width=64,height=36 ! fdsink', shell=True, capture_output=True).stdout[-2304:]
@@ -90,7 +88,7 @@ print('mic', round(math.sqrt(sum(x * x for x in a) / max(len(a), 1))))
 stop = True
 PY
 )
-r "bridges: a wrong token is refused" "grep -qx 'badtoken True' <<<\"\$BR\"" "camera and mic ports"
+r "bridges: a Mac with a wrong token is refused" "grep -qx 'badtoken True' <<<\"\$BR\"" "camera and mic helpers"
 r "bridges: camera frames reach a PipeWire app" "[ \"\$(sed -n 's/^camera //p' <<<\"\$BR\")\" -gt 200 ]" "white frames, mean luma $(sed -n 's/^camera //p' <<<"$BR")"
 r "bridges: mic sound reaches an app" "[ \"\$(sed -n 's/^mic //p' <<<\"\$BR\")\" -gt 4000 ]" "440 Hz tone, rms $(sed -n 's/^mic //p' <<<"$BR")"
 case $ON in active*) ;; *) systemctl --user stop mac-camera;; esac

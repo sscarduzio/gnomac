@@ -2,10 +2,14 @@
 // It dials the Mac (nothing listens in the machine), and what arrives there is the clock: each picture or piece of
 // sound starts the sound system's next step, so there is no second clock to drift from and no reserve against it.
 // Mac -> here: a header (struct head), then `len` bytes: NV12 picture as the camera made it, or s16 mono 48 kHz.
-// Here -> Mac: the token line, then "1" (an app uses it) / "0" (none does).
-// Build: cc -O2 -Wall mac-media.c -o mac-media $(pkg-config --cflags --libs libpipewire-0.3)
+// Here -> Mac: "1" (an app uses it) / "0" (none does).
+// Before that, both prove that they know the machine's bridge token, and neither ever sends it: something else may
+// listen on that port of the Mac, and every OrbStack machine and container can reach it.
+//   here: <what> <machine> <nonce>    Mac: <nonce> <proof("mac")>    here: <proof("linux")>
+// Build: cc -O2 -Wall mac-media.c -o mac-media $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0)
 #include <errno.h>
 #include <fcntl.h>
+#include <glib.h>
 #include <netdb.h>
 #include <netinet/tcp.h>
 #include <pipewire/pipewire.h>
@@ -15,6 +19,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/random.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -30,10 +35,13 @@ struct head { uint32_t len, reserved; uint64_t age; };  // age: ns between captu
 static struct {
 	struct pw_main_loop *loop;
 	struct pw_stream *stream;
-	struct spa_source *io, *retry, *starved;
+	struct spa_source *io, *retry, *starved, *check;
+	struct spa_hook core;
+	bool asked;                 // PipeWire, whether it still answers
 	struct spa_io_position *pos;
-	const char *host, *port;
-	char token[128];
+	const char *what, *host, *port;
+	char token[128], machine[128], nonce[33], line[256];  // line: the Mac's answer, as it comes
+	bool trusted;
 	bool camera, streaming, silent, quitting;
 	int fd;
 	// what is being read
@@ -69,7 +77,7 @@ static void after(struct spa_source *timer, uint64_t ns)  // 0: never
 
 static void tell(void)
 {
-	if (m.fd >= 0)
+	if (m.trusted)
 		(void)!send(m.fd, m.streaming ? "1" : "0", 1, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
@@ -81,7 +89,7 @@ static void hang_up(void)
 	if (m.fd >= 0)
 		close(m.fd);
 	m.fd = -1;
-	m.got = m.body = 0;
+	m.got = m.body = m.trusted = false;
 	after(m.retry, SPA_NSEC_PER_SEC);
 }
 
@@ -250,19 +258,61 @@ static void on_data(void *d, int fd, uint32_t mask)
 	}
 }
 
+static char *proof(const char *who, const char *theirs)
+{
+	char *text = g_strdup_printf("%s %s %s %s %s", who, m.what, m.machine, m.nonce, theirs);
+	char *p = g_compute_hmac_for_string(G_CHECKSUM_SHA256, (guchar *)m.token, strlen(m.token), text, -1);
+	g_free(text);
+	return p;
+}
+
+static void on_answer(void *d, int fd, uint32_t mask)
+{
+	char c;
+	ssize_t n;
+	while ((n = recv(fd, &c, 1, MSG_DONTWAIT)) == 1 && c != '\n') {
+		if (m.got == sizeof m.line - 1)
+			return hang_up();
+		m.line[m.got++] = c;
+	}
+	if (n < 0 && errno == EAGAIN)
+		return;
+	if (n != 1)
+		return hang_up();  // Gnomac isn't bridging this machine now
+	m.line[m.got] = 0;
+	m.got = 0;
+	char *said = strchr(m.line, ' ');
+	if (!said)
+		return hang_up();
+	*said++ = 0;
+	g_autofree char *want = proof("mac", m.line), *ours = proof("linux", m.line);
+	if (strcmp(said, want)) {  // of a nonce of ours, used once: nothing to learn from how long this takes
+		fprintf(stderr, "that is not this machine's Gnomac\n");
+		return hang_up();
+	}
+	if (dprintf(fd, "%s\n", ours) < 0)
+		return hang_up();
+	m.trusted = true;
+	pw_loop_destroy_source(loop(), m.io);
+	m.io = pw_loop_add_io(loop(), fd, SPA_IO_IN | SPA_IO_HUP | SPA_IO_ERR, false, on_data, NULL);
+	fprintf(stderr, "connected\n");
+	tell();
+}
+
 static void on_connected(void *d, int fd, uint32_t mask)
 {
 	int e = 0, on = 1;
 	socklen_t l = sizeof e;
+	uint64_t r[2];
 	getsockopt(fd, SOL_SOCKET, SO_ERROR, &e, &l);
-	if (e)
+	if (e || getrandom(r, sizeof r, 0) != sizeof r)
 		return hang_up();
 	setsockopt(fd, IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-	if (send(fd, m.token, strlen(m.token), MSG_NOSIGNAL) < 0)
+	snprintf(m.nonce, sizeof m.nonce, "%016lx%016lx", r[0], r[1]);
+	if (dprintf(fd, "%s %s %s\n", m.what, m.machine, m.nonce) < 0)
 		return hang_up();
 	pw_loop_destroy_source(loop(), m.io);
-	m.io = pw_loop_add_io(loop(), fd, SPA_IO_IN | SPA_IO_HUP | SPA_IO_ERR, false, on_data, NULL);
-	tell();
+	m.io = pw_loop_add_io(loop(), fd, SPA_IO_IN | SPA_IO_HUP | SPA_IO_ERR, false, on_answer, NULL);
 }
 
 static void dial(void *d, uint64_t n)
@@ -297,11 +347,32 @@ static void on_state(void *d, enum pw_stream_state old, enum pw_stream_state s, 
 	m.busy = false;
 	if (!on)
 		m.frame = NULL;
+	m.asked = false;
+	after(m.check, on ? 3 * SPA_NSEC_PER_SEC : 0);
 	if (!m.camera)
 		after(m.starved, on ? 200 * SPA_NSEC_PER_MSEC : 0);
 	fprintf(stderr, "%s, leads: %d, block %u, steps %lu, dropped %lu, starved %lu\n", on ? "in use" : "idle", pw_stream_is_driving(m.stream), quantum(), m.steps, m.dropped, m.starves);
 	tell();
 }
+
+// While an app uses the device, PipeWire must answer: hung, it would not say that the app has gone, and the Mac's
+// microphone or camera would stay on. This process ends then, and with it the connection.
+static void on_check(void *d, uint64_t n)
+{
+	if (!m.streaming)
+		return;
+	if (m.asked) {
+		fprintf(stderr, "the sound system gives no answer\n");
+		_exit(1);
+	}
+	m.asked = true;
+	pw_core_sync(pw_stream_get_core(m.stream), PW_ID_CORE, 0);
+	after(m.check, 3 * SPA_NSEC_PER_SEC);
+}
+
+static void on_answered(void *d, uint32_t id, int seq) { m.asked = false; }
+
+static const struct pw_core_events core_events = { PW_VERSION_CORE_EVENTS, .done = on_answered };
 
 static void on_param(void *d, uint32_t id, const struct spa_pod *p)
 {
@@ -347,7 +418,8 @@ int main(int argc, char **argv)
 {
 	if (argc != 4)
 		return fprintf(stderr, "usage: mac-media camera|mic <host> <port>\n"), 2;
-	m.camera = !strcmp(argv[1], "camera");
+	m.what = argv[1];
+	m.camera = !strcmp(m.what, "camera");
 	m.host = argv[2];
 	m.port = argv[3];
 	char path[512];
@@ -357,7 +429,8 @@ int main(int argc, char **argv)
 		return fprintf(stderr, "no token\n"), 1;
 	fclose(f);
 	m.token[strcspn(m.token, "\n")] = 0;
-	strcat(m.token, "\n");
+	gethostname(m.machine, sizeof m.machine - 1);
+	signal(SIGPIPE, SIG_IGN);
 
 	pw_init(NULL, NULL);
 	m.loop = pw_main_loop_new(NULL);
@@ -365,6 +438,7 @@ int main(int argc, char **argv)
 	pw_loop_add_signal(loop(), SIGINT, quit, NULL);
 	m.retry = pw_loop_add_timer(loop(), dial, NULL);
 	m.starved = pw_loop_add_timer(loop(), on_starved, NULL);
+	m.check = pw_loop_add_timer(loop(), on_check, NULL);
 
 	struct pw_properties *p = m.camera
 		? pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", PW_KEY_MEDIA_ROLE, "Camera", PW_KEY_NODE_NAME, "mac-camera",
@@ -387,6 +461,7 @@ int main(int argc, char **argv)
 	if (!m.stream || pw_stream_connect(m.stream, PW_DIRECTION_OUTPUT, PW_ID_ANY, PW_STREAM_FLAG_DRIVER | PW_STREAM_FLAG_MAP_BUFFERS |
 			(m.camera ? 0 : PW_STREAM_FLAG_RT_PROCESS), &fmt, 1) < 0)
 		return fprintf(stderr, "no sound system\n"), 1;
+	pw_core_add_listener(pw_stream_get_core(m.stream), &m.core, &core_events, NULL);
 	dial(NULL, 0);
 	pw_main_loop_run(m.loop);
 	pw_stream_destroy(m.stream);

@@ -2,8 +2,9 @@
 # The machine's part of e2e-camera.sh: the machine's own desktop, opened in a compositor without a screen (sway) where OrbStack's
 # window would be; in it Chrome, started from its launcher, on a page that opens the camera and the microphone. Gnomac's place is taken by
 # feed(): three colours in turn and a 440 Hz tone, nothing of the Mac's.
-import atexit, http.server, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
+import atexit, http.server, json, math, os, queue, re, shlex, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from fakemac import BLUE, GREEN, RED, FakeMac, frame, picture  # noqa: E402
 
 UID, HOME = os.getuid(), os.path.expanduser('~')
 RUN = f'/run/user/{UID}'
@@ -189,31 +190,30 @@ def launch(entry, page='/cam?both'):
         subprocess.Popen(['gio', 'launch', entry, SITE + page], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
 
 
+def tone():
+    return b''.join(int(12000 * math.sin(2 * math.pi * 440 * i / 48000)).to_bytes(2, 'little', signed=True) for i in range(4800))
+
+
 class Feed:
     """Gnomac's place: made-up picture and sound, and what the machine says about being used."""
     def __init__(self):
         self.stop, self.told = False, []
-        tok = open(f'{HOME}/.config/gnomac/bridge.token').read().strip().encode()
-        jpg = [subprocess.run(['gst-launch-1.0', '-q', 'videotestsrc', f'pattern={c}', 'num-buffers=1', '!', 'video/x-raw,width=1280,height=720', '!', 'jpegenc', '!', 'fdsink'],
-                              capture_output=True).stdout for c in ('red', 'green', 'blue')]
-        tone = b''.join(int(12000 * math.sin(2 * math.pi * 440 * i / 48000)).to_bytes(2, 'little', signed=True) for i in range(4800))
-        for port, what, every in (5600, lambda n: jpg[n // 20 % 3], .033), (5601, lambda n: tone, .1):
-            s = socket.create_connection(('127.0.0.1', port), 5)
-            s.sendall(tok + b'\n')
-            assert s.recv(3) == b'ok\n'
-            s.settimeout(None)
-            threading.Thread(target=self.send, args=(s, what, every), daemon=True).start()
-            if port == 5600:
-                threading.Thread(target=self.listen, args=(s,), daemon=True).start()
+        jobs = {'camera': ([frame(picture(c)) for c in (RED, GREEN, BLUE)], .033), 'mic': ([frame(tone())], .1)}
 
-    def send(self, s, what, every):
-        n, t = 0, time.time()
-        try:
+        def handle(what, c):
+            if what == 'camera':
+                threading.Thread(target=self.listen, args=(c,), daemon=True).start()
+            data, every = jobs[what]
+            n, t = 0, time.time()
             while not self.stop:
-                s.sendall(what(n)); n += 1
+                c.sendall(data[n // 20 % len(data)])
+                n += 1
                 time.sleep(max(0, t + n * every - time.time()))
-        except OSError:  # the service was stopped
-            pass
+        self.mac = FakeMac(handle)
+
+    def close(self):
+        self.stop = True
+        self.mac.close()
 
     def listen(self, s):
         try:
@@ -318,7 +318,7 @@ def main():
     # 3. no: nothing arrives, and Mac Camera off and on makes the desktop ask again
     def again(what):
         nonlocal feed
-        feed.stop = True
+        feed.close()
         gnomac('off')
         gnomac('on')
         time.sleep(3)
@@ -335,11 +335,11 @@ def main():
         key('1')
     g = seen(hear('result', 8))
     check('denied: the page gets no camera', g['error'] not in (None, 'the page said nothing') and answer() == 'no', [g, answer()])
-    feed.stop = True
+    feed.close()
     feed = Feed()  # as when Gnomac starts, or the Mac wakes up
     time.sleep(1)
     kept = [answer()]
-    feed.stop = True
+    feed.close()
     sh('systemctl --user restart mac-camera')
     time.sleep(3)
     feed = Feed()

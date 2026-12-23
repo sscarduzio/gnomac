@@ -2,10 +2,11 @@
 # The machine's part of e2e-bridges.sh: the camera's and the microphone's services through what happens to them in a day: apps come and go,
 # the Mac reconnects, the sound system restarts or hangs, the desktop opens after Gnomac connected. Gnomac's place is taken by Mac(): a made-up
 # picture and tone, sent only while a service says it is in use, as Gnomac does. Nothing of the Mac's.
-import array, atexit, importlib.util, math, os, re, signal, socket, subprocess, threading, time
+import array, atexit, importlib.util, math, os, re, subprocess, threading, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('camera', f'{HERE}/e2e-camera.py')
 cam = importlib.util.module_from_spec(spec); spec.loader.exec_module(cam)
+from fakemac import WHITE, FakeMac, frame, picture  # noqa: E402 (its folder is known since e2e-camera.py)
 sh, UID = cam.sh, cam.UID
 for v in [v for v in os.environ if v.startswith(('PIPEWIRE_', 'PULSE_'))]:
     del os.environ[v]  # an `orb` shell's lead to OrbStack's sound, and so to the Mac's real microphone
@@ -18,31 +19,23 @@ def sine(hertz, seconds):
 
 
 class Mac:
-    """Gnomac's end of one bridge: connects again a second after it was hung up on."""
-    def __init__(self, port):
-        self.port, self.told, self.stop, self.sock, self.hertz, self.wait, self.mute = port, [], False, None, 440, 0, False
-        self.jpg = subprocess.run('gst-launch-1.0 -q videotestsrc pattern=white num-buffers=1 ! video/x-raw,width=1280,height=720 ! jpegenc ! fdsink', shell=True, capture_output=True).stdout
-        threading.Thread(target=self.run, daemon=True).start()
+    """Gnomac's end of one bridge."""
+    def __init__(self, what):
+        self.what, self.told, self.sock, self.hertz, self.wait, self.mute = what, [], None, 440, 0, False
+        self.white = frame(picture(WHITE))
 
     def on(self):
         return bool(self.told) and self.told[-1][1] == '1'
 
-    def run(self):
-        while not self.stop:
-            try:
-                s = socket.create_connection(('127.0.0.1', self.port), 5)
-                s.sendall(open(f'{cam.HOME}/.config/gnomac/bridge.token').read().strip().encode() + b'\n')
-                s.settimeout(20)
-                if s.recv(3) != b'ok\n':
-                    raise OSError
-                s.settimeout(None); self.sock = s
-                threading.Thread(target=self.send, args=(s,), daemon=True).start()
-                while (d := s.recv(1)):
-                    self.told.append((time.time(), d.decode()))
-            except OSError:
-                pass
-            self.sock = None; self.told.append((time.time(), '-'))  # the device goes off with the connection
-            time.sleep(1)
+    def run(self, s):
+        self.sock = s
+        threading.Thread(target=self.send, args=(s,), daemon=True).start()
+        try:
+            while (d := s.recv(1)):
+                self.told.append((time.time(), d.decode()))
+        except OSError:
+            pass
+        self.sock = None; self.told.append((time.time(), '-'))  # the device goes off with the connection
 
     def send(self, s):
         try:
@@ -51,10 +44,10 @@ class Mac:
                     time.sleep(.005); continue
                 t = time.time(); n, tone = 0, sine(self.hertz, 1)
                 while self.sock is s and self.on():
-                    if self.port == 5600:
-                        s.sendall(self.jpg); every = 1 / 30
+                    if self.what == 'camera':
+                        s.sendall(self.white); every = 1 / 30
                     else:
-                        s.sendall(bytes(1920) if self.mute else tone[n % 50 * 1920:n % 50 * 1920 + 1920]); every = .02
+                        s.sendall(frame(bytes(1920) if self.mute else tone[n % 50 * 1920:n % 50 * 1920 + 1920])); every = .02
                     n += 1
                     if self.wait:  # the network, or the Mac, pauses; then everything comes at once
                         time.sleep(self.wait); self.wait = 0
@@ -78,13 +71,13 @@ class Mac:
             self.sock.shutdown(2)
 
 
-APP = {5600: 'gst-launch-1.0 -q pipewiresrc target-object=mac-camera ! videoconvert ! fakesink sync=false',
-       5601: 'pw-record --target mac-mic --rate 48000 --channels 1 --format s16 --latency 20ms --raw -'}
-NAME = {5600: ('camera', 'mac-camera'), 5601: ('microphone', 'mac-mic')}
+APP = {'camera': 'gst-launch-1.0 -q pipewiresrc target-object=mac-camera ! videoconvert ! fakesink sync=false',
+       'mic': 'pw-record --target mac-mic --rate 48000 --channels 1 --format s16 --latency 20ms --raw -'}
+NAME = {'camera': ('camera', 'mac-camera'), 'mic': ('microphone', 'mac-mic')}
 
 
-def app(port, out=subprocess.DEVNULL):
-    return subprocess.Popen(['bash', '-c', 'exec ' + APP[port]], stdout=out, stderr=subprocess.DEVNULL)
+def app(what, out=subprocess.DEVNULL):
+    return subprocess.Popen(['bash', '-c', 'exec ' + APP[what]], stdout=out, stderr=subprocess.DEVNULL)
 
 
 def end(p):
@@ -131,7 +124,7 @@ def limit(ms, most):
 
 
 def bridge(mac):
-    port, (what, name) = mac.port, NAME[mac.port]
+    port, (what, name) = mac.what, NAME[mac.what]
     # apps come and go
     t = time.time(); a = app(port); on = mac.ms(t, '1', 5)
     cam.check(f'{what}: an app opens it, and the Mac is told', limit(on, 1500), on)
@@ -139,12 +132,6 @@ def bridge(mac):
     cam.check(f'{what}: one of two apps closes: it stays on', mac.on(), mac.told[-3:])
     t = time.time(); end(b); off = mac.ms(t, '0', 5)
     cam.check(f'{what}: the last one closes: off', limit(off, 1000), off)
-    # what the service watches with is killed
-    a = app(port); time.sleep(2); w = sh(f"pgrep -P {main_pid(name)} -f 'pw-link -m'")
-    if w:
-        os.kill(int(w.split()[0]), signal.SIGKILL); time.sleep(.5)
-    t = time.time(); end(a); lost = mac.ms(t, '0', 5)
-    cam.check(f'{what}: off also after its watcher was killed', limit(lost, 2500), lost)
     # the Mac reconnects
     a = app(port); time.sleep(2); t = time.time(); mac.drop(); again = mac.ms(t + .5, '1', 8)
     cam.check(f'{what}: the Mac reconnects while an app uses it: on again', limit(again, 3000), again)
@@ -154,12 +141,12 @@ def bridge(mac):
     cam.check(f'{what}: reconnecting leaves no threads behind', threads(name) <= before, [before, threads(name)])
     u = cpu(name); time.sleep(20); idle = (cpu(name) - u) / 20 / 1e4
     cam.check(f'{what}: idle, it costs under 0.3% of a core', idle < .3, f'{idle:.2f}%')
-    print(f'  {what}: on after {on} ms, off after {off} ms, {lost} ms without its watcher, {again} ms after a reconnect; idle {idle:.2f}% of a core')
+    print(f'  {what}: on after {on} ms, off after {off} ms, {again} ms after a reconnect; idle {idle:.2f}% of a core')
 
 
 def outages(mac):
     """With the desktop closed: the sound system hangs, then dies."""
-    port, (what, _) = mac.port, NAME[mac.port]
+    port, (what, _) = mac.what, NAME[mac.what]
     a = app(port); time.sleep(3); on = mac.on(); t = time.time(); pw('STOP'); hung = mac.ms(t, 'off', 14); pw('CONT'); end(a)
     cam.check(f'{what}: the sound system hangs: it does not stay on', on and limit(hung, 9000), [on, hung])
     both(14); time.sleep(3)
@@ -180,7 +167,7 @@ def tone(d):
 
 def record(mac, seconds, wait=0):
     """What an app hears; `wait`: the Mac stalls for so long in the middle."""
-    p, got, t = app(5601, subprocess.PIPE), bytearray(), time.time()
+    p, got, t = app('mic', subprocess.PIPE), bytearray(), time.time()
     os.set_blocking(p.stdout.fileno(), False)
     while time.time() < t + seconds:
         got += p.stdout.read() or b''
@@ -193,7 +180,7 @@ def record(mac, seconds, wait=0):
 
 def delays(mac):
     """How late an app hears the Mac, in ms: before and 2 s after the Mac stalled for 0.4 s."""
-    p = app(5601, subprocess.PIPE); os.set_blocking(p.stdout.fileno(), False); time.sleep(2)
+    p = app('mic', subprocess.PIPE); os.set_blocking(p.stdout.fileno(), False); time.sleep(2)
 
     def once():
         p.stdout.read(); mac.mute, t, last, ms = True, time.time(), array.array('h'), None
@@ -213,7 +200,7 @@ def sound(mac):
     a = record(mac, 3)[RATE:2 * RATE]
     cam.check('microphone: the sound arrives', 430 < tone(a) < 450 and rms(a) > 4000, [tone(a), rms(a)])
     first, second = delays(mac)
-    cam.check('microphone: its delay recovers after the Mac stalled', limit(first, 250) and limit(second, 250), [first, second])
+    cam.check('microphone: its delay recovers after the Mac stalled', limit(first, 80) and limit(second, 80), [first, second])
     heard = []  # three tries: PipeWire alone, fed from a file, also has a gap of some 40 ms now and then; what a stall breaks stays broken
     while len(heard) < 3 and not (heard and 430 < heard[-1][0] < 450 and heard[-1][1] > 4000):
         b = record(mac, 5, wait=.4)[3 * RATE + RATE // 2:4 * RATE + RATE // 2]; heard.append([tone(b), round(rms(b))])
@@ -242,7 +229,8 @@ def main():
     atexit.register(cam.screen_off)
     # Gnomac runs and has connected; then the desktop opens
     sh('systemctl --user reset-failed mac-camera mac-mic; systemctl --user restart mac-camera mac-mic')
-    macs = [Mac(5600), Mac(5601)]
+    macs = [Mac('camera'), Mac('mic')]
+    FakeMac(lambda what, c: macs[what == 'mic'].run(c))
     t = both(14); cam.check('both devices are there with the desktop closed', t is not None)
     for how in 'opens', 'opens again':
         got = []; w = threading.Thread(target=since_shell, args=(got,), daemon=True); w.start()
@@ -256,7 +244,7 @@ def main():
             for m in macs:
                 bridge(m)
             sound(macs[1])
-        apps = [app(m.port) for m in macs]; time.sleep(3); on = [m.on() for m in macs]
+        apps = [app(m.what) for m in macs]; time.sleep(3); on = [m.on() for m in macs]
         if how == 'opens again':
             cam.check('and both work', all(on), on)
         t = time.time(); sh('systemctl --user stop gnomac-session'); [end(a) for a in apps]

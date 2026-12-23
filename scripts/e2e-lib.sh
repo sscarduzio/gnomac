@@ -32,7 +32,7 @@ camera() { # The switch is Gnomac's own (no app runs with these settings, so the
   kill $w; wait $w 2>/dev/null; GNOMAC_MACHINE=$1 "$BIN" set camera off
 }
 # shellcheck disable=SC2034
-BRIDGE_CHECKS=30
+BRIDGE_CHECKS=28
 bridges() { # machine, its desktop closed: the services behind the camera and the microphone (e2e-bridges.py)
   $ORB run -m "$1" bash -c 'rpm -q sway >/dev/null || sudo -n dnf install -yq sway >/dev/null 2>&1; timeout 500 python3 "$0/scripts/e2e-bridges.py"' "$PWD"
 }
