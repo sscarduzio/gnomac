@@ -47,6 +47,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "mdk/0003-mdk-gnomac-menu-and-opaque-title-bar.patch",
     "mdk/0004-mdk-offer-only-mime-types-gdk-can-serve.patch",
     "mdk/0005-mdk-pass-on-finger-scrolling.patch",
+    "mdk/0006-mdk-keep-the-next-frame-request.patch",
     "gnome-ext/gnomac@gnomac/extension.js",
     "gnome-ext/gnomac@gnomac/metadata.json",
     "units/gnomac-session.service",

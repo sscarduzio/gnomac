@@ -1,0 +1,24 @@
+mdk: don't lose the shell's request for its next frame
+
+The viewer asks for a frame and waits. When the shell asked for the next one before that frame had arrived, the arriving frame cleared the
+request as well, and neither side did anything any more: GNOME stood still until its window changed its size. Seen once in about 5000 frames.
+
+--- a/mdk/mdk-stream.c
++++ b/mdk/mdk-stream.c
+@@ -945,7 +945,6 @@
+   read_cursor_metadata (stream, spa_buffer);
+ 
+   stream->frame_sequence++;
+-  stream->process_requested = FALSE;
+ 
+   if (hold_buffer)
+     {
+@@ -1068,6 +1067,8 @@
+ 
+   if (active_buffer)
+     pw_stream_queue_buffer (stream->pipewire_stream, active_buffer);
++  /* Not once the frame is here: what the compositor asks for in between is for the next one */
++  stream->process_requested = FALSE;
+   pw_stream_trigger_process (stream->pipewire_stream);
+ 
+   mdk_pipewire_push_main_context (pipewire, stream->main_context);
