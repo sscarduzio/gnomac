@@ -18,6 +18,10 @@ case "hold": // everything on the clipboard, until stdin closes
   _ = FileHandle.standardInput.readDataToEndOfFile()
   b.clearContents()
   b.writeObjects(kept.map { ds in let i = NSPasteboardItem(); ds.forEach { i.setData($0.1, forType: $0.0) }; return i })
+case "finder": // a Mac app comes to the front, as when someone copies there
+  let f = NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first!
+  for _ in 0..<20 { f.activate(); RunLoop.current.run(until: Date() + 0.25); if NSWorkspace.shared.frontmostApplication == f { exit(0) } }
+  exit(1)
 case "set": b.clearContents(); b.setData(FileHandle.standardInput.readDataToEndOfFile(), forType: .string)
 default: print(b.string(forType: .string) ?? "<empty>")
 }
@@ -38,7 +42,9 @@ ingnome() { $ORB run -m "$M" bash -c 'export XDG_RUNTIME_DIR=/run/user/$(id -u)
   export WAYLAND_DISPLAY=gnome-wl; '"$1"; }
 mac_is() { [ "$("$T/pb" get)" = "$1" ]; }
 gnome_is() { [ "$(ingnome 'timeout 5 wl-paste -n')" = "$1" ]; }
-printf 'Mac to GNOME: größe 漢字' | "$T/pb" set
+# Copied in a Mac app, then over to GNOME. Not with GNOME in front: if the Mac's clipboard was empty when its window opened, OrbStack passes
+# on nothing until the next switch to it (2.3.0, also with Gnomac 0.2.1)
+"$T/pb" finder; sleep 1; printf 'Mac to GNOME: größe 漢字' | "$T/pb" set; "$BIN" open
 ok "clipboard: Mac -> GNOME, Unicode" within 8 gnome_is 'Mac to GNOME: größe 漢字'
 ingnome 'printf "GNOME to Mac: größe 漢字" | timeout 8 wl-copy >/dev/null 2>&1'   # offers UTF8_STRING first: once emptied the Mac's
 ok "clipboard: GNOME -> Mac, Unicode (wl-copy doesn't empty the Mac's clipboard)" within 8 mac_is 'GNOME to Mac: größe 漢字'
