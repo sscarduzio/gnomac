@@ -73,7 +73,7 @@ class Mac:
 
 
 APP = {'camera': 'gst-launch-1.0 -q pipewiresrc target-object=mac-camera ! videoconvert ! fakesink sync=false',
-       'mic': 'pw-record --target mac-mic --rate 48000 --channels 1 --format s16 --latency 20ms --raw -'}
+       'mic': 'stdbuf -o0 pw-record --target mac-mic --rate 48000 --channels 1 --format s16 --latency 20ms --raw -'}  # unbuffered: else sound comes in lumps of 43 ms
 NAME = {'camera': ('camera', 'mac-camera'), 'mic': ('microphone', 'mac-mic')}
 
 
