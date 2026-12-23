@@ -10,6 +10,8 @@ FAILS=0
 r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; FAILS=$((FAILS + 1)); fi; }
 DESK=$(cat ~/.config/gnomac/desktop)  # gnome | kde, written by setup
 r "setup marked the machine's desktop" "[ '$DESK' = gnome ] || [ '$DESK' = kde ]" "${DESK:-nothing}"
+# shellcheck disable=SC1091
+. "$GNOMAC_REPO/scripts/e2e-verify-screen.sh"
 SH=$(pgrep -xu "$(id -u)" "$([ "$DESK" = kde ] && echo plasmashell || echo gnome-shell)" | head -1)
 echo "desktop: $DESK, shell pid: ${SH:-none}"
 r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
@@ -70,18 +72,10 @@ r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET
 r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
 r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
 if [ "$DESK" = gnome ]; then
-gn() { DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session "$@"; }
-ov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Get org.gnome.Shell OverviewActive; }
-setov() { gn -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive "<$1>" >/dev/null; for _ in 1 2 3 4 5 6; do sleep 1; [[ $(ov) == *"$1"* ]] && break; done; }
 idle() { gn -d org.gnome.Mutter.IdleMonitor -o /org/gnome/Mutter/IdleMonitor/Core -m org.gnome.Mutter.IdleMonitor.GetIdletime | grep -oE '[0-9]+' | tail -1; }
-bridge_key() { bash "$GNOMAC_REPO/scripts/bridge-key.sh" "$@"; }
 sleep 3; bridge_key; I1=$(idle); bridge_key 56; I2=$(idle)
 r "keys: a key sent through the bridge reaches GNOME" "[ '${I1:-0}' -ge 3000 ] && [ '${I2:-99999}' -lt 2000 ]" "GNOME's idle time $I1 ms (connected, no key) -> $I2 ms (key)"
-# The overview only opens and closes while frames are drawn: not while the Mac's screen sleeps
-setov false; O0=$(ov); setov true; O1=$(ov); setov false
-if [ "$O0" != "$O1" ]; then
-  O1=$(ov); bridge_key 56; sleep 1; O2=$(ov); r "keys: Option toggles the overview" "[ '$O1' != '$O2' ]" "OverviewActive $O1 -> $O2"
-else echo "SKIP keys: Option toggles the overview: GNOME draws no frames (is the Mac's screen asleep?) [1 checks]"; fi
+overview
 r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
 fi
 if [ "$DESK" = gnome ]; then

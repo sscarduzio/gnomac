@@ -4,7 +4,6 @@
 # stop the machine).
 XDG_RUNTIME_DIR=/run/user/$(id -u); DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 export XDG_RUNTIME_DIR DBUS_SESSION_BUS_ADDRESS
-KW() { WAYLAND_DISPLAY=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p') XDG_CURRENT_DESKTOP=KDE "$@"; }
 SUP=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation 2>&1)
 GL=$(sed -n 's/^OpenGL renderer string: //p' <<<"$SUP")
 r "kwin: composites on the GPU" "grep -q 'Venus' <<<\"\$GL\"" "$GL"
@@ -44,35 +43,17 @@ r "prefs: large text" "kreadconfig6 --group General --key font | grep -q 'Sans,1
 LAY=$(layout); r "prefs: keyboard layout de(mac), live" "grep -q '\"de\"' <<<\"\$LAY\"" "$LAY"
 
 # --- keys through the bridge ---
-keys() { bash "$GNOMAC_REPO/scripts/bridge-key.sh" "$@"; }
 type_test() { # keys... -> what a focused terminal received
   rm -f /tmp/og-typed; KW konsole --separate --hide-menubar -e bash -c 'read -r l; echo "$l" > /tmp/og-typed' >/dev/null 2>&1 &
-  sleep 4; keys "$@" 28; sleep 1; cat /tmp/og-typed 2>/dev/null; kill %% 2>/dev/null; wait 2>/dev/null
+  sleep 4; bridge_key "$@" 28; sleep 1; cat /tmp/og-typed 2>/dev/null; kill %% 2>/dev/null; wait 2>/dev/null
 }
 T=$(type_test 21 35 42+30); r "keys: typed through the bridge, German layout" "[ \"\$T\" = zhA ]" "KEY_Y KEY_H Shift+KEY_A -> '$T'"
 prefs 0 0 us+mac >/dev/null 2>&1; sleep 2
 T=$(type_test 21 35 42+30); r "keys: same keys after switching to US, live" "[ \"\$T\" = yhA ]" "-> '$T'"
 SCHEME=$(timeout 10 busctl --user call org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop org.freedesktop.portal.Settings ReadOne ss org.freedesktop.appearance color-scheme 2>&1)
 r "prefs: back to light and normal text" "[ \"\$SCHEME\" != 'v u 1' ] && kreadconfig6 --group General --key font | grep -q 'Sans,10,'" "$SCHEME"
-shots() { KW timeout 15 spectacle -b -n -f -o "$1" 2>/dev/null; }
-# the launcher covers the lower left: that part of the picture changes, the upper right doesn't
-opens_launcher() { shots /tmp/og-a.png; keys "$1"; sleep 2; shots /tmp/og-b.png; keys 1; sleep 1
-  python3 - <<'PY'
-import gi; gi.require_version('GdkPixbuf', '2.0')
-from gi.repository import GdkPixbuf
-a, b = (GdkPixbuf.Pixbuf.new_from_file(f'/tmp/og-{x}.png') for x in 'ab')
-def diff(x0, y0):
-    w, h, n, r = a.get_width(), a.get_height(), a.get_n_channels(), a.get_rowstride(); p, q = a.get_pixels(), b.get_pixels()
-    pts = [int(y0 * h + j * h * .02) * r + int(x0 * w + i * w * .02) * n for i in range(10) for j in range(10)]
-    return sum(abs(p[k] - q[k]) > 12 for k in pts)
-print(diff(.05, .5), diff(.75, .1)); raise SystemExit(not (diff(.05, .5) > 60 and diff(.75, .1) < 10))
-PY
-}
-if [ -n "${LOCKED:-}" ]; then echo "SKIP keys: Option and Cmd open the launcher: the Mac's screen is locked, Plasma draws nothing [2 checks]"; else
-sleep 1; r "keys: a tap of Option opens the launcher" "opens_launcher 56" "KEY_LEFTALT"
-r "keys: a tap of Cmd (Super) opens the launcher" "opens_launcher 125" "KEY_LEFTMETA"
-fi
-pkill -xu "$(id -u)" dolphin; sleep 1; keys 125+18; sleep 4
+launcher
+pkill -xu "$(id -u)" dolphin; sleep 1; bridge_key 125+18; sleep 4
 r "keys: Super+E opens Dolphin" "pgrep -xu $(id -u) dolphin" "dolphin pid $(pgrep -xu "$(id -u)" dolphin | head -1)"
 pkill -xu "$(id -u)" dolphin
 r "clipboard: wl-copy / wl-paste inside Plasma" "KW wl-copy gnomac-clip && [ \"\$(KW timeout 5 wl-paste -n)\" = gnomac-clip ]" "round trip"
@@ -124,16 +105,9 @@ sleep 7; FPID=$(pgrep -u "$(id -u)" -f '(^|/)gnome-text-editor' | while read -r 
 r "flatpak: an app renders with the Venus driver" "[ -n '$FPID' ]" "$FP pid ${FPID:-none}"
 flatpak kill $APP 2>/dev/null
 if rpm -q google-chrome-stable >/dev/null; then
-  KW google-chrome-stable --user-data-dir=/tmp/og-chrome --no-first-run --no-default-browser-check --remote-debugging-port=9333 about:blank >/tmp/og-chrome.log 2>&1 &
-  for _ in $(seq 20); do curl -s http://127.0.0.1:9333/json/version >/dev/null && break; sleep 1; done; sleep 3
+  chrome_on
   CG=$(pgrep -u "$(id -u)" -f 'type=gpu-process.*' | while read -r p; do grep -q libvulkan_virtio "/proc/$p/maps" 2>/dev/null && echo "$p"; done | head -1)
   r "chrome: opens, GPU process on Venus, no keyring dialog" "curl -s http://127.0.0.1:9333/json/version | grep -q Chrome && [ -n '$CG' ] && ! pgrep -xu $(id -u) 'gcr-prompter|kwalletd6|ksecretd'" "$(curl -s http://127.0.0.1:9333/json/version | sed -n 's/.*"Browser": "\(.*\)".*/\1/p') gpu pid ${CG:-none}"
-  # animation rate inside Plasma against the Mac display's rate (a sleeping screen shows no frames: this then fails)
-  echo '<body style="margin:0"><canvas id=c width=900 height=600></canvas><script>let n=0,t0=0,x=c.getContext("2d");function f(t){t0=t0||t;n++;x.fillStyle="hsl("+n+",80%,50%)";x.fillRect(0,0,900,600);t-t0<4000?requestAnimationFrame(f):document.title="FPS "+Math.round(1000*(n-1)/(t-t0))}setTimeout(()=>requestAnimationFrame(f),1000)</script>' > /tmp/og-raf.html
-  curl -s -X PUT 'http://127.0.0.1:9333/json/new?file:///tmp/og-raf.html' >/dev/null
-  for _ in $(seq 15); do sleep 1; FPS=$(curl -s http://127.0.0.1:9333/json/list | sed -n 's/.*"title": "FPS \([0-9]*\)".*/\1/p' | head -1); [ -n "$FPS" ] && break; done
-  HZ=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation | sed -n 's/^Refresh Rate: //p' | head -1); HZ=$(( ${HZ:-60000} / 1000 ))
-  if [ -n "${LOCKED:-}" ]; then echo "SKIP smooth: apps animate at the display's full rate: the Mac's screen is locked, Plasma draws nothing [1 checks]"
-  else r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display"; fi
-  pkill -u "$(id -u)" -f 'user-data-dir=/tmp/og-chrome'; sleep 1; rm -rf /tmp/og-chrome
+  smooth
+  chrome_off
 else echo "SKIP chrome: not installed (extra) [0 checks]"; fi

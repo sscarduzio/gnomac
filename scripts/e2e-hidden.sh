@@ -1,10 +1,21 @@
 #!/bin/bash
 # With the user: Plasma while its window can't be seen (guest/kde/hidden.c). It says what to do, one line at a time; meanwhile it writes down each
 # second how many frames an app in Plasma gets and how much OrbStack's graphics helper holds. Needs an unlocked Mac and a KDE test machine.
-#   scripts/e2e-hidden.sh <machine>
+# No key to press here: it sees each step in the frames.
+#   scripts/e2e-hidden.sh <machine>     (ONE_SPACE=1: the Mac has no second Space)
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
+# "<longest stretch hidden, s> <s shown since> <graphics memory at its lowest, highest, MB> <1: too much>" since second $1. Hidden: under 5 frames
+# a second, as OrbStack still asks for one or two. Memory counts from the stretch's third second: a new size takes some of its own
+judge() {
+  awk -v a="$1" '
+    NR == FNR { if ($1 < a) next; if ($2 < 5) { if (++run > best) { best = run; end = $1 } } else run = 0; back = $2 > 25 ? back + 1 : 0; next }
+    $1 >= a && /TOO MUCH/ { much = 1; next }
+    $1 > end - best + 2 && $1 <= end { if (!low || $2 < low) low = $2; if ($2 > high) high = $2 }
+    END { print best + 0, back + 0, low + 0, high + 0, much + 0 }' "$2" "$3"
+}
+[ "${1:-}" != --judge ] || { judge "$2" "$3" "$4"; exit; }  # scripts/test_hidden.sh
 M=$1; [[ $M == *e2e* ]] || { echo "'$M' is not a test machine: use a name with e2e in it" >&2; exit 1; }
 export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=kde
 T=$(mktemp -d); LOG=$T/frames MEM=$T/memory
@@ -20,29 +31,28 @@ while sleep 1; do
   [ "${m:-0}" -lt 12000 ] || { echo "$(date +%s) TOO MUCH"; guest 'systemctl --user stop gnomac-session'; break; }
 done > "$MEM" & W=$!
 
-# what to do, and what must have happened: at least $2 s without frames, no growth meanwhile, and frames again before Return
+# what to do; it goes on by itself once the window was hidden for $2 s and has been moving again for 5
 step() {
-  local name=$1 want=$2 from to; shift 2
-  from=$(date +%s)
-  printf '\n>>> %s\n    Then come back here with Cmd+Tab, without the mouse over the Plasma window, wait 5 seconds and press Return. ' "$*"; read -r _
-  to=$(date +%s)
-  awk -v a="$from" -v b="$to" -v want="$want" -v name="$name" '
-    NR == FNR { if ($1 >= a && $1 <= b) { if ($2 == 0) still++; if ($1 > b - 5) { last += $2; k++ } } next }
-    $1 >= a && $1 <= b { if (!low || $2 < low) low = $2; if ($2 > high) high = $2 }
-    /TOO MUCH/ { much = 1 }
-    END {
-      fps = k ? last / k : 0; grew = high - low; got = still " s without a frame, " int(fps) " a second at the end, graphics memory " low " to " high " MB"
-      print ((still >= want && fps > 25 && grew < 400 && !much) ? "PASS " : "FAIL ") "hidden: " name ": " got
-    }' "$LOG" "$MEM" | tee -a "$OUT/$M-hidden.txt"
+  local name=$1 want=$2 from best=0 back=0 low=0 high=0 much=0; shift 2
+  from=$(date +%s); printf '\n>>> %s\n' "$*"
+  while [ $(($(date +%s) - from)) -lt 300 ] && [ "$much" = 0 ]; do
+    sleep 1; read -r best back low high much <<<"$(judge "$from" "$LOG" "$MEM")"
+    [ "$best" -lt "$want" ] || [ "$back" -lt 5 ] || break
+  done
+  ok "hidden: $name: $best s hidden, then moving again for $back s, graphics memory $low to $high MB meanwhile" \
+    test "$best" -ge "$want" -a "$back" -ge 5 -a $((high - low)) -lt 400 -a "$much" = 0 | tee -a "$OUT/$M-hidden.txt"
 }
 : > "$OUT/$M-hidden.txt"
 echo "The window named '$M' is the test's. Leave your own alone."
-step 'locked' 40 'Lock the Mac (Ctrl+Cmd+Q), wait a minute, unlock it.'
+step 'locked' 40 'Lock the Mac, wait a minute, unlock it.'
 step 'covered' 40 "Cover the test window completely with another one for a minute, then uncover it."
 step 'minimized' 40 'Minimize the test window (yellow button) for a minute, then open it again from the Dock.'
-step 'another Space' 40 'Switch to another Space (Ctrl+Right) for a minute, then back.'
+if [ -n "${ONE_SPACE:-}" ]; then skip 1 'hidden: another Space: this Mac has only one' | tee -a "$OUT/$M-hidden.txt"
+else step 'another Space' 40 'Switch to another Space (Ctrl+Right) for a minute, then back.'; fi
 step 'resized while covered' 5 'Cover it halfway, change its size, cover it completely for 20 seconds, then uncover it.'
-printf '\n>>> Last one: minimize the test window and press Return. '; read -r _
+printf '\n>>> Last one: minimize the test window and leave it there.\n'; from=$(date +%s)
+for _ in $(seq 300); do sleep 1; read -r best _ <<<"$(judge "$from" "$LOG" "$MEM")"; [ "$best" -lt 5 ] || break; done
+ok 'hidden: minimized for the last check' test "$best" -ge 5 | tee -a "$OUT/$M-hidden.txt"
 t=$(date +%s); "$BIN" close; s=$(($(date +%s) - t))
 { if [ $s -le 8 ]; then echo "PASS hidden: closing while hidden: $s s"; else echo "FAIL hidden: closing while hidden took $s s"; fi; } | tee -a "$OUT/$M-hidden.txt"
-finish "$OUT/$M-hidden.txt" 6
+finish "$OUT/$M-hidden.txt" 7
