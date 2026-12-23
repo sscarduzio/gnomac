@@ -58,30 +58,48 @@ guest 'sudo -n dnf remove -yq claude-code chatgpt; rm -rf ~/.local/bin/{codex,om
 is "Gnomac sees it" "" "$(apps)"
 "$BIN" setup >/dev/null; is "and setup doesn't bring them back" "" "$(apps)"
 for a in $CLIS; do ok "$a stays away" gone "$a"; done
-echo "== 8. several with one click (the page's own boxes and button, without a window), one failing in the middle"
+echo "== 8. the Apps page (its own boxes and buttons, without a window): install and remove with one click, one failing in the middle"
 page() { GNOMAC_PAGE=1 GNOMAC_PICTURE=$OUT/shots/$M-$1.png GNOMAC_CLICK=$2 "$BIN" 2>&1; }
 line() { grep "^\[.\] $1:" <<<"$text"; }
-"$BIN" remove chrome claude >/dev/null
-guest 'printf "#!/bin/sh\necho mine 9.9\n" > ~/.local/bin/codex; chmod +x ~/.local/bin/codex'
-text=$(page before say)
-ok "nothing selected: the button is off" grep -q '^\[Install\] off' <<<"$text"
-page run "whatsapp,claude,codex,omp,opencodeapp,say,install,2,say,$OUT/shots/$M-running.png,wait,say,$OUT/shots/$M-failed.png,20,install,wait,say" > "$OUT/$M-page.txt" & p=$!
-within 900 grep -q "Codex failed" "$OUT/$M-page.txt"; is "the others are installed" "chrome whatsapp claude omp opencodeapp" "$(apps)"
+has() { grep -q "^apps:.*\b$1\b" <<<"$("$BIN" status)"; }
+"$BIN" remove chrome >/dev/null; guest 'printf "#!/bin/sh\necho mine 9.9\n" > ~/.local/bin/codex; chmod +x ~/.local/bin/codex'
+marks=whatsapp,claude,codex,omp,opencodeapp,t3code
+text=$(page undo "say,$marks,say,undo,say")
+is "the button says what it does, and is off when that is nothing" "[Install] off [Install 6, Remove 1] [Install] off" "$(grep -oE '^\[(Install|Remove)[^]]*\]( off)?' <<<"$text" | xargs)"
+ok "WhatsApp's box ticks Chrome's" grep -q '^\[x\] chrome: Will Install' <<<"$text"
+is "Undo goes back to what is installed" "[x] t3code: Installed [ ] claude: " "$(for a in t3code claude; do line $a | tail -1 | cut -d'|' -f1; done | xargs) "
+text=$(page cancel "$marks,no,install,say")
+ok "a cancelled question changes nothing, and keeps the marks" eval 'grep -q "^? Remove from Linux?" <<<"$text" && grep -q "^.Install 6, Remove 1. Nothing" <<<"$text" && has t3code && [ -z "$(apps)" ]'
+page run "$marks,yes,install,2,say,$OUT/shots/$M-running.png,wait,say,$OUT/shots/$M-failed.png,20,install,wait,say" > "$OUT/$M-page.txt" & p=$!
+within 900 grep -q "Codex terminal command failed" "$OUT/$M-page.txt"; is "the others are installed" "chrome whatsapp claude omp opencodeapp" "$(apps)"
+ok "and the one to remove is gone" not has t3code
 guest 'rm ~/.local/bin/codex'; wait $p; text=$(cat "$OUT/$M-page.txt")
-ok "WhatsApp's box ticks Chrome's, and the button counts both" grep -q '^\[Install 6 Apps\] ' <<<"$text"
-ok "while it runs: one is installing, others wait" eval 'grep -q "Installing…" <<<"$text" && grep -q "Waiting…" <<<"$text"'
-is "one line sums it up" 1 "$(grep -c '^\[Install 1 App\] ⚠️ 5 installed, Codex failed: you have a copy of your own' <<<"$text")"
-ok "the failed one is still selected, and says why" grep -q '\[x\] codex: Failed .*which Gnomac leaves alone' <<<"$text"
+ok "while it runs: one is at work, others wait" eval 'grep -qE "(Installing|Removing)…" <<<"$text" && grep -q "Waiting…" <<<"$text"'
+is "one line sums it up" 1 "$(grep -c '^\[Install 1\] ⚠️ 1 removed, 5 installed, Codex terminal command failed: you have a copy of your own' <<<"$text")"
+ok "the failed one stays marked, and says why" grep -q '\[x\] codex: Failed .*which Gnomac leaves alone' <<<"$text"
 ok "a second click tries only that one" grep -q '^\[Install\] off 1 installed\.' <<<"$text"
 ok "codex runs" runs codex
 text=$(page left "agy,2,say"); quiet "$BIN" setup
-ok "what is selected but not clicked is not installed by a setup" eval '[[ "$(line agy)" == "[x]"* ]] && gone agy'
+ok "what is marked but not clicked is not installed by a setup" eval '[[ "$(line agy)" == "[x]"* ]] && gone agy'
 echo "== 9. several in a terminal"
 is "remove" "3 removed." "$("$BIN" remove claude codex omp 2>&1 | tail -1)"
 guest 'printf "#!/bin/sh\necho mine 9.9\n" > ~/.local/bin/codex; chmod +x ~/.local/bin/codex'
 out=$("$BIN" install claude codex omp 2>&1); rc=$?
-is "install: an exit code, and one line that sums it up" "1 error: 2 installed, Codex failed" "$rc $(tail -1 <<<"$out" | cut -d: -f1,2)"
+is "install: an exit code, and one line that sums it up" "1 error: 2 installed, Codex terminal command failed" "$rc $(tail -1 <<<"$out" | cut -d: -f1,2)"
 guest 'rm ~/.local/bin/codex'; for a in claude omp; do ok "$a runs" runs $a; done
 ok "an unknown name installs nothing" eval '! "$BIN" install agy nonsense >/dev/null 2>&1 && gone agy'
+echo "== 10. an agent's command and its desktop app, each by itself"
+windows() { $ORB run -m "$M" timeout 300 python3 "$PWD/scripts/e2e-agents.py" ChatGPT OpenCode Antigravity; }
+quiet "$BIN" install codex opencode agy codexapp opencodeapp agyapp
+text=$(page apps-off "codexapp,opencodeapp,agyapp,yes,install,wait,say")
+ok "the question names each part, and what stays" eval 'grep -qx "OpenCode: desktop app" <<<"$text" && grep -qx "OpenCode stays in the terminal." <<<"$text" && ! grep -q "^OpenCode: terminal command" <<<"$text"'
+is "only the desktop apps are gone" "codex opencode agy" "$(apps | tr ' ' '\n' | grep -E '^(codex|opencode|agy)' | xargs)"
+for a in codex opencode agy; do ok "$a still runs without its desktop app" runs $a; done
+text=$(page swap "codexapp,opencodeapp,agyapp,codex,opencode,agy,say,yes,install,wait,say")
+ok "the other way round, with one click" eval 'grep -q "^.Install 3, Remove 3. " <<<"$text" && grep -q "3 removed, 3 installed\." <<<"$text" && grep -qx "The Codex desktop app stays." <<<"$text"'
+for a in codex opencode agy; do ok "$a is gone" gone $a; done
+windows
+quiet "$BIN" install codex opencode agy; text=$(page both "codex,codexapp,opencode,opencodeapp,agy,agyapp,yes,install,wait,say")
+ok "both with one click" eval 'grep -q "6 removed\." <<<"$text" && ! grep -qE "^(The )?(Codex|OpenCode|Antigravity).* stays" <<<"$text" && [[ " $(apps) " != *" codex"* && " $(apps) " != *" opencode"* && " $(apps) " != *" agy"* ]]'
 } 2>&1 | clean | tee "$OUT/$M-agents.txt"
-finish "$OUT/$M-agents.txt" 78
+finish "$OUT/$M-agents.txt" 94

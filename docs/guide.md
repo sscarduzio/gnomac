@@ -51,9 +51,13 @@ the main button sets up or launches the chosen desktop. See
 
 ![Apps page](screenshots/settings-apps.png)
 
-Tick every app you want, then click **Install** once: the button says how many it installs. They come one after another, and each row says whether its app waits, is being installed,
-is installed or failed, and why (all of a long reason: hold the pointer on it). One that fails stops no other and stays ticked, so a second click tries only that one. An installed app has a **Remove…** button; its data
-stays in Linux. Nothing you ticked is installed before you click. Before Linux is set up, the button reads **Set Up with 3 Apps**: it sets up Linux and installs them, as the button on Home does.
+A tick means the app is in Linux. Tick what you want, untick what you don't, then click the button once: it says what it will do, such as **Install 2, Remove 1**. Nothing changes before that
+click, and **Undo** goes back to what is installed. Removing asks once, and names everything that goes. The apps' settings and sign-ins stay in Linux.
+
+Changes are made one after another, and the word under each box says how it stands. One that fails stops no other: its row says why (all of a long reason: hold the pointer on it), and it stays marked, so a
+second click tries only that one. Before Linux is set up, the button reads **Set Up with 3 Apps**: it sets up Linux and installs them, as the button on Home does. A dash in the boxes means that Gnomac can't look
+right now: the machine is stopped, or another setup or install is running.
+
 In Terminal: `gnomac install chrome telegram claude`, and `gnomac remove` in the same way.
 - **Google Chrome**: Google's arm64 build, updated with the system.
 - **Telegram**: Telegram Desktop from Flathub. Sign in by scanning the code with your phone; it can't take over the Mac app's sign-in.
@@ -62,7 +66,7 @@ In Terminal: `gnomac install chrome telegram claude`, and `gnomac remove` in the
   Chrome window of its own, so it brings Chrome along. Sign in by scanning the code; removing Chrome removes it too.
 - **T3 Code**: the official AppImage, checksum-verified.
 - Each desktop's machine has its own apps. One you remove inside Linux (Software, Discover) shows as not installed and doesn't come
-  back by itself. If an app can't be downloaded during setup, setup says so and finishes without it. It stays ticked: click Install to try again.
+  back by itself. If an app can't be downloaded during setup, setup says so and finishes without it. It stays marked: click Install to try again.
 - Everything else: Software in GNOME or Discover in KDE Plasma (Flathub and Fedora), no password needed.
 
 ### Coding agents
@@ -78,7 +82,7 @@ nothing is taken from the Mac. T3 Code finds Claude Code and Codex by itself, an
 | **Oh My Pi** | `omp` | `gnomac install omp` | None |
 | **Antigravity CLI** | `agy` | `gnomac install agy` | Antigravity: `agyapp` |
 
-- **Desktop App** in the same row is a choice of its own: the app of the same maker, with or without the command; once installed, **✓ Desktop App** removes it again.
+- **Terminal** and **Desktop App** are two separate things, each with its own box: have the command, the desktop app, or both. Unticking one leaves the other as it is.
 - Claude Code and ChatGPT come from their makers' signed Fedora repositories, so Update System updates them. The others are their makers' own downloads, over https and
   checked against the maker's signature or checksum where it publishes one (OpenCode's command has none), and look for new versions themselves.
 - Removing one deletes the program only. Its settings, sign-in and history (`~/.claude`, `~/.codex`...) stay and are there again if you reinstall it.

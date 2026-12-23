@@ -61,16 +61,17 @@ fn main() {
 /// Install or remove apps, saying how each went; an error if one failed.
 fn change_apps(o: &orb::Orb, ids: &[&str], install: bool) -> Result<(), String> {
     let done = if install { "installed" } else { "removed" };
-    let all = app::set_extras(o, ids, install, &mut |ev| match ev {
+    let (remove, add): (&[&str], &[&str]) = if install { (&[], ids) } else { (ids, &[]) };
+    let (gone, new) = app::set_extras(o, remove, add, &mut |ev| match ev {
         provision::Event::Line(l) => app::log(l),
         provision::Event::App(id, Some(r)) => println!("{}: {}", provision::name_of(id), if r.is_ok() { done } else { "failed" }),
         _ => {}
     })?;
-    let text = provision::summary(&all, done);
-    if all.iter().any(|a| a.1.is_err()) {
+    let text = provision::summary(&gone, &new);
+    if gone.iter().chain(&new).any(|a| a.1.is_err()) {
         return Err(text);
     }
-    println!("{}", if all.is_empty() { "Saved: Linux isn't set up yet, and gets its apps at setup." } else { &text });
+    println!("{}", if gone.is_empty() && new.is_empty() { "Saved: Linux isn't set up yet, and gets its apps at setup." } else { &text });
     Ok(())
 }
 

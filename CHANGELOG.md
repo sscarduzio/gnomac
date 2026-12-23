@@ -4,11 +4,11 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 
 ## 0.3.0 - unreleased
 
-- **Select, then click once:** tick any number of apps on the Apps page, and one button installs them all, one after another. Each row says how it goes. One that fails doesn't stop the
-  others, says why, and stays ticked for a second try.
+- **A clearer Apps page:** a tick means the app is in Linux. Tick and untick as you like, then click once: the button says what it does ("Install 2, Remove 1"), and Undo takes your changes back.
+  One that fails doesn't stop the others, says why, and stays marked for a second try.
 - **Coding agents:** the Apps page has a second card: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, to tick like the apps. They come from their makers, and work at once in
   every terminal; T3 Code finds Claude Code and Codex. Removing one keeps its settings, sign-in and history; a copy you installed yourself is left alone.
-- **Their desktop apps** are a choice of their own in the same row: ChatGPT with Codex, OpenCode and Antigravity.
+- **Their desktop apps** have a column of their own, so you can have the command, the app or both: ChatGPT with Codex, OpenCode and Antigravity.
 - In Terminal: `gnomac install claude codex omp` (`remove` takes several too), or at setup `--extras claude,codex`.
 
 ## 0.2.2 - 2026-12-23

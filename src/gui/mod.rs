@@ -34,21 +34,32 @@ struct Shared {
     message: String,
     /// the row (act tag) the message is about, on the Apps and Import pages. 0: none
     row: isize,
-    /// apps selected on the Apps page, not installed until the click on Install
-    picked: Vec<String>,
-    /// the apps of the last click, but for those installed
+    /// what the Apps page is to change: an app, and whether it shall be in Linux. Nothing happens until the click
+    marks: Vec<(&'static str, bool)>,
+    /// the apps of the last click, but for those done
     apps: Vec<(&'static str, AppState)>,
+}
+
+impl Shared {
+    /// Forget marks for what is so already: done by the last click, or inside Linux meanwhile. Undone there later, it
+    /// must not come back as something to do.
+    fn settle(&mut self) {
+        if let Some(r) = self.status.as_ref().and_then(|st| st.setup.as_ref()).filter(|r| r.installed) {
+            self.marks.retain(|(id, want)| r.extras.contains(id) != *want);
+        }
+    }
 }
 
 #[derive(Clone, PartialEq)]
 enum AppState {
     Waiting,
-    Installing,
+    /// being installed or removed
+    Working,
     Failed(String),
 }
 
 static SHARED: Mutex<Shared> =
-    Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0, picked: vec![], apps: vec![] });
+    Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0, marks: vec![], apps: vec![] });
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Someone can see Gnomac's window, or part of it (Controller::look): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -165,7 +176,8 @@ fn poller() {
                         // not probed while an action runs; what it did meanwhile stands
                         st.setup = s.status.take().filter(|p| st.running() && p.about == st.about).and_then(|p| p.setup);
                     }
-                    s.status = Some(st)
+                    s.status = Some(st);
+                    s.settle();
                 });
             }
             ticks += 1;
@@ -191,8 +203,8 @@ fn set_up(o: &orb::Orb, c: &Config) -> Result<(bool, String), String> {
     shared(|s| {
         s.progress = None;
         for (id, r) in &done.failed {
-            // still selected: a click on Install tries them again
-            provision::choose(&mut s.picked, id, true);
+            // still marked: a click on Install tries them again
+            s.marks.push((id, true));
             s.apps.push((id, AppState::Failed(r.clone().err().unwrap_or_default())));
         }
     });
@@ -284,7 +296,8 @@ mod act {
     pub const GH_IMPORT: isize = 30;
     pub const DOWNLOAD: isize = 32;
     pub const DESKTOP: isize = 33;
-    pub const INSTALL: isize = 34;
+    pub const INSTALL: isize = 34; // and remove: what is marked
+    pub const UNDO: isize = 35;
     pub const SHOW_WINDOW: isize = 23;
     pub const PREF: isize = 40; // + index into app::PREFS
     pub const EXTRA: isize = 100; // + index into EXTRAS
@@ -342,8 +355,8 @@ struct Ui {
     labels: Vec<(isize, Retained<NSTextField>)>,
     switches: Vec<(isize, Retained<NSSwitch>)>,
     buttons: Vec<(isize, Retained<NSButton>)>,
-    /// what to install: a box for each app
-    boxes: Vec<(isize, Retained<NSButton>)>,
+    /// for each app: its box, and how it stands
+    boxes: Vec<(isize, Retained<NSButton>, Retained<NSTextField>)>,
     /// turning while their row's work runs, in place of its button
     spinners: Vec<(isize, Retained<NSProgressIndicator>)>,
     menu: Vec<(isize, Retained<NSMenuItem>)>,
@@ -485,7 +498,14 @@ fn ns(s: &str) -> Retained<NSString> {
     NSString::from_str(s)
 }
 
+/// The answer to every question while a picture is drawn (`pages::picture`), which opens no window.
+static ANSWER: Mutex<Option<bool>> = Mutex::new(None);
+
 fn confirm(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> bool {
+    if let Some(yes) = *ANSWER.lock().unwrap() {
+        println!("? {title} {text} [{ok}] {}", if yes { "yes" } else { "no" });
+        return yes;
+    }
     let a = NSAlert::new(mtm);
     a.setMessageText(&ns(title));
     a.setInformativeText(&ns(text));

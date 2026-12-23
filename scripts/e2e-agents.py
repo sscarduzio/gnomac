@@ -1,7 +1,7 @@
 #!/usr/bin/python3
 # The machine's part of e2e-agents.sh: its own desktop on a screen nobody sees (e2e-camera.py's); in it a terminal that runs every coding
-# agent, their desktop apps started from their launchers, and T3 Code, which must find the agents.
-import importlib.util, json, os, subprocess, time
+# agent, their desktop apps started from their launchers, and T3 Code, which must find the agents. With names of apps: only those.
+import importlib.util, json, os, subprocess, sys, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 spec = importlib.util.spec_from_file_location('camera', f'{HERE}/e2e-camera.py')
 cam = importlib.util.module_from_spec(spec)
@@ -19,8 +19,20 @@ def browser():
     return [cam.sh(f'xdg-mime query default x-scheme-handler/{s}', env=cam.desk()) for s in ('http', 'https')]
 
 
+def windows(names):
+    for name in names:
+        entry, app = APPS[name]
+        r = subprocess.run(['python3', f'{HERE}/e2e-guest.py', 'launch', entry, app], capture_output=True, text=True)
+        check(f'{name} starts from its launcher, shows its window and stays', r.returncode == 0, (r.stdout + r.stderr)[-400:])
+        cam.sh(f'pkill -u {cam.UID} -f "^(/usr/lib/chatgpt|{cam.HOME}/Applications/(opencode|antigravity)|/tmp/.mount_|{cam.HOME}/.local/share/rune-opencode)"')
+        time.sleep(3)
+
+
 cam.screen()
 try:
+    if sys.argv[1:]:
+        windows(sys.argv[1:])
+        sys.exit()
     out = '/tmp/e2e-agents.txt'
     if os.path.exists(out):
         os.remove(out)
@@ -35,11 +47,7 @@ try:
     for a in AGENTS:
         check(f'{a} runs in the desktop\'s terminal ({said.get(a, "")})', any(c.isdigit() for c in said.get(a, '')) and 'not found' not in said[a], said)
     before = browser()
-    for name, (entry, app) in APPS.items():
-        r = subprocess.run(['python3', f'{HERE}/e2e-guest.py', 'launch', entry, app], capture_output=True, text=True)
-        check(f'{name} starts from its launcher, shows its window and stays', r.returncode == 0, (r.stdout + r.stderr)[-400:])
-        cam.sh(f'pkill -u {cam.UID} -f "^(/usr/lib/chatgpt|{cam.HOME}/Applications/(opencode|antigravity)|/tmp/.mount_|{cam.HOME}/.local/share/rune-opencode)"')
-        time.sleep(3)
+    windows(APPS)
     cam.sh('rm -rf ~/.t3/caches')
     r = subprocess.run(['python3', f'{HERE}/e2e-guest.py', 'launch', 't3code-appimage.desktop', 't3code'], capture_output=True, text=True)
     for name, a in ('claudeAgent', 'claude'), ('codex', 'codex'):

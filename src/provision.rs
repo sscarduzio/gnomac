@@ -563,22 +563,40 @@ fn apply_step(orb: &Orb, machine: &str, s: &Step, (check, apply): (&str, &str), 
 /// How it went with one app.
 pub type Outcome = (&'static str, Result<(), String>);
 
-pub fn name_of(id: &str) -> &str {
-    EXTRAS.iter().find(|e| e.0 == id).map_or(id, |e| e.1)
+/// What the user sees an app as: its name, and for a coding agent which part of it: "OpenCode", "desktop app".
+pub fn part_of(id: &str) -> (&str, Option<&'static str>) {
+    let name = |id: &'static str| EXTRAS.iter().find(|e| e.0 == id).map_or(id, |e| e.1);
+    match AGENTS.iter().find(|(agent, app)| *agent == id || *app == Some(id)) {
+        Some((agent, _)) => (name(agent), Some(if *agent == id { "terminal command" } else { "desktop app" })),
+        None => (EXTRAS.iter().find(|e| e.0 == id).map_or(id, |e| e.1), None),
+    }
 }
 
-/// "3 installed, Codex failed: no network"
-pub fn summary(all: &[Outcome], done: &str) -> String {
-    let failed: Vec<_> = all.iter().filter_map(|(id, r)| Some((name_of(id), r.as_ref().err()?))).collect();
-    let good = match all.len() - failed.len() {
-        0 => String::new(),
-        n => format!("{n} {done}, "),
-    };
-    match failed.as_slice() {
-        [] => format!("{} {done}.", all.len()),
-        [(name, e)] => format!("{good}{name} failed: {e}"),
-        many => format!("{good}{} failed: {}", many.len(), many.iter().map(|f| f.0).collect::<Vec<_>>().join(", ")),
+/// The same within a sentence: "OpenCode desktop app"
+pub fn name_of(id: &str) -> String {
+    match part_of(id) {
+        (name, Some(part)) => format!("{name} {part}"),
+        (name, None) => name.into(),
     }
+}
+
+/// "1 removed, 3 installed, Codex failed: no network"
+pub fn summary(removed: &[Outcome], installed: &[Outcome]) -> String {
+    let good = |all: &[Outcome], done: &str| match all.iter().filter(|a| a.1.is_ok()).count() {
+        0 => None,
+        n => Some(format!("{n} {done}")),
+    };
+    let failed: Vec<_> = [(removed, "removing "), (installed, "")]
+        .into_iter()
+        .flat_map(|(all, what)| all.iter().filter_map(move |(id, r)| Some((format!("{what}{}", name_of(id)), r.as_ref().err()?))))
+        .collect();
+    let bad = match failed.as_slice() {
+        [] => None,
+        [(name, e)] => Some(format!("{name} failed: {e}")),
+        many => Some(format!("{} failed: {}", many.len(), many.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", "))),
+    };
+    let end = if bad.is_none() { "." } else { "" };
+    [good(removed, "removed"), good(installed, "installed"), bad].into_iter().flatten().collect::<Vec<_>>().join(", ") + end
 }
 
 /// Select an app or not, with what must come or go with it.
@@ -610,6 +628,9 @@ pub fn set_extras(
     let mut all: Vec<Outcome> = vec![];
     for s in STEPS.iter().filter(|s| ids.iter().any(|id| along_with(id, install).any(|e| e == s.id))) {
         let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
+        if !install && !ids.contains(&s.id) && orb.check(machine, &script("has")) == Ok(false) {
+            continue; // would go along, but isn't there
+        }
         let check = script("check");
         let there = install && orb.check(machine, &check) == Ok(true);
         on(Event::App(s.id, None));
@@ -891,7 +912,11 @@ mod tests {
         listed.sort();
         assert_eq!(rows, listed);
         // each can be told apart from a copy the user put there, and is fetched over https only
-        for (id, _) in AGENTS {
+        for (id, app) in AGENTS {
+            // the command and the desktop app never bring or take each other along
+            for part in std::iter::once(*id).chain(*app) {
+                assert!([true, false].iter().all(|install| along_with(part, *install).eq([part])), "{part}");
+            }
             let code = step_code(id).unwrap();
             assert!(code.contains("no_other"), "{id} could replace the user's own");
             assert!(code.split("http://").count() == 1 && code.contains("https://"), "{id}");
@@ -968,14 +993,17 @@ mod tests {
         // the one in the middle fails, those after it are installed
         let all = go(&["opencode", "codex", "claude"]);
         assert_eq!(all.iter().map(|a| (a.0, a.1.is_ok())).collect::<Vec<_>>(), [("claude", true), ("codex", false), ("opencode", true)]);
-        assert_eq!(summary(&all, "installed"), "2 installed, Codex failed: no network");
+        assert_eq!(summary(&[], &all), "2 installed, Codex terminal command failed: no network");
         // what needs a failed one is not tried
         let all = go(&["whatsapp", "telegram"]);
-        assert_eq!(summary(&all, "installed"), "1 installed, 2 failed: Google Chrome, WhatsApp");
+        assert_eq!(summary(&[], &all), "1 installed, 2 failed: Google Chrome, WhatsApp");
         assert_eq!(all.iter().find(|a| a.0 == "whatsapp").unwrap().1, Err("it needs Google Chrome, which failed".into()));
-        assert_eq!(summary(&go(&["claude"]), "installed"), "1 installed.");
+        assert_eq!(summary(&[], &go(&["claude"])), "1 installed.");
         assert_eq!(seen.borrow()[..4], [("claude", None), ("claude", Some(true)), ("codex", None), ("codex", Some(false))]);
         assert!(!std::fs::read_to_string(&log).unwrap().contains("whatsapp"));
+        let no = |id| (id, Err("no".to_string()));
+        assert_eq!(summary(&[("omp", Ok(()))], &[("claude", Ok(())), no("codex")]), "1 removed, 1 installed, Codex terminal command failed: no");
+        assert_eq!(summary(&[no("omp")], &[("claude", Ok(()))]), "1 installed, removing Oh My Pi terminal command failed: no");
         [log, o.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
 

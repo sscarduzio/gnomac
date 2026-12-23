@@ -479,8 +479,14 @@ fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> 
     Ok(done)
 }
 
-/// Install or remove optional apps. For a machine not set up yet it is a choice, followed at setup: no outcomes then.
-pub fn set_extras(o: &Orb, ids: &[&str], install: bool, on: &mut dyn FnMut(provision::Event)) -> Result<Vec<provision::Outcome>, String> {
+/// Remove optional apps, then install others: how each went. For a machine not set up yet it is a choice, followed at setup:
+/// no outcomes then.
+pub fn set_extras(
+    o: &Orb,
+    remove: &[&str],
+    install: &[&str],
+    on: &mut dyn FnMut(provision::Event),
+) -> Result<(Vec<provision::Outcome>, Vec<provision::Outcome>), String> {
     let cfg = Config::load();
     let m = cfg.machine();
     if let Some(there) = o.machine(m)? {
@@ -489,10 +495,18 @@ pub fn set_extras(o: &Orb, ids: &[&str], install: bool, on: &mut dyn FnMut(provi
             o.run(&["start", m])?;
         }
         if provision::recorded(o, m, cfg.desktop, &[], orb::SLOW)?.installed {
-            return provision::set_extras(o, m, cfg.desktop, &mac_home(), ids, install, on);
+            let mut change = |ids: &[&str], install| match ids {
+                [] => Ok(vec![]),
+                _ => provision::set_extras(o, m, cfg.desktop, &mac_home(), ids, install, on),
+            };
+            return Ok((change(remove, false)?, change(install, true)?));
         }
     }
-    Config::update(|c| ids.iter().for_each(|id| c.choose_extra(id, install))).map(|_| vec![])
+    Config::update(|c| {
+        remove.iter().for_each(|id| c.choose_extra(id, false));
+        install.iter().for_each(|id| c.choose_extra(id, true));
+    })
+    .map(|_| Default::default())
 }
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
