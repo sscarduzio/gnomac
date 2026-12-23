@@ -1,5 +1,5 @@
-== 2026-12-22 17:18:30 phone passkeys: 'gnomac-kde-e2e'
-commit c7531d9 + uncommitted changes, Gnomac 0.2.2, binary ced3ae4bf06091da, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 2026-12-23 05:45:11 phone passkeys: 'gnomac-kde-e2e'
+commit 77e3774, Gnomac 0.2.2, binary 8db0901417eb32f7, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
 PASS off: nobody stands in for BlueZ
 PASS off: Chrome doesn't offer a phone
 PASS on: the service runs

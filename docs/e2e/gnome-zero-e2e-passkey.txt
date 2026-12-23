@@ -1,5 +1,5 @@
-== 2026-12-22 16:50:26 phone passkeys: 'gnomac-e2e'
-commit ec810de + uncommitted changes, Gnomac 0.2.2, binary 39bba6b6d9d5e575, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 2026-12-23 05:44:30 phone passkeys: 'gnome-zero-e2e'
+commit 77e3774, Gnomac 0.2.2, binary 8db0901417eb32f7, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
 PASS off: nobody stands in for BlueZ
 PASS off: Chrome doesn't offer a phone
 PASS on: the service runs
@@ -15,5 +15,4 @@ PASS and Chrome connects to that phone
 PASS Chrome gone: the Mac stops listening
 PASS anything but a passkey advertisement ends the connection
 PASS off again
-Failed to stop e2e-passkey.service: Unit e2e-passkey.service not loaded.
-== summary: 15 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-e2e-passkey.txt)
+== summary: 15 passed, 0 failed, 0 skipped (log: target/e2e/gnome-zero-e2e-passkey.txt)

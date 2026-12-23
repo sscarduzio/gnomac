@@ -1,0 +1,162 @@
+== 2026-12-23 05:15:39 upgrade: gnome on 'gnome-up-e2e'
+commit 77e3774, Gnomac 0.2.2, binary 8db0901417eb32f7, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+from Gnomac v0.2.1 (05dd7a4), binary 0defafb7488ebd1f; settings: machine=gnome-up-e2e clipboard=0 camera=0 mic=0
+== 0. delete 'gnome-up-e2e'
+  -> exit 0 in 5 s
+== 1. set up by the old Gnomac
+[   6s] 1/15 Installing GNOME desktop packages
+[  95s] 2/15 Installing build tools
+[ 120s] 3/15 Copying setup files into the machine
+[ 121s] 4/15 Building the GPU text fix (Vulkan layer)
+[ 121s] 5/15 Building the patched GNOME window viewer
+[ 135s] 6/15 Trusting the Mac user: no Linux password prompts
+[ 135s] 7/15 Turning off NetworkManager (apps see the network as online)
+[ 135s] 8/15 Setting up Flathub with GPU drivers
+[ 136s] 9/15 GNOME settings: Option key, extension, never locks or sleeps
+[ 136s] 10/15 Gnomac's wallpaper, unless you chose one
+[ 136s] 11/15 Audio: larger buffers, volume at 100%, rtkit fix
+[ 136s] 12/15 Files: Mac Downloads, Documents and Home
+[ 137s] 13/15 Installing Google Chrome
+[ 163s] 14/15 Installing WhatsApp
+[ 163s] 15/15 Installing the GNOME autostart unit
+[ 164s] setup complete
+PASS the machine named in the settings file
+  -> exit 0 in 3 s
+  -> exit 0 in 1 s
+PASS a text size set in Linux
+Created snapshot 'as-old'
+The machine was running, so the snapshot is crash-consistent.
+  -> exit 0 in 0 s
+== 2. upgrade while it runs, desktop open
+  -> exit 0 in 4 s
+PASS opens before any upgrade
+PASS the first open leaves Linux's settings alone
+PASS the upgrade is noticed
+[   0s] 1/16 Installing GNOME desktop packages (done)
+[   0s] 2/16 Installing build tools (done)
+[   0s] 3/16 Copying setup files into the machine
+[   1s] 4/16 Building the GPU text fix (Vulkan layer) (done)
+[   1s] 5/16 Building the patched GNOME window viewer
+[  12s] 6/16 Trusting the Mac user: no Linux password prompts (done)
+[  12s] 7/16 Turning off NetworkManager (apps see the network as online) (done)
+[  12s] 8/16 Removing what nobody uses from Fedora's image
+[  13s] 9/16 Setting up Flathub: GPU drivers, your Mac's languages
+[  13s] 10/16 GNOME settings: Option key, extension, never locks or sleeps (done)
+[  13s] 11/16 Gnomac's wallpaper, unless you chose one (done)
+[  13s] 12/16 Audio: larger buffers, volume at 100%, rtkit fix (done)
+[  13s] 13/16 Files: Mac Downloads, Documents and Home
+[  13s] 14/16 Installing Google Chrome
+[  14s] 15/16 Installing WhatsApp
+[  14s] 16/16 Installing the GNOME autostart unit
+[  14s] setup complete
+  -> exit 0 in 15 s
+PASS every step current
+PASS the open desktop was left open
+PASS so does the upgrade
+  -> exit 0 in 0 s
+  -> exit 0 in 1 s
+PASS opens again
+SKIP the first wallpaper on screen: the Mac's screen is locked [1 checks]
+PASS a preference switched now is applied, alone
+PASS setup marked the machine's desktop: gnome
+desktop: gnome, shell pid: 8458
+PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
+PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
+PASS patched viewer bind-mounted: viewer built for mutter-devkit-51.2-1.fc45.aarch64
+PASS viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar: 0003 patch: Gnomac buttons + opaque title bar
+PASS session: settings daemons and AT-SPI registry run (custom shortcuts, media keys): started by session-manager.py
+PASS gpu: 8-bit index draws work with the uint8 layer: 0 failing draws
+PASS gpu: OrbStack's uint8 bug still there (layer still needed): 2 failing draws without the layer; 0 would mean OrbStack fixed it
+PASS power: Power Off / Restart answered (session-manager stand-in): CanShutdown -> (uint32 3,)
+PASS quiet first start: no welcome tour, no lock notice: welcome-dialog-last-shown-version set (999 by default), lock-warning-shown
+PASS power: Log Out shown: always-show-log-out
+PASS settings: Gnomac Settings launcher and Quick Settings button: launcher + gnomac@gnomac enabled
+PASS sound: OrbStack card is the default sink: alsa_output.platform-orbsnd.stereo-fallback
+PASS sound: volume 100%: Volume: 1.00
+PASS sound: min quantum 2048: value:'2048'
+PASS sound: 1 s tone plays through PipeWire: pw-cat exit 0
+PASS trust: polkit allows dnf transactions without a prompt: pkcheck yes
+PASS trust: polkit allows other admin actions (timezone): pkcheck yes
+PASS trust: login keyring exists, no password: login.keyring default
+PASS trust: never locks, blanks or sleeps (locked system defaults): false/false false/false true/false uint32 0/false false/false 
+PASS updates: GNOME Software has no offline updates or upgrade banner: false/false false/false 
+PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
+PASS software: NetworkManager off: inactive
+PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS keys: a key sent through the bridge reaches GNOME: GNOME's idle time 19714 ms (connected, no key) -> 344 ms (key)
+SKIP keys: Option toggles the overview: GNOME draws no frames (is the Mac's screen asleep?) [1 checks]
+PASS keys: overlay key is Option: Alt_L
+PASS files: Mac Home bookmark: file:///var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T/tmp.HLJKKNFkPr Mac Home
+file:///Users/me Mac Home
+PASS wallpaper: Gnomac's by default, light and dark, and the user can change it: 'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true 
+PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
+PASS autostart: unit enabled + linger: enabled
+PASS software: non-root RPM install over D-Bus (GNOME Software's path): package sl installed as me via dnf5daemon, no sudo
+PASS chrome: it knows every feature we switch on: WebRtcPipeWireCamera enable-webrtc-pipewire-camera
+PASS crashes: a crash would be noticed: our own test crash
+PASS crashes: none this boot: none
+e2e-verify: 0 check(s) failed
+  -> exit 0 (checks)
+SKIP the upgraded wallpaper on screen: the Mac's screen is locked [1 checks]
+== 2b. the Mac's camera and microphone in Chrome, whose launchers the old Gnomac wrote
+  -> exit 0 in 1 s
+google-chrome-stable-159.0.8154.112-1.aarch64
+PASS Chrome from its launcher: the desktop asks about the camera, the first time
+PASS allowed: Mac Camera and Mac Microphone are listed
+PASS allowed: the Mac's picture, as it changes, and its sound arrive
+PASS the Mac is told that the camera is in use
+PASS and that it is not, once the page closes it: the light goes off
+PASS Chrome started again: picture and sound, no question
+PASS WhatsApp's launcher: picture and sound, no question
+PASS Chrome started without a launcher: picture and sound, no question
+PASS denied: the page gets no camera
+PASS the "no" holds when Gnomac connects again, its service restarts, or what is on is switched on: no question, no camera
+WARNING Chrome found no camera at its first try, and found it a second later
+PASS denied: Mac Camera off and on, and it asks again and works
+  the desktop remembers, after Chrome closed on its question: None
+PASS closed while it asked: Mac Camera off and on, and it asks again and works
+== 3. upgrade while it is stopped
+  -> exit 0 in 8 s
+PASS back to the old one, stopped
+PASS with a wallpaper of the user's own
+  -> exit 0 in 8 s
+PASS stopped again
+[   0s] 1/16 Installing GNOME desktop packages (done)
+[   0s] 2/16 Installing build tools (done)
+[   0s] 3/16 Copying setup files into the machine
+[   2s] 4/16 Building the GPU text fix (Vulkan layer) (done)
+[   2s] 5/16 Building the patched GNOME window viewer
+[  20s] 6/16 Trusting the Mac user: no Linux password prompts (done)
+[  20s] 7/16 Turning off NetworkManager (apps see the network as online) (done)
+[  20s] 8/16 Removing what nobody uses from Fedora's image
+[  21s] 9/16 Setting up Flathub: GPU drivers, your Mac's languages
+[  21s] 10/16 GNOME settings: Option key, extension, never locks or sleeps (done)
+[  21s] 11/16 Gnomac's wallpaper, unless you chose one (done)
+[  21s] 12/16 Audio: larger buffers, volume at 100%, rtkit fix (done)
+[  21s] 13/16 Files: Mac Downloads, Documents and Home
+[  21s] 14/16 Installing Google Chrome
+[  22s] 15/16 Installing WhatsApp
+[  22s] 16/16 Installing the GNOME autostart unit
+[  22s] setup complete
+  -> exit 0 in 22 s
+PASS every step current
+  -> exit 0 in 0 s
+PASS opens
+PASS Linux's settings are as they were
+PASS and the wallpaper
+== 4. other desktop
+PASS an upgraded machine is refused for the other desktop
+  -> exit 0 in 8 s
+PASS one never touched by this version is refused too
+== 5. a preference switched while it is stopped, before this Gnomac first opens it
+  -> exit 0 in 5 s
+  -> exit 0 in 5 s
+PASS opens
+PASS it is applied, the text size left alone
+== 6. the upgrade put off, then an update that fails half way
+PASS the update fails and names its snapshot
+  -> exit 0 in 0 s
+  -> exit 0 in 1 s
+PASS opens all the same
+PASS and on the GPU
+== summary: 70 passed, 0 failed, 3 skipped (log: target/e2e/gnome-up-e2e-upgrade.txt)

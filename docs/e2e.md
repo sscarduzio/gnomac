@@ -27,21 +27,25 @@ Only the checks inside a machine, on one you already have (nothing is deleted):
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
-## Results: 0.2.2 (not released yet), 2026-12-22
-Build ce75c87. The Mac was locked; the runs that need its screen come before the release.
+## Results: 0.2.2 (not released yet), 2026-12-23
+Build 77e3774. The Mac was locked; the runs that need its screen come before the release.
 
 | Run | Passed | Failed | Skipped |
 |---|---|---|---|
 | GNOME from zero, with camera and services ([log](e2e/gnome-zero-e2e-run.txt)) | 113 | 0 | 5 |
 | KDE Plasma from zero, with camera and services ([log](e2e/kde-zero-e2e-run.txt)) | 153 | 0 | 5 |
 | GNOME, upgrade from 0.2.1 ([log](e2e/gnome-up-e2e-upgrade.txt)) | 70 | 0 | 3 |
-| KDE Plasma, upgrade from 0.2.1 ([log](e2e/kde-up-e2e-upgrade.txt)) | pending | 0 | pending |
-| Imports and apps, GNOME ([log](e2e/gnomac-e2e-import.txt)) | 38 | 0 | 0 |
+| KDE Plasma, upgrade from 0.2.1 ([log](e2e/kde-up-e2e-upgrade.txt)) | 81 | 0 | 5 |
+| Imports and apps, GNOME ([log](e2e/gnome-zero-e2e-import.txt)) | 38 | 0 | 0 |
 | Imports and apps, KDE Plasma ([log](e2e/kde-zero-e2e-import.txt)) | 38 | 0 | 0 |
-| Phone passkeys, GNOME ([log](e2e/gnomac-e2e-passkey.txt)) | 15 | 0 | 0 |
+| Phone passkeys, GNOME ([log](e2e/gnome-zero-e2e-passkey.txt)) | 15 | 0 | 0 |
 | Phone passkeys, KDE Plasma ([log](e2e/gnomac-kde-e2e-passkey.txt)) | 15 | 0 | 0 |
-| Trackpad swipes, GNOME ([log](e2e/gnomac-e2e-swipe.txt)) | 9 | 0 | 0 |
+| Trackpad swipes, GNOME ([log](e2e/gnome-zero-e2e-swipe.txt)) | 9 | 0 | 0 |
 | Trackpad swipes, KDE Plasma ([log](e2e/gnomac-kde-e2e-swipe.txt)) | 9 | 0 | 0 |
+
+- Camera, 8 runs more on each of four machines: 32 of 32 passed; in 16 of them Chrome found no camera at its first try and found it a second later.
+- Plasma hidden for a minute, as on a locked Mac: calls, sound, timers and clocks go on; animations, GTK and GL programs that wait for the screen pause.
+- GNOME against 0.2.1 on one machine: opens in 1.6 s instead of 3.8; closing (0.16 s), frame rate (62 a second), memory and processor time when idle are the same.
 
 ## Results: 0.2.1, 2026-12-22
 M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards.

@@ -1,5 +1,5 @@
-== 2026-12-22 18:20:41 two fingers: 'gnomac-e2e'
-commit 78bc448 + uncommitted changes, Gnomac 0.2.2, binary 925f0492c272da00, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 2026-12-23 05:45:52 two fingers: 'gnome-zero-e2e'
+commit 77e3774, Gnomac 0.2.2, binary 8db0901417eb32f7, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
 PASS two fingers, content to the right: the page before
 PASS two fingers, content to the left: the page after
 PASS a short one stays
@@ -9,4 +9,4 @@ PASS and it runs on after the fingers, down for 0.24 s, lift
 PASS so does the wheel, step by step
 PASS a wide table scrolls sideways
 PASS and back, without leaving the page
-== summary: 9 passed, 0 failed, 0 skipped (log: target/e2e/gnomac-e2e-swipe.txt)
+== summary: 9 passed, 0 failed, 0 skipped (log: target/e2e/gnome-zero-e2e-swipe.txt)

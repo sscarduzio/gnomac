@@ -1,0 +1,271 @@
+== 2026-12-23 04:59:46 Gnomac e2e: kde on 'kde-zero-e2e'
+commit 77e3774, Gnomac 0.2.2, binary 8db0901417eb32f7, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== 0. delete old 'kde-zero-e2e'
+  -> exit 0 in 5 s
+== 1. setup from zero
+[   5s] 1/15 Installing KDE Plasma desktop packages
+[ 174s] 2/15 Copying setup files into the machine
+[ 175s] 3/15 Building the GPU text fix (Vulkan layer)
+[ 175s] 4/15 Building the key helper (Cmd as Super)
+[ 175s] 5/15 Trusting the Mac user: no Linux password prompts
+[ 175s] 6/15 Turning off NetworkManager (apps see the network as online)
+[ 176s] 7/15 Removing what nobody uses from Fedora's image
+[ 176s] 8/15 Setting up Flathub: GPU drivers, your Mac's languages
+[ 177s] 9/15 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine
+[ 177s] 10/15 Gnomac's wallpaper, unless you chose one
+[ 177s] 11/15 Audio: larger buffers, volume at 100%, rtkit fix
+[ 178s] 12/15 Files: Mac Downloads, Documents and Home
+[ 178s] 13/15 Installing Google Chrome
+[ 204s] 14/15 Installing T3 Code
+[ 228s] 15/15 Installing the KDE Plasma autostart unit
+[ 229s] setup complete
+  -> exit 0 in 229 s
+== 2. setup again
+[   0s] 1/15 Installing KDE Plasma desktop packages (done)
+[   0s] 2/15 Copying setup files into the machine (done)
+[   0s] 3/15 Building the GPU text fix (Vulkan layer) (done)
+[   0s] 4/15 Building the key helper (Cmd as Super) (done)
+[   0s] 5/15 Trusting the Mac user: no Linux password prompts (done)
+[   0s] 6/15 Turning off NetworkManager (apps see the network as online) (done)
+[   1s] 7/15 Removing what nobody uses from Fedora's image (done)
+[   1s] 8/15 Setting up Flathub: GPU drivers, your Mac's languages (done)
+[   1s] 9/15 Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine (done)
+[   1s] 10/15 Gnomac's wallpaper, unless you chose one (done)
+[   1s] 11/15 Audio: larger buffers, volume at 100%, rtkit fix (done)
+[   1s] 12/15 Files: Mac Downloads, Documents and Home (done)
+[   1s] 13/15 Installing Google Chrome (done)
+[   1s] 14/15 Installing T3 Code (done)
+[   1s] 15/15 Installing the KDE Plasma autostart unit (done)
+[   2s] setup complete
+PASS second setup: every step already done
+== 3. open the desktop
+  -> exit 0 in 2 s
+PASS window open
+== 3b. close + reopen (session must really stop)
+  -> exit 0 in 1 s
+PASS window gone
+  -> exit 0 in 2 s
+PASS window back
+SKIP the light wallpaper on screen: the Mac's screen is locked [1 checks]
+== 4. checks inside the machine
+PASS setup marked the machine's desktop: kde
+desktop: kde, shell pid: 5372
+PASS shell runs on the GPU: renderD128 open, no LIBGL_ALWAYS_SOFTWARE
+PASS uint8 text fix loaded in the shell: liborb_uint8_layer.so mapped
+PASS gpu: 8-bit index draws work with the uint8 layer: 0 failing draws
+PASS gpu: OrbStack's uint8 bug still there (layer still needed): 2 failing draws without the layer; 0 would mean OrbStack fixed it
+PASS sound: OrbStack card is the default sink: alsa_output.platform-orbsnd.stereo-fallback
+PASS sound: volume 100%: Volume: 1.00
+PASS sound: min quantum 2048: value:'2048'
+PASS sound: 1 s tone plays through PipeWire: pw-cat exit 0
+PASS trust: polkit allows other admin actions (timezone): pkcheck yes
+PASS trust: login keyring exists, no password: login.keyring default
+PASS software: apps see the network as online: GNetworkMonitorNetlink 4 (4 = full)
+PASS software: NetworkManager off: inactive
+PASS flatpak: Flathub remote + Venus driver: GL.host extension present
+PASS kwin: the layer that keeps red and blue apart is loaded: mapped
+PASS wallpaper: Gnomac's by default: file:///usr/share/wallpapers/Gnomac/
+PASS files: Downloads and Documents are the Mac's: /Users/me/Downloads /Users/me/Documents
+PASS autostart: unit enabled + linger: enabled
+PASS kwin: composites on the GPU: zink Vulkan 1.4(Virtio-GPU Venus (OrbStack GPU) (MESA_VENUS))
+PASS kwin: Retina scale 2: Geometry: 0,0,1440x900 Scale: 2 Refresh Rate: 60000 
+PASS kwin: no on-screen keyboard (closing Plasma would wait 15 s for it): InputMethod is empty, 3 s at most
+PASS session: Plasma runs under gnomac-session: units active
+PASS session: apps started by systemd or D-Bus open inside Plasma: WAYLAND_DISPLAY=wayland-1
+PASS no lock, dim, blank or sleep (fixed in /etc/xdg): Autolock, TurnOffDisplayWhenIdle, AutoSuspendAction
+PASS no lock: a user setting can't turn it back on: immutable
+PASS no lock: even an app asking for it gets none: no kscreenlocker_greet after Lock
+PASS power: Shut Down / Restart go to Gnomac's stand-in: /usr/bin/python3 /opt/gnomac/kde/shutdown.py
+PASS secrets: KWallet off, passwordless keyring answers: login keyring unlocks without a prompt
+PASS portal: Plasma's, not OrbStack's settings-only one: /usr/libexec/xdg-desktop-portal --replace
+PASS software: non-root RPM install through PackageKit (Discover's path): me, no sudo
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+/usr/sbin/xdg-mime: line 1430: [: : integer expected
+PASS files: every common type has its own app, not Chrome: image/jpeg=org.kde.gwenview.desktop image/png=org.kde.gwenview.desktop image/webp=org.kde.gwenview.desktop application/pdf=org.kde.okular.desktop video/mp4=org.kde.haruna.desktop application/zip=org.kde.ark.desktop text/plain=org.kde.kate.desktop inode/directory=org.kde.dolphin.desktop 
+PASS files: a JPG opens in Gwenview: kioclient exec (what a double click does)
+PASS files: Mac Home in Dolphin's places: user-places.xbel
+PASS settings: Gnomac Settings launcher: gnomac-settings.desktop
+PASS prefs: dark style, live (apps are told): portal color-scheme v u 1
+PASS prefs: large text: Noto Sans,12.5,-1,5,400,0,0,0,0,0,0,0,0,0,0,1
+PASS prefs: keyboard layout de(mac), live: a(sss) 1 "de" "" "German (Macintosh)"
+PASS keys: typed through the bridge, German layout: KEY_Y KEY_H Shift+KEY_A -> 'zhA'
+PASS keys: same keys after switching to US, live: -> 'yhA'
+PASS prefs: back to light and normal text: v u 2
+SKIP keys: Option and Cmd open the launcher: the Mac's screen is locked, Plasma draws nothing [2 checks]
+PASS keys: Super+E opens Dolphin: dolphin pid 6315
+PASS clipboard: wl-copy / wl-paste inside Plasma: round trip
+PASS bridges: a wrong token is refused: camera and mic ports
+PASS bridges: camera frames reach a PipeWire app: white frames, mean luma 251
+PASS bridges: mic sound reaches an app: 440 Hz tone, rms 6326
+PASS flatpak: an app renders with the Venus driver: /usr/lib/aarch64-linux-gnu/GL/host/lib/libvulkan_virtio.so /dev/dri/renderD128  pid 6638
+PASS chrome: opens, GPU process on Venus, no keyring dialog: Chrome/159.0.8154.112 gpu pid 6752
+SKIP smooth: apps animate at the display's full rate: the Mac's screen is locked, Plasma draws nothing [1 checks]
+PASS chrome: it knows every feature we switch on: WebRtcPipeWireCamera enable-webrtc-pipewire-camera
+PASS crashes: a crash would be noticed: our own test crash
+PASS crashes: none this boot: none
+e2e-verify: 0 check(s) failed
+  -> exit 0 (checks)
+== 4b. clipboard, both ways
+PASS clipboard: bridge connected
+PASS clipboard: Mac -> Plasma, Unicode and line breaks
+PASS clipboard: Plasma -> Mac, Unicode
+PASS clipboard: Mac -> Plasma, 2 MB of text
+PASS clipboard: Plasma -> Mac, 2 MB of text
+PASS clipboard: Mac -> Plasma, an image (TIFF arrives as PNG, same size)
+PASS clipboard: Plasma -> Mac, a PNG
+PASS clipboard: an ordinary copy crosses
+PASS clipboard: a copy marked org.nspasteboard.ConcealedType stays on the Mac
+PASS clipboard: a copy marked org.nspasteboard.TransientType stays on the Mac
+PASS clipboard: and the next ordinary copy crosses again
+PASS clipboard: a copy marked secret in Plasma stays in Linux
+PASS clipboard: the same text copied on the Mac again replaces that secret
+PASS clipboard: Plasma -> Mac still works
+PASS clipboard: the same text copied in Plasma again replaces the Mac's secret
+PASS clipboard: one more copy
+PASS clipboard: no echo: the Mac's clipboard is left alone afterwards
+PASS clipboard: and the bridge is still alive
+PASS clipboard: reconnects
+PASS clipboard: an older Mac copy doesn't replace a newer one in Plasma
+PASS clipboard: a later copy on the Mac does
+PASS clipboard: the service's log is there
+PASS clipboard: nothing copied shows up in the logs
+== 4c. the Apps page's installs and removals
+  -> exit 0 in 13 s
+PASS Telegram is installed
+  -> exit 0 in 0 s
+PASS WhatsApp has a launcher and its icon
+PASS both start in the desktop
+== 4d. the Mac's camera and microphone in Chrome
+  -> exit 0 in 1 s
+google-chrome-stable-159.0.8154.112-1.aarch64
+PASS Chrome from its launcher: the desktop asks about the camera, the first time
+PASS allowed: Mac Camera and Mac Microphone are listed
+PASS allowed: the Mac's picture, as it changes, and its sound arrive
+PASS the Mac is told that the camera is in use
+PASS and that it is not, once the page closes it: the light goes off
+PASS Chrome started again: picture and sound, no question
+PASS WhatsApp's launcher: picture and sound, no question
+PASS Chrome started without a launcher: picture and sound, no question
+PASS denied: the page gets no camera
+PASS the "no" holds when Gnomac connects again, its service restarts, or what is on is switched on: no question, no camera
+PASS denied: Mac Camera off and on, and it asks again and works
+  the desktop remembers, after Chrome closed on its question: no
+PASS closed while it asked: Mac Camera off and on, and it asks again and works
+== 4e. their services: reconnects, the sound system restarts and hangs
+PASS both devices are there with the desktop closed
+PASS the desktop opens after Gnomac connected: both devices are there within 11 s
+  after 0.0 s
+PASS camera: an app opens it, and the Mac is told
+PASS camera: one of two apps closes: it stays on
+PASS camera: the last one closes: off
+PASS camera: off also after its watcher was killed
+PASS camera: the Mac reconnects while an app uses it: on again
+PASS camera: reconnecting leaves no threads behind
+PASS camera: idle, it costs under 0.3% of a core
+  camera: on after 40 ms, off after 25 ms, 13 ms without its watcher, 502 ms after a reconnect; idle 0.18% of a core
+PASS microphone: an app opens it, and the Mac is told
+PASS microphone: one of two apps closes: it stays on
+PASS microphone: the last one closes: off
+PASS microphone: off also after its watcher was killed
+PASS microphone: the Mac reconnects while an app uses it: on again
+PASS microphone: reconnecting leaves no threads behind
+PASS microphone: idle, it costs under 0.3% of a core
+  microphone: on after 18 ms, off after 24 ms, 26 ms without its watcher, 503 ms after a reconnect; idle 0.17% of a core
+PASS microphone: the sound arrives
+PASS microphone: its delay recovers after the Mac stalled
+PASS microphone: and the sound is clean again
+PASS microphone: a recording never starts with the end of the one before
+  microphone: heard after 191 ms, 209 ms after a stall; 0 of 4 recordings started with the one before
+PASS the desktop closes: both are off
+PASS and both devices are there for apps on the Mac
+PASS the desktop opens again after Gnomac connected: both devices are there within 11 s
+  after 0.0 s
+PASS and both work
+PASS the desktop closes: both are off again
+PASS and both devices are there for apps on the Mac, again
+PASS camera: the sound system hangs: it does not stay on
+PASS camera: the sound system dies while it is used: off
+  camera: off 6046 ms after the sound system hung, 1080 ms after it died
+PASS microphone: the sound system hangs: it does not stay on
+PASS microphone: the sound system dies while it is used: off
+  microphone: off 6078 ms after the sound system hung, 1084 ms after it died
+  -> exit 0 in 1 s
+  -> exit 0 in 2 s
+PASS removing Chrome takes WhatsApp along, not Telegram
+  -> exit 0 in 0 s
+PASS Telegram is gone, its data stays
+PASS an app removed inside Linux is not shown as installed
+  -> exit 0 in 1 s
+PASS Repair doesn't bring it back, and clears its launcher
+== 5. machine restart: the desktop autostarts
+  -> exit 0 in 8 s
+PASS machine really restarted
+PASS window back by itself
+== 6. update: a snapshot, then Fedora, Flatpak and setup
+12/13 Files: Mac Downloads, Documents and Home (done)
+13/13 Installing the KDE Plasma autostart unit (done)
+Updated. Close and reopen the desktop to use what changed.
+  -> exit 0 in 61 s
+PASS the new snapshot and one older one are kept
+  -> exit 0 in 0 s
+  -> exit 0 in 1 s
+PASS the updated desktop opens
+== 6b. what is changed inside Linux stays
+SKIP the dark wallpaper on screen: the Mac's screen is locked [1 checks]
+Successfully set the wallpaper for all desktops to the image /home/me/mine.svg
+PASS a wallpaper of the user's own
+  -> exit 0 in 1 s
+PASS closed
+  -> exit 0 in 2 s
+PASS a text size set in Linux survives closing and opening
+PASS and the wallpaper
+SKIP the own wallpaper on screen: the Mac's screen is locked [1 checks]
+  -> exit 0 in 2 s
+PASS Repair leaves the wallpaper alone
+== 7. a stopped machine is left alone
+  -> exit 0 in 8 s
+PASS stopped
+  -> exit 0 in 0 s
+PASS status says stopped, no window
+PASS close, set and status didn't start it
+== 7b. a preference changed while it was stopped, and the desktop starts with the machine
+Failed to connect to user scope bus via local transport: No such file or directory
+Failed to connect to user scope bus via local transport: No such file or directory
+PASS the desktop starts by itself
+  -> exit 0 in 1 s
+PASS opens
+PASS dark is applied, the text size left alone
+PASS and back, live
+  -> exit 0 in 8 s
+PASS stopped again
+  -> exit 0 in 2 s
+PASS open starts it
+== 8. the other desktop's setup is refused
+PASS setup refuses this machine for the other desktop
+== 9. Restart from Plasma: the machine reboots and Plasma comes back
+PASS Restart: rebooted
+PASS Restart: window back
+== 10. Log Out ends Plasma, not the machine
+PASS Log Out: window gone
+PASS Log Out: machine still runs
+  -> exit 0 in 2 s
+PASS Log Out: opens again
+== 11. Shut Down in Plasma's own dialog stops the machine
+PASS Plasma shows its dialog
+PASS Shut Down: machine stopped
+PASS Shut Down: still stopped 20 s later
+== last. status
+orbstack: Ready { orbctl: "/Applications/OrbStack.app/Contents/MacOS/bin/orbctl", version: "2.3.0" }
+machine: kde-zero-e2e stopped (fedora 45, KDE Plasma), 5.2 GiB on disk
+window: false
+camera bridge: false
+mic bridge: false (setting; the Gnomac app does the capture)
+snapshot: pre-update-20200102-000000 (2026-12-23 04:12 UTC)
+snapshot: pre-update-20261223-051252 (2026-12-23 04:12 UTC)
+== summary: 153 passed, 0 failed, 5 skipped (log: target/e2e/kde-zero-e2e-run.txt)
