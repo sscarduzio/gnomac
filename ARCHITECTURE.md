@@ -49,7 +49,8 @@
 The Mac account is the security boundary; the machine has one user with passwordless sudo (OrbStack's default).
 Setup removes every Linux-side prompt that would only stop that same user: polkit allows all actions for wheel,
 the login keyring is unencrypted, GNOME's lock screen and user switching are locked down. Isolation from other
-Mac users and from the network is OrbStack's job (its machines are reachable only from this Mac).
+Mac users is OrbStack's job. From the network it is not complete: what listens on 0.0.0.0 in a machine is open on all of the Mac's
+network interfaces while OrbStack's "Expose ports to LAN" is on, which is why every bridge asks for the token.
 
 ## The GNOME session's process tree
 `gnome-session.sh` re-execs itself as `sudo unshare -m` to bind-mount the patched viewer privately. sudo would
@@ -134,15 +135,24 @@ or why it can't, and the log has it too (`capture:`, `cmd capture:`, `clipboard:
 
 Capture runs inside the Gnomac process (Swift static library, C API `gnomac_capture_*`), so macOS asks camera/mic
 permission for Gnomac itself; the poller keeps it in line with the saved `camera=`/`mic=` setting while the machine
-runs, so the CLI only changes the setting. **On demand:** Gnomac stays connected to the guest's `cam-sink.py` /
-`mic-sink.py`, which watch PipeWire links to "Mac Camera" / "Mac Microphone" and send `1` (in use) / `0` (idle) back;
-the Mac device runs, and its light/indicator is on, only while a Linux app uses it. A black frame at start makes the
-camera visible to apps before any Mac frame arrives.
-Each service also looks after its own PipeWire device (`sinkauth.watch`): without it, or without an answer from PipeWire, it
-switches the Mac's device off at once and looks again a second later. Still nothing: it ends, and systemd starts it again. That happens on every start of GNOME, which replaces the machine's PipeWire.
+runs, so the CLI only changes the setting.
 
-**Authentication** (`guest/sinkauth.py`, shared by `key-sink`, `clip-sink`, `cam-sink`, `mic-sink`): the ports are reachable from
-every OrbStack machine and container, so each connection first sends the token from `~/.config/gnomac/bridge.token`
+**Camera and microphone** (`guest/mac-media.c`, one process each): the machine's helper dials `host.orb.internal`, which OrbStack brings to the
+Mac's 127.0.0.1, where Gnomac listens (port 5610) while one of the two is on. Nothing listens in the machine, nothing is reachable from the
+network, and macOS's Local Network permission isn't needed for them. Every OrbStack machine and container can reach that port, so
+both ends prove with an HMAC over two nonces that they know the token below; neither sends it. Tested on both sides
+with the other one made up (`scripts/fakemac.py`).
+- **No second clock.** The device leads PipeWire's graph: each block from the Mac starts the next step. So nothing drifts, and there is no reserve and
+  no delay but the block itself (512 samples, 10.7 ms). `node.force-quantum` holds for this device only; the speaker keeps its 2048. A step
+  waits for the one before: PipeWire would queue its sound, as delay that stays.
+- **No codec.** NV12 as the Mac captured it, read from the socket into the app's buffer, some 41 MB/s while in use. It must be one block for both
+  planes: Chrome looks at the first only, and shows black if there are two (what GStreamer's `pipewiresink` makes of NV12).
+- **On demand:** the stream's own state says whether an app uses it: `1` / `0` to the Mac, and the device, its light or indicator, is on only then.
+- If PipeWire goes away, or gives no answer for 3 to 6 s while an app uses the device, the helper ends, the Mac's device goes off with the connection, and systemd starts
+  it again. That happens on every start of GNOME, which replaces the machine's PipeWire.
+
+**Authentication** (`guest/sinkauth.py`, for the other bridges: `key-sink`, `clip-sink`, `passkey-sink`): their ports are reachable from
+every OrbStack machine and container, and from other devices on the network unless OrbStack's "Expose ports to LAN" is off, so each connection first sends the token from `~/.config/gnomac/bridge.token`
 (0600, made once, under a lock, and made again if it is ever empty; Gnomac reads it with `orbctl run` and remembers it until
 a connection is refused), as one line within 5 s. The service answers `ok` once it can take
 input (the key helper only after its RemoteDesktop session is up); Gnomac counts a connection as live only after

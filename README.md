@@ -118,10 +118,10 @@ overview. Keys without Cmd keep going through OrbStack.
   it with **−**, then add the app again with **+**. Or run `tccutil reset Accessibility dev.gnomac.app` and allow it when asked.
 - Gnomac needs the Accessibility permission for this (an event tap). It never records or logs which keys you press;
   its log only says when capture starts and stops. Turning the switch off, or removing the permission, stops it.
-- Keys reach GNOME through a small helper in the machine (`mac-keys`, TCP 5602). It, and the camera and microphone
-  helpers (TCP 5600, 5601) KDE's clipboard helper (TCP 5603) and the passkey helper (TCP 5604), accept only clients presenting a token kept in the machine
-  (`~/.config/gnomac/bridge.token`, mode 600), since other machines and containers on OrbStack's network can reach
-  those ports. Gnomac takes Cmd from macOS only after the helper confirms GNOME can receive keys, and gives it back
+- Keys reach GNOME through a small helper in the machine (`mac-keys`, TCP 5602). It, KDE's clipboard helper (TCP 5603) and the passkey helper (TCP 5604), accept only clients presenting a token kept in the machine
+  (`~/.config/gnomac/bridge.token`, mode 600), since other machines and containers can reach
+  those ports, and so can other devices on your network unless you turn off **Expose ports to LAN** in OrbStack's Machines settings.
+  The camera and microphone use no such port. Gnomac takes Cmd from macOS only after the helper confirms GNOME can receive keys, and gives it back
   as soon as the connection drops.
 
 **Updates** go through **Update System** in the menu-bar item (or `gnomac update`): it takes a `pre-update-…` snapshot
