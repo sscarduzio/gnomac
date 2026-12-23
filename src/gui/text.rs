@@ -81,11 +81,24 @@ pub enum Stage {
     Ready,
 }
 
-pub fn apps_hint(d: Desktop, stage: Stage) -> String {
+pub fn apps_hint(d: Desktop, stage: Stage, changes: bool) -> String {
     match stage {
-        Stage::BeforeSetup => "Choose now: they are installed when Linux is set up.".into(),
+        Stage::BeforeSetup => "Tick what you want in Linux. It is installed at setup.".into(),
         Stage::Stopped => format!("Launch {} on Home to see and change its apps.", d.name()),
-        Stage::Ready => format!("One click installs them in your {} machine.", d.name()),
+        Stage::Ready if changes => "Nothing changes until you click.".into(),
+        Stage::Ready => "Tick what you want in Linux.".into(),
+    }
+}
+
+/// The Apps page's one button: what a click does.
+pub fn change_button(install: usize, remove: usize, stage: Stage) -> String {
+    match (install, remove) {
+        (0, 0) => "Install".into(),
+        (1, _) if matches!(stage, Stage::BeforeSetup) => "Set Up with 1 App".into(),
+        (n, _) if matches!(stage, Stage::BeforeSetup) => format!("Set Up with {n} Apps"),
+        (n, 0) => format!("Install {n}"),
+        (0, m) => format!("Remove {m}"),
+        (n, m) => format!("Install {n}, Remove {m}"),
     }
 }
 
@@ -99,10 +112,16 @@ pub fn import_hint(d: Desktop, stage: Stage) -> String {
 
 pub fn app_text(id: &str) -> &'static str {
     match id {
-        "chrome" => "Google's own browser. Works with the Mac's camera.",
-        "telegram" => "Telegram Desktop. Sign in by scanning a code with your phone.",
-        "whatsapp" => "WhatsApp Web in its own window. Comes with Google Chrome.",
-        _ => "Coding agents in one window. Updates itself.",
+        "chrome" => "Google's own browser, with the Mac's camera.",
+        "telegram" => "Telegram Desktop. Sign in with your phone.",
+        "whatsapp" => "WhatsApp Web in its own window. Needs Google Chrome.",
+        "t3code" => "One window for Claude Code, Codex and OpenCode.",
+        "claude" => "By Anthropic.",
+        "codex" => "By OpenAI. The desktop app is ChatGPT, 1.7 GB.",
+        "opencode" => "Works with many models, some free.",
+        "omp" => "The omp command.",
+        "agy" => "By Google. The agy command.",
+        _ => "",
     }
 }
 

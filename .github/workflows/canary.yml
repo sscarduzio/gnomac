@@ -48,6 +48,24 @@ jobs:
           sudo() { shift; "$@"; }
           apply_chrome && apply_whatsapp && check_whatsapp
           bash scripts/chrome-features.sh
+  agents:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    container: fedora:45
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: The coding agents and their desktop apps still install as we install them, and run
+        run: |
+          dnf install -y -q which findutils procps-ng
+          install -D -m 644 guest/openai.asc /opt/gnomac/openai.asc
+          # shellcheck disable=SC1091
+          . guest/steps.sh
+          sudo() { shift; "$@"; }
+          was=$(cat ~/.bashrc ~/.bash_profile | sha256sum)
+          for a in claude codex opencode omp agy; do "apply_$a"; "check_$a"; "$a" --version; done
+          for a in codexapp opencodeapp agyapp; do "apply_$a"; "check_$a"; done
+          [ "$was" = "$(cat ~/.bashrc ~/.bash_profile | sha256sum)" ] || { echo "::error::an installer changed the shell files"; exit 1; }
+          for a in claude codex opencode omp agy codexapp opencodeapp agyapp; do "remove_$a"; ! "has_$a" || exit 1; done
   kde:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30

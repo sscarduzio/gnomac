@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 G=$1; K=$2; [ "$G" != gnome ] && [ "$K" != gnomac-kde ] || { echo "use machines whose names are not the default ones: a forgotten name must show" >&2; exit 1; }
-APP=${APP:-$PWD/dist/Gnomac.app}; GLOG=~/Library/Logs/gnomac.log
+APP=${APP:-$PWD/dist/Gnomac.app}; GLOG=$GNOMAC_SUPPORT_DIR/gnomac.log; touch "$GLOG"
 BIN=$APP/Contents/MacOS/Gnomac; export GNOMAC_PASTEBOARD=gnomac-e2e-app-$$
 if pgrep -xq Gnomac; then echo "quit Gnomac first: two of them would fight over the keyboard" >&2; exit 1; fi
 use() { printf 'desktop=%s\nmachine=%s\nmachine.gnome=%s\nmachine.kde=%s\ncamera=1\nmic=1\nclipboard=1\ncmd_capture=1\nimmersive=0\nupdate_check=0\n' "$1" "$2" "$G" "$K" > "$GNOMAC_SUPPORT_DIR/settings"; M=$2; }

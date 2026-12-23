@@ -397,4 +397,123 @@ apply_t3code() {
 }
 remove_t3code() { rm -f $T3 ~/.local/share/applications/t3code-appimage.desktop; }
 
+# Coding agents, each its maker's own build. A link in /usr/local/bin has the command found everywhere at once (any shell,
+# the open desktop, T3 Code), without a change to the user's shell files. It also marks the copy as Gnomac's: a command
+# that is there without it is the user's own, and is neither replaced nor removed. Settings, sign-ins and history stay.
+# (command, program)
+has_agent() { [ "$(readlink "/usr/local/bin/$1")" = "$2" ] && [ -x "$2" ]; }
+no_other() {
+  local there
+  there=$(bash -lc "type -P $1" 2>/dev/null) || { [ -e "$2" ] && there=$2; } || return 0
+  echo "you have a copy of your own, which Gnomac leaves alone: ${there/#$HOME/\~}"; exit 1
+}
+add_agent() { # command, program, its maker's installer, what runs that (here it changes no shell files: see each)
+  local get; get=$(mktemp)
+  [ "$(readlink "/usr/local/bin/$1")" = "$2" ] || { no_other "$1" "$2"; sudo -n ln -s "$2" "/usr/local/bin/$1"; }
+  if ! { retry curl -fsSL --proto '=https' -o "$get" "$3" && [ -s "$get" ] && PATH=~/.local/bin:$PATH "${@:4}" "$get" </dev/null; }; then
+    rm -f "$get"; [ -x "$2" ] || sudo -n rm -f "/usr/local/bin/$1"
+    echo "Could not download or run its installer, $3"; exit 1
+  fi
+  rm -f "$get"
+}
+drop_agent() { [ "$(readlink "/usr/local/bin/$1")" != "$2" ] || { sudo -n rm -f "/usr/local/bin/$1"; rm -f "$2"; }; }
+
+# Claude Code: Anthropic's signed packages. Update System updates it, with everything else
+CLAUDE_REPO=/etc/yum.repos.d/claude-code.repo
+has_claude() { rpm -q claude-code >/dev/null; }
+check_claude() { has_claude; }
+apply_claude() {
+  ! has_claude || return 0
+  no_other claude ~/.local/bin/claude
+  printf '[claude-code]\nname=Claude Code\nbaseurl=https://downloads.claude.ai/claude-code/rpm/stable\nenabled=1\ngpgcheck=1\nrepo_gpgcheck=1\ngpgkey=https://downloads.claude.ai/keys/claude-code.asc\n' |
+    sudo -n tee $CLAUDE_REPO >/dev/null
+  dnf_install claude-code || { sudo -n rm -f $CLAUDE_REPO; echo "It could not be downloaded from claude.ai"; exit 1; }
+}
+remove_claude() { ! has_claude || sudo -n dnf remove -y -q claude-code; sudo -n rm -f $CLAUDE_REPO; }
+
+# Codex keeps its programs in ~/.codex, beside the settings and sign-in: only the programs go
+CODEX=~/.local/bin/codex
+has_codex() { has_agent codex $CODEX; }
+check_codex() { has_codex; }
+apply_codex() { add_agent codex $CODEX https://chatgpt.com/codex/install.sh env CODEX_NON_INTERACTIVE=1 sh; }
+remove_codex() {
+  [ "$(readlink /usr/local/bin/codex)" != $CODEX ] || rm -rf ~/.codex/packages/standalone
+  drop_agent codex $CODEX
+}
+
+OPENCODE=~/.opencode/bin/opencode
+opencode_installer() { bash "$1" --no-modify-path; }
+has_opencode() { has_agent opencode $OPENCODE; }
+check_opencode() { has_opencode; }
+apply_opencode() { add_agent opencode $OPENCODE https://opencode.ai/install opencode_installer; }
+remove_opencode() {
+  [ "$(readlink /usr/local/bin/opencode)" != $OPENCODE ] || rm -f ${OPENCODE}2
+  drop_agent opencode $OPENCODE
+}
+
+# Its installer checks the release's signature with openssl
+OMP=~/.local/bin/omp
+has_omp() { has_agent omp $OMP; }
+check_omp() { has_omp; }
+apply_omp() { command -v openssl >/dev/null || dnf_install openssl; add_agent omp $OMP https://omp.sh/install sh; }
+remove_omp() { drop_agent omp $OMP; }
+
+# Its installer ends with `agy install`, which edits the shell files (a PATH line, aliases): not needed here
+AGY=~/.local/bin/agy
+agy_installer() { sed -i 's/^\( *"$BINARY_PATH" install\)/\1 --skip-path --skip-aliases/' "$1"; bash "$1"; }
+has_agy() { has_agent agy $AGY; }
+check_agy() { has_agy; }
+apply_agy() { add_agent agy $AGY https://antigravity.google/cli/install.sh agy_installer; }
+remove_agy() { drop_agent agy $AGY; }
+
+# Their desktop apps. ChatGPT, which has Codex in it: OpenAI's signed package, which brings its own repository along
+has_codexapp() { rpm -q chatgpt >/dev/null; }
+check_codexapp() { has_codexapp; }
+apply_codexapp() {
+  has_codexapp || dnf_install --repofrompath="gnomac-openai,https://persistent.oaistatic.com/codex-app-prod/linux/rpm/aarch64" \
+    --setopt=gnomac-openai.gpgcheck=1 --setopt=gnomac-openai.repo_gpgcheck=1 --setopt=gnomac-openai.gpgkey=file://$D/openai.asc chatgpt ||
+    { echo "It could not be downloaded from OpenAI"; exit 1; }
+}
+remove_codexapp() { ! has_codexapp || sudo -n dnf remove -y -q chatgpt; }
+
+# AppImages that update themselves: the newest one, by the checksum in the feed the app itself updates from
+app_image() { # folder in ~/Applications, name, window class, link type, its icon in the image, a variable for it (or none); stdin: address and SHA-512 or SHA-256
+  local dir=~/Applications/$1 app=~/Applications/$1/$1.AppImage url sum
+  mkdir -p "$dir" ~/.local/share/applications
+  if [ ! -x "$app" ]; then
+    read -r url sum
+    [[ $url == https://* ]] || { echo "It could not be downloaded: its maker's server did not answer"; exit 1; }
+    retry curl -fsSL --proto '=https' -o "$app.part" "$url"
+    echo "$sum  $app.part" | "sha$((${#sum} * 4))sum" -c --quiet
+    chmod +x "$app.part"; mv "$app.part" "$app"
+  fi
+  (cd "$dir" && "$app" --appimage-extract "$5" >/dev/null && mv -f "squashfs-root/$5" icon.png && rm -rf squashfs-root)
+  printf '[Desktop Entry]\nType=Application\nName=%s\nExec=env -u DISPLAY%s %s %%U\nIcon=%s/icon.png\nTerminal=false\nCategories=Development;\nStartupWMClass=%s\nMimeType=x-scheme-handler/%s;\n' \
+    "$2" "${6:+ $6}" "$app" "$dir" "$3" "$4" > ~/.local/share/applications/gnomac-"$1".desktop
+}
+has_image() { [ -x ~/Applications/"$1/$1".AppImage ]; }
+drop_image() { rm -rf ~/Applications/"$1" ~/.local/share/applications/gnomac-"$1".desktop; }
+
+# 2.6.7 draws with the GPU in a way OrbStack's refuses (Mesa's Venus driver aborts in vkQueueSubmit, and the app with it).
+# Without a Vulkan driver it draws by itself, on the CPU
+has_opencodeapp() { has_image opencode; }
+check_opencodeapp() { has_opencodeapp && [ -f ~/.local/share/applications/gnomac-opencode.desktop ]; }
+apply_opencodeapp() {
+  { has_opencodeapp || retry curl -fsSL --proto '=https' https://opencode.ai/update/api/latest/desktop/opencode |
+    python3 -c 'import json, sys; t = json.load(sys.stdin)["metadata"]["targets"]["linux-arm64-appimage"]; print(t["url"], t["sha256"])' 2>/dev/null; } |
+    app_image opencode OpenCode ai.opencode.desktop opencode opencode.png VK_DRIVER_FILES=/dev/null
+}
+remove_opencodeapp() { drop_image opencode; }
+
+has_agyapp() { has_image antigravity; }
+check_agyapp() { has_agyapp && [ -f ~/.local/share/applications/gnomac-antigravity.desktop ]; }
+apply_agyapp() {
+  # what its AppImage starts with; other AppImages bring their own
+  { rpm -q fuse fuse-libs >/dev/null && [ -e /usr/lib64/libz.so ]; } || dnf_install fuse fuse-libs zlib-devel
+  { has_agyapp || retry curl -fsSL --proto '=https' https://antigravity-hub-auto-updater-974169037036.us-central1.run.app/manifest/latest-arm64-linux-arm64.yml |
+    python3 -c 'import base64, re, sys; y = sys.stdin.read(); print(re.search(r"url: (\S+)", y)[1], base64.b64decode(re.search(r"sha512: (\S+)", y)[1]).hex())' 2>/dev/null; } |
+    app_image antigravity Antigravity antigravity-app antigravity antigravity-app.png
+}
+remove_agyapp() { drop_image antigravity; }
+
 "$@"

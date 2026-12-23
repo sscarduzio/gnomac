@@ -55,6 +55,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/mac-passkey.service",
     "units/mac-keys.service",
     "gnomac.sudoers",
+    "openai.asc",
     "rtkit-orbstack.conf",
     "dconf/00-gnomac",
     "dconf/00-gnomac.locks",
@@ -241,6 +242,14 @@ pub const STEPS: &[Step] = &[
     extra("telegram", "Installing Telegram"),
     extra("whatsapp", "Installing WhatsApp"),
     extra("t3code", "Installing T3 Code"),
+    extra("claude", "Installing Claude Code"),
+    extra("codex", "Installing Codex"),
+    extra("opencode", "Installing OpenCode"),
+    extra("omp", "Installing Oh My Pi"),
+    extra("agy", "Installing Antigravity CLI"),
+    Step { deps: &["openai.asc"], ..extra("codexapp", "Installing ChatGPT with Codex") },
+    extra("opencodeapp", "Installing the OpenCode app"),
+    extra("agyapp", "Installing the Antigravity app"),
     gnome(
         "session",
         "Installing the GNOME autostart unit",
@@ -268,11 +277,28 @@ pub const STEPS: &[Step] = &[
     ),
 ];
 
-/// Steps an open desktop doesn't notice; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "media", "chrome", "telegram", "whatsapp", "t3code"];
+/// Steps an open desktop doesn't notice, as it doesn't an extra; after any other one it must be reopened to use what changed.
+const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "media"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
-pub const EXTRAS: &[(&str, &str)] = &[("chrome", "Google Chrome"), ("telegram", "Telegram"), ("whatsapp", "WhatsApp"), ("t3code", "T3 Code")];
+pub const EXTRAS: &[(&str, &str)] = &[
+    ("chrome", "Google Chrome"),
+    ("telegram", "Telegram"),
+    ("whatsapp", "WhatsApp"),
+    ("t3code", "T3 Code"),
+    ("claude", "Claude Code"),
+    ("codex", "Codex"),
+    ("opencode", "OpenCode"),
+    ("omp", "Oh My Pi"),
+    ("agy", "Antigravity CLI"),
+    ("codexapp", "ChatGPT with Codex"),
+    ("opencodeapp", "OpenCode's desktop app"),
+    ("agyapp", "Antigravity's desktop app"),
+];
+
+/// The coding agents, commands for the terminal, each with the extra that is its maker's desktop app.
+pub const AGENTS: &[(&str, Option<&str>)] =
+    &[("claude", None), ("codex", Some("codexapp")), ("opencode", Some("opencodeapp")), ("omp", None), ("agy", Some("agyapp"))];
 
 /// Does extra `id` need `other`? (WhatsApp is its website in a Chrome window.)
 fn needs(id: &str, other: &str) -> bool {
@@ -450,6 +476,8 @@ pub enum Event<'a> {
         skipped: bool,
     },
     Line(&'a str),
+    /// An app of `set_extras`: starting (None), or how it went
+    App(&'static str, Option<&'a Result<(), String>>),
 }
 
 /// Which desktop a machine is for, as text: the marker (written before the first step since 0.2.1; 0.2.0 wrote it on
@@ -504,6 +532,8 @@ pub struct Done {
     pub reopen: bool,
     /// what was not done, though everything else works
     pub warnings: Vec<String>,
+    /// apps chosen for a new machine that could not be installed
+    pub failed: Vec<Outcome>,
 }
 
 /// Desktop files written by this Gnomac, for what runs before setup does (Update System builds the viewer).
@@ -517,22 +547,96 @@ fn apply_step(orb: &Orb, machine: &str, s: &Step, (check, apply): (&str, &str), 
     if orb.check(machine, check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) }
 }
 
-/// Install or remove one extra (and what must come or go with it) on a machine that is set up, and nothing else.
-pub fn set_extra(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, id: &str, install: bool, on: &mut dyn FnMut(Event)) -> Result<(), String> {
-    refuse_other_desktop(orb, machine, desktop)?;
-    for s in STEPS.iter().filter(|s| along_with(id, install).any(|e| e == s.id)) {
-        let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
+/// How it went with one app.
+pub type Outcome = (&'static str, Result<(), String>);
+
+/// What the user sees an app as: its name, and for a coding agent which part of it: "OpenCode", "desktop app".
+pub fn part_of(id: &str) -> (&str, Option<&'static str>) {
+    let name = |id: &'static str| EXTRAS.iter().find(|e| e.0 == id).map_or(id, |e| e.1);
+    match AGENTS.iter().find(|(agent, app)| *agent == id || *app == Some(id)) {
+        Some((agent, _)) => (name(agent), Some(if *agent == id { "terminal command" } else { "desktop app" })),
+        None => (EXTRAS.iter().find(|e| e.0 == id).map_or(id, |e| e.1), None),
+    }
+}
+
+/// The same within a sentence: "OpenCode desktop app"
+pub fn name_of(id: &str) -> String {
+    match part_of(id) {
+        (name, Some(part)) => format!("{name} {part}"),
+        (name, None) => name.into(),
+    }
+}
+
+/// "1 removed, 3 installed, Codex failed: no network"
+pub fn summary(removed: &[Outcome], installed: &[Outcome]) -> String {
+    let good = |all: &[Outcome], done: &str| match all.iter().filter(|a| a.1.is_ok()).count() {
+        0 => None,
+        n => Some(format!("{n} {done}")),
+    };
+    let failed: Vec<_> = [(removed, "removing "), (installed, "")]
+        .into_iter()
+        .flat_map(|(all, what)| all.iter().filter_map(move |(id, r)| Some((format!("{what}{}", name_of(id)), r.as_ref().err()?))))
+        .collect();
+    let bad = match failed.as_slice() {
+        [] => None,
+        [(name, e)] => Some(format!("{name} failed: {e}")),
+        many => Some(format!("{} failed: {}", many.len(), many.iter().map(|f| f.0.as_str()).collect::<Vec<_>>().join(", "))),
+    };
+    let end = if bad.is_none() { "." } else { "" };
+    [good(removed, "removed"), good(installed, "installed"), bad].into_iter().flatten().collect::<Vec<_>>().join(", ") + end
+}
+
+/// Select an app or not, with what must come or go with it.
+pub fn choose(list: &mut Vec<String>, id: &str, install: bool) {
+    for e in along_with(id, install) {
+        list.retain(|x| x != e);
         if install {
-            let check = script("check");
-            if !orb.check(machine, &check)? {
-                apply_step(orb, machine, s, (&check, &script("apply")), on)?;
-            }
-            orb.ask(machine, &record_script(s.id, &step_version(s, desktop)))?;
-        } else {
-            remove_extra(orb, machine, mac_home, s.id, on)?;
+            list.push(e.into());
         }
     }
-    Ok(())
+}
+
+/// Install or remove extras (and what must come or go with them) on a machine that is set up, and nothing else. One after
+/// another; one that fails holds up only what needs it.
+/// ponytail: no parallel downloads: most use dnf, which takes turns anyway; split download from install if this is too slow.
+pub fn set_extras(
+    orb: &Orb,
+    machine: &str,
+    desktop: Desktop,
+    mac_home: &str,
+    ids: &[&str],
+    install: bool,
+    on: &mut dyn FnMut(Event),
+) -> Result<Vec<Outcome>, String> {
+    refuse_other_desktop(orb, machine, desktop)?;
+    if install {
+        refresh_files(orb, machine, desktop)?; // set up by an older Gnomac, it lacks what a newer step uses
+    }
+    let mut all: Vec<Outcome> = vec![];
+    for s in STEPS.iter().filter(|s| ids.iter().any(|id| along_with(id, install).any(|e| e == s.id))) {
+        let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
+        if !install && !ids.contains(&s.id) && orb.check(machine, &script("has")) == Ok(false) {
+            continue; // would go along, but isn't there
+        }
+        let check = script("check");
+        let there = install && orb.check(machine, &check) == Ok(true);
+        on(Event::App(s.id, None));
+        let r = match all.iter().find(|(e, r)| install && r.is_err() && needs(s.id, e)) {
+            Some((e, _)) => Err(format!("it needs {}, which failed", name_of(e))),
+            None if !install => remove_extra(orb, machine, mac_home, s.id, on),
+            None => if there { Ok(()) } else { apply_step(orb, machine, s, (&check, &script("apply")), on) }
+                .and_then(|_| orb.ask(machine, &record_script(s.id, &step_version(s, desktop))).map(drop)),
+        };
+        let r = r.map_err(|e| e.strip_prefix(&format!("{}: ", s.title)).unwrap_or(&e).trim().to_string());
+        if let Err(e) = &r {
+            on(Event::Line(&format!("{}: {e}", s.title)));
+        }
+        on(Event::App(s.id, Some(&r)));
+        if !there || r.is_err() || ids.contains(&s.id) {
+            all.push((s.id, r)); // not what was there already for others
+        }
+    }
+    Ok(all)
 }
 
 fn remove_extra(orb: &Orb, machine: &str, mac_home: &str, id: &str, on: &mut dyn FnMut(Event)) -> Result<(), String> {
@@ -592,10 +696,11 @@ grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnom
             }
             Err(e) if s.extra => {
                 on(Event::Line(&e));
-                let name = EXTRAS.iter().find(|x| x.0 == s.id).map_or(s.id, |x| x.1);
+                let name = name_of(s.id);
                 done.warnings.push(if recorded.is_some() {
                     format!("{name} was not brought up to date (Repair tries again). {e}")
                 } else {
+                    done.failed.push((s.id, Err(e.strip_prefix(&format!("{}: ", s.title)).unwrap_or(&e).trim().to_string())));
                     format!("{name} was not installed: try again on the Apps page. {e}")
                 });
                 continue;
@@ -603,7 +708,7 @@ grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnom
             r => r?,
         }
         orb.ask(machine, &record_script(s.id, &want))?;
-        done.reopen |= !QUIET.contains(&s.id);
+        done.reopen |= !s.extra && !QUIET.contains(&s.id);
     }
     if let Some(e) = no_viewer {
         return Err(format!("{e}\nEverything else is set up, but {} can't open without its window viewer: Repair tries again.", desktop.name()));
@@ -765,7 +870,7 @@ mod tests {
         assert!(!ids(&[]).contains(&"chrome"));
         assert!(ids(&["chrome"]).contains(&"chrome") && !ids(&["chrome"]).contains(&"t3code"));
         assert!(ids(&["whatsapp"]).contains(&"chrome"), "WhatsApp runs in Chrome");
-        assert_eq!(ids(&["t3code", "whatsapp", "telegram"]).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
+        assert_eq!(ids(&EXTRAS.iter().map(|e| e.0).collect::<Vec<_>>()).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
         // per desktop: each gets its own packages, settings and session; shared steps (layer, audio, ...) in both
         let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
         let gn = ids(&[]);
@@ -782,6 +887,27 @@ mod tests {
         assert!(title_matches(&kde, "KDE Plasma — m") && !title_matches(&kde, "KDE Plasma — m2") && !title_matches(&kde, "GNOME — gnome"));
         assert!(asset("kde/window-title.c").contains(&format!("u\"{KDE_TITLE}\"")));
         assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
+    }
+
+    #[test]
+    fn agents_are_extras_after_the_apps() {
+        // the Apps page: a card with the extras before the first agent, a card with a row for each agent and its app
+        let first = EXTRAS.iter().position(|e| e.0 == AGENTS[0].0).unwrap();
+        let mut rows: Vec<_> = AGENTS.iter().flat_map(|(id, app)| std::iter::once(*id).chain(*app)).collect();
+        let mut listed: Vec<_> = EXTRAS[first..].iter().map(|e| e.0).collect();
+        rows.sort();
+        listed.sort();
+        assert_eq!(rows, listed);
+        // each can be told apart from a copy the user put there, and is fetched over https only
+        for (id, app) in AGENTS {
+            // the command and the desktop app never bring or take each other along
+            for part in std::iter::once(*id).chain(*app) {
+                assert!([true, false].iter().all(|install| along_with(part, *install).eq([part])), "{part}");
+            }
+            let code = step_code(id).unwrap();
+            assert!(code.contains("no_other"), "{id} could replace the user's own");
+            assert!(code.split("http://").count() == 1 && code.contains("https://"), "{id}");
+        }
     }
 
     #[test]
@@ -830,6 +956,42 @@ mod tests {
         assert!(seen.contains("remove_t3code\n") && seen.contains("/^t3code /d"), "{seen}");
         assert!(!seen.contains("apply_t3code\n") && !seen.contains("apply_telegram\n"), "{seen}");
         [log, o.bin, o2.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
+    }
+
+    #[test]
+    fn several_apps_one_failing() {
+        let log = std::env::temp_dir().join(format!("gnomac-several-{}", std::process::id()));
+        // nothing is there until it is applied; Codex and Chrome can't be downloaded
+        let body = format!(
+            r#"s=$(cat); L={}; touch $L; case "$s" in *"cat ~/.config/gnomac/desktop"*) printf 'DESKTOP=gnome\nsession 1.a\n';; esac
+               a=$(grep -oE "^apply_[a-z0-9]+$" <<<"$s"); c=$(grep -oE "^check_[a-z0-9]+$" <<<"$s")
+               case "$a" in apply_codex|apply_chrome) echo no network; exit 1;; ?*) echo "$a" >> $L;; esac
+               [ -z "$c" ] || grep -qx "apply_${{c#check_}}" $L || exit 1; true"#,
+            log.display()
+        );
+        let o = crate::orb::fake_orb("several", "running", &body);
+        let seen = std::cell::RefCell::new(vec![]);
+        let mut on = |ev: Event| {
+            if let Event::App(id, r) = ev {
+                seen.borrow_mut().push((id, r.map(|r| r.is_ok())));
+            }
+        };
+        let mut go = |ids: &[&str]| set_extras(&o, "m", Desktop::Gnome, "/Users/me", ids, true, &mut on).unwrap();
+        // the one in the middle fails, those after it are installed
+        let all = go(&["opencode", "codex", "claude"]);
+        assert_eq!(all.iter().map(|a| (a.0, a.1.is_ok())).collect::<Vec<_>>(), [("claude", true), ("codex", false), ("opencode", true)]);
+        assert_eq!(summary(&[], &all), "2 installed, Codex terminal command failed: no network");
+        // what needs a failed one is not tried
+        let all = go(&["whatsapp", "telegram"]);
+        assert_eq!(summary(&[], &all), "1 installed, 2 failed: Google Chrome, WhatsApp");
+        assert_eq!(all.iter().find(|a| a.0 == "whatsapp").unwrap().1, Err("it needs Google Chrome, which failed".into()));
+        assert_eq!(summary(&[], &go(&["claude"])), "1 installed.");
+        assert_eq!(seen.borrow()[..4], [("claude", None), ("claude", Some(true)), ("codex", None), ("codex", Some(false))]);
+        assert!(!std::fs::read_to_string(&log).unwrap().contains("whatsapp"));
+        let no = |id| (id, Err("no".to_string()));
+        assert_eq!(summary(&[("omp", Ok(()))], &[("claude", Ok(())), no("codex")]), "1 removed, 1 installed, Codex terminal command failed: no");
+        assert_eq!(summary(&[no("omp")], &[("claude", Ok(()))]), "1 installed, removing Oh My Pi terminal command failed: no");
+        [log, o.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
 
     #[test]

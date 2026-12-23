@@ -2,8 +2,14 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
-## Unreleased
+## 0.3.0 - unreleased
 
+- **A clearer Apps page:** a tick means the app is in Linux. Tick and untick as you like, then click once: the button says what it does ("Install 2, Remove 1"), and Undo takes your changes back.
+  One that fails doesn't stop the others, says why, and stays marked for a second try.
+- **Coding agents:** the Apps page has a second card: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, to tick like the apps. They come from their makers, and work at once in
+  every terminal; T3 Code finds Claude Code and Codex. Removing one keeps its settings, sign-in and history; a copy you installed yourself is left alone.
+- **Their desktop apps** have a column of their own, so you can have the command, the app or both: ChatGPT with Codex, OpenCode and Antigravity.
+- In Terminal: `gnomac install claude codex omp` (`remove` takes several too), or at setup `--extras claude,codex`.
 - **Your voice reaches Linux almost at once:** some 15 ms on the way instead of about 150, and still without holes.
 - **A sharper camera picture:** it is no longer compressed on its way to Linux.
 - **The camera and microphone no longer need macOS's Local Network permission**, and no port of theirs is open on your network. (Cmd keys, KDE's clipboard and phone passkeys still do.)

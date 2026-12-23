@@ -19,12 +19,13 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   version                   Gnomac's version
   status                    OrbStack, machine, setup and window state
   setup [--desktop gnome|kde] [--extras a,b]
-                            create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code).
+                            create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code; coding agents:
+                            claude, codex, opencode, omp, agy; their desktop apps: codexapp, opencodeapp, agyapp).
                             --desktop switches to that desktop and its own machine (gnome / gnomac-kde)
   open | close              open / close the desktop's window
   update                    snapshot, then update Fedora packages and Flatpak apps (same Fedora release)
   fullscreen                switch the desktop's window in or out of macOS full screen (Control-Option-Command-F)
-  install APP | remove APP  one of those apps, in Linux
+  install APP... | remove APP...  those apps, in Linux
   start | stop              start / stop the machine
   chrome-import [PROFILE]   copy a Mac Chrome profile's logins, bookmarks and history into Linux Chrome
   t3-import                 copy the T3 web app's preferences (labs, threads, ...) into T3 Code in Linux
@@ -55,6 +56,23 @@ fn main() {
         eprintln!("error: {e}");
         std::process::exit(1);
     }
+}
+
+/// Install or remove apps, saying how each went; an error if one failed.
+fn change_apps(o: &orb::Orb, ids: &[&str], install: bool) -> Result<(), String> {
+    let done = if install { "installed" } else { "removed" };
+    let (remove, add): (&[&str], &[&str]) = if install { (&[], ids) } else { (ids, &[]) };
+    let (gone, new) = app::set_extras(o, remove, add, &mut |ev| match ev {
+        provision::Event::Line(l) => app::log(l),
+        provision::Event::App(id, Some(r)) => println!("{}: {}", provision::name_of(id), if r.is_ok() { done } else { "failed" }),
+        _ => {}
+    })?;
+    let text = provision::summary(&gone, &new);
+    if gone.iter().chain(&new).any(|a| a.1.is_err()) {
+        return Err(text);
+    }
+    println!("{}", if gone.is_empty() && new.is_empty() { "Saved: Linux isn't set up yet, and gets its apps at setup." } else { &text });
+    Ok(())
 }
 
 fn cli(args: &[String]) -> Result<(), String> {
@@ -88,24 +106,19 @@ fn cli(args: &[String]) -> Result<(), String> {
                     app::log(&msg);
                 }
                 provision::Event::Line(l) => app::log(l),
+                provision::Event::App(..) => {}
             });
             app::log(&format!("== setup result: {r:?}"));
             r?.warnings.iter().for_each(|w| println!("warning: {w}"));
             // a machine that was set up before goes by its own record: what is asked for now comes on top
-            for id in &asked {
-                app::set_extra(&orb()?, id, true, &mut |ev| {
-                    if let provision::Event::Line(l) = ev {
-                        app::log(l)
-                    }
-                })?;
+            if !asked.is_empty() {
+                change_apps(&orb()?, &asked.iter().map(String::as_str).collect::<Vec<_>>(), true)?;
             }
             println!("[{:>4.0}s] setup complete", t0.elapsed().as_secs_f64());
         }
-        [what @ ("install" | "remove"), id] if provision::EXTRAS.iter().any(|e| e.0 == *id) => app::set_extra(&orb()?, id, *what == "install", &mut |ev| {
-            if let provision::Event::Line(l) = ev {
-                app::log(l)
-            }
-        })?,
+        [what @ ("install" | "remove"), ids @ ..] if !ids.is_empty() && ids.iter().all(|id| provision::EXTRAS.iter().any(|e| e.0 == *id)) => {
+            change_apps(&orb()?, ids, *what == "install")?
+        }
         ["open"] => say(app::open_window(&orb()?, &cfg)?),
         ["close"] => app::close_window(&orb()?, &cfg)?,
         // For the e2e tests (scripts/e2e-clip.sh): the app's clipboard bridge without the app, on a private pasteboard
@@ -125,6 +138,7 @@ fn cli(args: &[String]) -> Result<(), String> {
                     println!("{}/{} {}{}", index + 1, total, title, if skipped { " (done)" } else { "" })
                 }
                 provision::Event::Line(l) => println!("{l}"),
+                provision::Event::App(..) => {}
             })?;
             println!("{r}");
         }

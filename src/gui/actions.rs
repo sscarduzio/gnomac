@@ -163,9 +163,25 @@ impl Controller {
             }
             act::RESOURCES => self.configure_resources(st.resources.unwrap_or_default(), st.running()),
             act::SHOW_WINDOW => self.show(),
+            act::INSTALL => {
+                let v = View::now(c, st);
+                if v.before_setup() {
+                    self.show_page(0); // setup installs them, and Home shows how it goes
+                    self.handle(act::LAUNCH);
+                } else {
+                    change_apps(mtm, &v);
+                }
+            }
+            act::UNDO => shared(|s| {
+                s.marks.clear();
+                s.apps.clear();
+                if s.row == act::INSTALL {
+                    s.message.clear();
+                }
+            }),
             t => {
                 if let Some(p) = usize::try_from(t - act::EXTRA).ok().and_then(|i| EXTRAS.get(i)) {
-                    set_extra(mtm, t, p, &st, &c);
+                    toggle_extra(p.0, View::now(c, st));
                 } else if let Some(p) = usize::try_from(t - act::PREF).ok().and_then(|i| app::PREFS.get(i)) {
                     toggle_pref(p, st.running());
                 }
@@ -174,11 +190,51 @@ impl Controller {
         self.redraw();
     }
 
+    /// Click a box or button as a person does: one that is off or hidden does nothing.
+    pub(super) fn click(&self, tag: isize) {
+        let ui = self.ivars().borrow();
+        let b = ui
+            .boxes
+            .iter()
+            .map(|b| (b.0, &b.1))
+            .chain(ui.buttons.iter().map(|b| (b.0, &b.1)))
+            .find(|(k, b)| *k == tag && b.isEnabled() && !b.isHidden())
+            .map(|b| b.1.clone());
+        drop(ui); // the click borrows it
+        match b {
+            Some(b) => unsafe { b.performClick(None) },
+            None => println!("{tag}: off"),
+        }
+    }
+
+    /// The Apps page as text.
+    pub(super) fn say(&self) {
+        let ui = self.ivars().borrow();
+        let text = |k| ui.labels.iter().find(|l| l.0 == k).map(|l| l.1.stringValue().to_string()).unwrap_or_default();
+        let b = &ui.buttons.iter().find(|b| b.0 == act::INSTALL).expect("the button").1;
+        println!("[{}]{} {}", b.title(), if b.isEnabled() { "" } else { " off" }, text(lbl::APPS));
+        for (k, b, l) in &ui.boxes {
+            let s = b.state();
+            let mark = if s == NSControlStateValueOn {
+                "x"
+            } else if s == NSControlStateValueMixed {
+                "-"
+            } else {
+                " "
+            };
+            println!("[{mark}] {}: {} | {}", extra(*k).map_or("", |e| e.0), l.stringValue(), text(*k));
+        }
+    }
+
     fn choose_desktop(&self) {
         let i = self.ivars().borrow().desktop.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
         let Some(d) = usize::try_from(i).ok().and_then(|i| provision::DESKTOPS.get(i)).copied() else { return };
         let Some(c) = save(|c| c.set_desktop(d)) else { return };
-        shared(|s| s.status = None);
+        shared(|s| {
+            s.status = None;
+            s.marks.clear(); // another machine, with other apps
+            s.apps.clear();
+        });
         REFRESH.store(true, Ordering::SeqCst);
         // that desktop may be running since before a preference was changed
         work(&format!("Switching to {}", d.name()), move || {
@@ -252,7 +308,7 @@ impl Controller {
     }
 
     pub(super) fn draw(&self, c: Config, st: Status) {
-        let v = View { st, c, busy: is_busy(), update: shared(|s| s.update.clone()) };
+        let v = View::now(c, st);
         let ui = self.ivars().borrow();
         if VISIBLE.load(Ordering::SeqCst) {
             ui.draw_labels(&v);
@@ -276,18 +332,76 @@ struct View {
     st: Status,
     busy: bool,
     update: Option<String>,
+    marks: Vec<(&'static str, bool)>,
+    apps: Vec<(&'static str, AppState)>,
 }
 
 impl View {
+    fn now(c: Config, st: Status) -> View {
+        shared(|s| View { c, st, busy: s.busy.is_some(), update: s.update.clone(), marks: s.marks.clone(), apps: s.apps.clone() })
+    }
     fn ready(&self) -> bool {
         self.st.orb().is_some()
     }
     fn idle(&self) -> bool {
         !self.busy && !self.st.locked
     }
-    /// Is this extra on the machine or, before setup, chosen for it?
+    /// Is this extra on the machine?
     fn has(&self, id: &str) -> bool {
-        if self.before_setup() { self.c.extras.iter().any(|e| e == id) } else { self.st.setup.as_ref().is_some_and(|r| r.extras.contains(&id)) }
+        !self.before_setup() && self.st.setup.as_ref().is_some_and(|r| r.extras.contains(&id))
+    }
+    /// Can the page say what is in Linux? Not of a stopped machine, nor of one another Gnomac is changing.
+    fn known(&self) -> bool {
+        self.before_setup() || self.st.setup.is_some()
+    }
+    /// Shall it be installed (true) or removed (false)? With what must come or go with it.
+    fn mark(&self, id: &str) -> Option<bool> {
+        self.st.setup.as_ref().filter(|r| r.installed)?;
+        let want = !self.has(id);
+        self.marks.iter().any(|(m, w)| *w == want && self.has(m) != *w && provision::along_with(m, want).any(|e| e == id)).then_some(want)
+    }
+    /// Does its box have a tick? Before setup the choice is saved, and setup installs it.
+    fn ticked(&self, id: &str) -> bool {
+        if self.before_setup() { self.c.extras.iter().any(|e| e == id) } else { self.mark(id).unwrap_or(self.has(id)) }
+    }
+    /// What a click on the button removes and installs.
+    fn plan(&self) -> (Vec<&'static str>, Vec<&'static str>) {
+        let ids = |f: &dyn Fn(&str) -> bool| EXTRAS.iter().map(|e| e.0).filter(|id| f(id)).collect();
+        if self.before_setup() {
+            (vec![], ids(&|id| self.ticked(id)))
+        } else {
+            (ids(&|id| self.mark(id) == Some(false)), ids(&|id| self.mark(id) == Some(true)))
+        }
+    }
+    /// How the last click goes, or went, for an app that isn't as it shall be.
+    fn app(&self, id: &str) -> Option<&AppState> {
+        self.apps.iter().find(|a| a.0 == id && self.mark(id).is_some()).map(|a| &a.1)
+    }
+    /// The word under an app's box, and its color.
+    fn status(&self, id: &str) -> (&'static str, Retained<NSColor>) {
+        let (quiet, red) = (NSColor::secondaryLabelColor, NSColor::systemRedColor);
+        match (self.app(id), self.mark(id)) {
+            (Some(AppState::Waiting), _) => ("Waiting…", quiet()),
+            (Some(AppState::Working), Some(false)) => ("Removing…", quiet()),
+            (Some(AppState::Working), _) => ("Installing…", quiet()),
+            (Some(AppState::Failed(_)), _) => ("Failed", red()),
+            (None, Some(false)) => ("Will Remove", red()),
+            (None, Some(true)) => ("Will Install", NSColor::controlAccentColor()),
+            (None, None) if self.has(id) => ("Installed", quiet()),
+            (None, None) if self.ticked(id) => ("Will Install", NSColor::controlAccentColor()),
+            (None, None) => ("", quiet()),
+        }
+    }
+    /// Why an agent, or its desktop app, could not be installed.
+    fn failure(&self, id: &str) -> Option<String> {
+        let app = AGENTS.iter().find(|a| a.0 == id).and_then(|a| a.1);
+        let why = [Some(id), app].into_iter().flatten().filter_map(|i| match (self.app(i), app) {
+            (Some(AppState::Failed(e)), None) => Some(upper(e)),
+            (Some(AppState::Failed(e)), _) => Some(format!("{}: {e}", upper(provision::part_of(i).1.unwrap_or_default()))),
+            _ => None,
+        });
+        let why: Vec<_> = why.collect();
+        (!why.is_empty()).then(|| format!("⚠️ {}", why.join(" ")))
     }
     /// What the Apps and Import pages are about: a stopped machine can't be asked what it has.
     fn stage(&self) -> text::Stage {
@@ -315,6 +429,8 @@ impl View {
             act::CHROME_IMPORT => act && self.st.installed() && self.has("chrome"),
             act::T3_IMPORT => act && self.st.installed() && self.has("t3code"),
             act::SSH_IMPORT | act::GH_IMPORT => act && self.st.installed(),
+            act::INSTALL => act && self.plan() != (vec![], vec![]) && (self.before_setup() || st.installed()),
+            act::UNDO => self.idle(),
             k if k >= act::EXTRA => self.idle() && (self.before_setup() || act && self.st.installed()),
             act::CAMERA | act::MIC | act::PASSKEY => act && st.running() && st.installed(),
             _ => act && st.machine.is_some(),
@@ -335,11 +451,14 @@ impl View {
         let (st, c) = (&self.st, &self.c);
         let update = self.update.as_deref();
         let (row, message) = shared(|s| (s.row, s.message.clone()));
-        if k == row && !message.is_empty() {
+        if k == text_row(row) && !message.is_empty() {
             return Some(message);
         }
         Some(match k {
-            lbl::APPS => text::apps_hint(c.desktop, self.stage()),
+            lbl::APPS if st.locked && !self.known() => "Another setup, install or update of this machine is running.".into(),
+            lbl::APPS if st.running() && !self.known() => "Looking at what is in Linux…".into(),
+            lbl::APPS => text::apps_hint(c.desktop, self.stage(), self.plan() != (vec![], vec![])),
+            lbl::AGENTS => "250 to 500 MB each. Sign in to them in Linux.".into(),
             lbl::IMPORT => text::import_hint(c.desktop, self.stage()),
             act::CHROME_IMPORT | act::T3_IMPORT if st.installed() && !self.enabled(k) && self.idle() && self.ready() => {
                 format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
@@ -348,15 +467,10 @@ impl View {
             act::T3_IMPORT => "Labs, threads, composer, sidebar and fonts, from the T3 web app.".into(),
             act::SSH_IMPORT => "The Mac's own ~/.ssh, linked: always the same in both.".into(),
             act::GH_IMPORT => "The GitHub CLI (gh) in Linux, signed in as you are on the Mac.".into(),
-            k if k >= lbl::DONE + act::EXTRA => match EXTRAS.get((k - lbl::DONE - act::EXTRA) as usize) {
-                _ if k - lbl::DONE == row && self.busy => String::new(), // the spinner's place
-                Some((id, _)) if self.has(id) => if self.before_setup() { "✓ Will be installed" } else { "✓ Installed" }.into(),
-                _ => String::new(),
-            },
             k if k >= lbl::DONE => return None,
             k if k >= act::EXTRA => {
                 let id = EXTRAS[(k - act::EXTRA) as usize].0;
-                text::app_text(id).into()
+                self.failure(id).unwrap_or_else(|| text::app_text(id).into())
             }
             lbl::STATUS => {
                 let message = shared(|s| s.message.clone());
@@ -393,9 +507,15 @@ fn state(on: bool) -> NSControlStateValue {
 
 impl Ui {
     fn draw_labels(&self, v: &View) {
+        // the page has room for one long reason; all of each is in the tooltip
+        let lines = if v.apps.iter().filter(|a| matches!(a.1, AppState::Failed(_))).count() > 1 { 1 } else { 2 };
         for (k, l) in &self.labels {
+            if extra(*k).is_some() {
+                l.setMaximumNumberOfLines(lines);
+            }
             if let Some(t) = v.label(*k).filter(|t| l.stringValue().to_string() != *t) {
                 l.setStringValue(&ns(&t));
+                l.setToolTip(t.starts_with('⚠').then(|| ns(&t)).as_deref());
             }
         }
     }
@@ -417,7 +537,7 @@ impl Ui {
         }
         let row = shared(|s| if s.busy.is_some() { s.row } else { 0 });
         for (k, s) in &self.spinners {
-            let on = *k == row;
+            let on = *k == row || extra(*k).is_some_and(|e| v.app(e.0) == Some(&AppState::Working));
             if s.isHidden() == on {
                 s.setHidden(!on);
                 unsafe { if on { s.startAnimation(None) } else { s.stopAnimation(None) } };
@@ -425,6 +545,15 @@ impl Ui {
         }
         for (k, b) in self.buttons.iter().filter(|(k, _)| self.spinners.iter().any(|s| s.0 == *k)) {
             b.setHidden(*k == row);
+        }
+        for (k, b, l) in &self.boxes {
+            let Some((id, _)) = extra(*k) else { continue };
+            b.setAllowsMixedState(!v.known()); // a dash: nobody knows
+            b.setState(if v.known() { state(v.ticked(id)) } else { NSControlStateValueMixed });
+            b.setEnabled(v.enabled(*k));
+            let (text, color) = v.status(id);
+            l.setStringValue(&ns(text));
+            l.setTextColor(Some(&color));
         }
         for (k, sw) in &self.switches {
             sw.setState(state(v.on(*k)));
@@ -439,14 +568,11 @@ impl Ui {
             match *k {
                 act::START_STOP => b.setTitle(&ns(if v.st.running() { "Stop" } else { "Start" })),
                 act::CLOSE => b.setTitle(&ns(&format!("Close {name}"))),
-                k if k >= act::EXTRA => {
-                    let has = v.has(EXTRAS[(k - act::EXTRA) as usize].0);
-                    b.setTitle(&ns(match (has, v.before_setup()) {
-                        (false, _) => "Install",
-                        (true, true) => "Cancel",
-                        (true, false) => "Remove…",
-                    }));
+                act::INSTALL => {
+                    let (remove, install) = v.plan();
+                    b.setTitle(&ns(&text::change_button(install.len(), remove.len(), v.stage())));
                 }
+                act::UNDO => b.setHidden(v.before_setup() || v.plan() == (vec![], vec![])),
                 _ => {}
             }
             b.setEnabled(v.enabled(*k));
@@ -499,39 +625,115 @@ fn toggle_pref(p: &'static app::Pref, running: bool) {
     REFRESH.store(true, Ordering::SeqCst);
 }
 
-/// An app's button: install it, or remove it after asking.
-fn set_extra(mtm: MainThreadMarker, tag: isize, (id, name): &'static (&'static str, &'static str), st: &Status, c: &Config) {
-    let v = View { st: st.clone(), c: c.clone(), busy: false, update: None };
-    let install = !v.has(id);
+/// The app a tag stands for.
+fn extra(tag: isize) -> Option<&'static (&'static str, &'static str)> {
+    usize::try_from(tag - act::EXTRA).ok().and_then(|i| EXTRAS.get(i))
+}
+
+/// The text that says how the work of this button goes: a desktop app's button is in its agent's row.
+fn text_row(k: isize) -> isize {
+    if k == act::INSTALL {
+        return lbl::APPS;
+    }
+    let agent = extra(k).and_then(|(id, _)| AGENTS.iter().find(|(_, app)| *app == Some(id)));
+    agent.and_then(|a| EXTRAS.iter().position(|e| e.0 == a.0)).map_or(k, |i| act::EXTRA + i as isize)
+}
+
+/// A click on an app's box: mark it, and what must come or go with it, for the change or, if it is so already, not.
+fn toggle_extra(id: &'static str, v: View) {
+    let want = !v.ticked(id);
     if v.before_setup() {
-        shared(|s| s.row = 0);
-        save(|c| c.choose_extra(id, install));
+        save(|c| c.choose_extra(id, want));
         return;
     }
-    if !install {
-        let with = if *id == "chrome" && v.has("whatsapp") { " WhatsApp runs in Chrome and is removed with it." } else { "" };
-        let text = format!("Its data stays in Linux, sign-ins included, and is there again if you reinstall it.{with}");
-        if !confirm(mtm, &format!("Remove {name} from Linux?"), &text, "Remove") {
-            return;
+    shared(|s| {
+        if s.busy.is_none() && s.row == act::INSTALL {
+            s.message.clear(); // how the last click went
         }
-    }
-    let what = if install { format!("Installing {name}, which can take a few minutes") } else { format!("Removing {name}") };
-    work_in(tag, &what, move || {
-        app::set_extra(&orb::require()?, id, install, &mut |ev| {
-            if let provision::Event::Line(l) = ev {
-                log(l)
+        for e in provision::along_with(id, want) {
+            s.apps.retain(|a| a.0 != e);
+            s.marks.retain(|m| m.0 != e);
+            if v.has(e) != want {
+                s.marks.push((e, want));
             }
-        })
-        .map(|_| {
-            // shown now, not at the next look into the machine
-            shared(|s| {
-                if let Some(r) = s.status.as_mut().and_then(|st| st.setup.as_mut()) {
-                    r.extras.retain(|e| !provision::along_with(id, install).any(|x| x == *e));
-                    r.extras.extend(provision::along_with(id, install).filter(|_| install));
+        }
+    });
+}
+
+fn upper(s: &str) -> String {
+    s.chars().take(1).flat_map(char::to_uppercase).chain(s.chars().skip(1)).collect()
+}
+
+/// What is about to go, a line for each part, and what stays of an agent that loses only one.
+fn removal(v: &View, remove: &[&'static str]) -> String {
+    let line = |id: &&str| match provision::part_of(id) {
+        (name, Some(part)) => format!("{name}: {part}"),
+        (name, None) => name.into(),
+    };
+    let stays = AGENTS.iter().filter_map(|(id, app)| {
+        let (goes, app) = (|i: &str| remove.contains(&i), (*app)?);
+        let name = provision::part_of(id).0;
+        match (goes(id), goes(app)) {
+            (true, false) if v.ticked(app) => Some(format!("The {name} desktop app stays.")),
+            (false, true) if v.ticked(id) => Some(format!("{name} stays in the terminal.")),
+            _ => None,
+        }
+    });
+    let stays: Vec<_> = stays.chain(["Settings and sign-ins stay in Linux.".into()]).collect();
+    format!("{}\n\n{}", remove.iter().map(line).collect::<Vec<_>>().join("\n"), stays.join("\n"))
+}
+
+/// Remove and install what is marked, one after another. What fails stays marked.
+fn change_apps(mtm: MainThreadMarker, v: &View) {
+    let (remove, install) = v.plan();
+    let ok = text::change_button(install.len(), remove.len(), v.stage());
+    if !remove.is_empty() && !confirm(mtm, "Remove from Linux?", &removal(v, &remove), &ok) {
+        return;
+    }
+    let n = remove.len() + install.len();
+    work_in(act::INSTALL, "Changing the apps in Linux", move || {
+        shared(|s| s.apps = remove.iter().chain(&install).map(|id| (*id, AppState::Waiting)).collect());
+        let mut i = 0;
+        let mut goes = false; // the app at hand is being removed
+        let all = orb::require().and_then(|o| {
+            app::set_extras(&o, &remove, &install, &mut |ev| match ev {
+                provision::Event::Line(l) => log(l),
+                provision::Event::App(id, None) => {
+                    i += 1;
+                    goes = remove.contains(&id);
+                    shared(|s| {
+                        let what = if goes { "Removing" } else { "Installing" };
+                        s.message = format!("{what} {}, {} of {n}…", provision::name_of(id), i.min(n));
+                        s.progress = Some((i.min(n) - 1) as f64 / n as f64);
+                        app_state(s, id, AppState::Working);
+                    })
                 }
-            });
-            String::new()
-        })
+                provision::Event::App(id, Some(Ok(()))) => changed(id, !goes),
+                provision::Event::App(id, Some(Err(e))) => shared(|s| app_state(s, id, AppState::Failed(e.clone()))),
+                _ => {}
+            })
+        });
+        shared(|s| s.apps.retain(|a| matches!(a.1, AppState::Failed(_))));
+        let (gone, new) = all?;
+        let text = provision::summary(&gone, &new);
+        if gone.iter().chain(&new).any(|a| a.1.is_err()) { Err(text) } else { Ok(text) }
+    });
+}
+
+fn app_state(s: &mut Shared, id: &'static str, state: AppState) {
+    s.apps.retain(|a| a.0 != id);
+    s.apps.push((id, state));
+}
+
+/// Shown now, not at the next look into the machine.
+fn changed(id: &'static str, installed: bool) {
+    shared(|s| {
+        s.apps.retain(|a| a.0 != id);
+        if let Some(r) = s.status.as_mut().and_then(|st| st.setup.as_mut()) {
+            r.extras.retain(|e| *e != id);
+            r.extras.extend(installed.then_some(id));
+        }
+        s.settle();
     });
 }
 
@@ -544,6 +746,7 @@ fn update_system(o: &orb::Orb, c: &Config) -> Result<String, String> {
             log(l);
             shared(|s| s.message = format!("Updating: {}", l.chars().take(80).collect::<String>()));
         }
+        provision::Event::App(..) => {}
     })
 }
 
@@ -642,4 +845,67 @@ fn chrome_profile_picker(mtm: MainThreadMarker) -> Option<String> {
         return None;
     }
     profiles.get(pick.indexOfSelectedItem().max(0) as usize).map(|p| p.0.clone())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn marks_on_the_apps_page() {
+        // the marks are the app's own state: one test for all of it
+        let view = |extras: &[&'static str]| {
+            let setup = provision::Recorded { installed: true, extras: extras.to_vec(), ..Default::default() };
+            shared(|s| {
+                s.status = Some(Status { setup: Some(setup), ..Default::default() });
+                s.settle();
+            });
+            View::now(Config::default(), shared(|s| s.status.clone()).unwrap())
+        };
+        let click = |id, extras: &[&'static str]| {
+            toggle_extra(id, view(extras));
+            view(extras).plan()
+        };
+        let button = |v: &View| text::change_button(v.plan().1.len(), v.plan().0.len(), v.stage());
+        let there = ["chrome", "whatsapp", "omp"];
+        let mut v = view(&there);
+        v.c.extras = vec!["codex".into()]; // the choice for a new machine is not one for this
+        assert_eq!((button(&v).as_str(), v.ticked("omp"), v.ticked("codex")), ("Install", true, false));
+        // Chrome takes WhatsApp along, and a second click on Chrome only keeps Chrome
+        assert_eq!(click("chrome", &there), (vec!["chrome", "whatsapp"], vec![]));
+        assert_eq!(click("chrome", &there), (vec!["whatsapp"], vec![]));
+        assert_eq!(click("whatsapp", &there), (vec![], vec![]));
+        // WhatsApp brings Chrome
+        assert_eq!(click("whatsapp", &["omp"]), (vec![], vec!["chrome", "whatsapp"]));
+        assert_eq!(click("omp", &["omp"]), (vec!["omp"], vec!["chrome", "whatsapp"]));
+        assert_eq!(button(&view(&["omp"])), "Install 2, Remove 1");
+        // each part of an agent by itself, and the question names what goes and what stays
+        let both = ["opencode", "codex", "opencodeapp", "codexapp"];
+        view(&both);
+        shared(|s| s.marks.clear());
+        assert_eq!(click("opencodeapp", &both), (vec!["opencodeapp"], vec![]));
+        let text = removal(&view(&both), &["opencodeapp"]);
+        assert_eq!(text, "OpenCode: desktop app\n\nOpenCode stays in the terminal.\nSettings and sign-ins stay in Linux.");
+        assert_eq!(click("codex", &both), (vec!["codex", "opencodeapp"], vec![]));
+        let text = removal(&view(&both), &["codex", "opencodeapp"]);
+        assert!(text.starts_with("Codex: terminal command\nOpenCode: desktop app\n\nThe Codex desktop app stays.\nOpenCode stays"), "{text}");
+        click("opencode", &both);
+        assert!(!removal(&view(&both), &view(&both).plan().0).contains("OpenCode stays"), "all of it goes");
+        shared(|s| s.marks = vec![("chrome", true), ("whatsapp", true), ("omp", false)]);
+        // done inside Linux meanwhile: no longer marked, and not again when that is undone there
+        assert_eq!(view(&["chrome"]).plan(), (vec![], vec!["whatsapp"]));
+        assert_eq!(view(&["chrome", "whatsapp", "omp"]).plan(), (vec![], vec![]));
+        assert_eq!(view(&["omp"]).plan(), (vec![], vec![]));
+        // a mark on Chrome names a WhatsApp installed meanwhile too
+        assert_eq!(click("chrome", &["chrome"]), (vec!["chrome"], vec![]));
+        assert_eq!(view(&["chrome", "whatsapp"]).plan(), (vec!["chrome", "whatsapp"], vec![]));
+        view(&[]);
+        // a desktop app's failure shows in its agent's row, until it is there
+        click("codexapp", &[]);
+        shared(|s| s.apps = vec![("codexapp", AppState::Failed("no network".into()))]);
+        let v = view(&[]);
+        assert_eq!((v.failure("codex").as_deref(), v.status("codexapp").0), (Some("⚠️ Desktop app: no network"), "Failed"));
+        let v = view(&["codexapp"]);
+        assert_eq!((v.failure("codex"), v.status("codexapp").0), (None, "Installed"));
+    }
 }
