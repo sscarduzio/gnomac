@@ -1,9 +1,9 @@
 # Releasing
 
-1. Set `version` in `Cargo.toml`, commit, then `git tag v<version> && git push origin v<version>`.
+1. Set `version` in `Cargo.toml` and write its section in [CHANGELOG.md](../CHANGELOG.md) (`## <version> - <date>`; CI fails without it), commit, then `git tag v<version> && git push origin v<version>`.
    Run the end-to-end scripts on that commit first ([e2e.md](e2e.md)).
 2. `.github/workflows/release.yml` runs all of CI and the Fedora canary (a red one stops the release), builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
-   `.sha256`, and publishes a GitHub Release with generated notes. Its safety rails:
+   `.sha256`, and publishes a GitHub Release with that section as its text (`scripts/release-notes.sh`), the requirements, how the build is signed, and a link to all changes. Its safety rails:
    - The release **fails** unless the app is signed with the Gnomac certificate (`GNOMAC_REQUIRE_CERT=1` in
      `scripts/bundle.sh`, then a check that the designated requirement names it). An ad-hoc build would reset every
      user's camera, microphone, Accessibility and Full Disk Access permissions.
@@ -16,7 +16,7 @@
      It fails if the cask's `version`/`sha256` lines weren't found; with nothing to change it passes.
 
 3. Changes under `guest/` (setup, session) reach existing machines when the user accepts the "Update the … machine" prompt that the new version shows at launch, or presses Repair / Update System. Say what changed for
-   them in the release notes.
+   them in CHANGELOG.md.
 4. Screenshots in `docs/screenshots/` (used by README and docs/guide.md): retake them when a page changes.
    `GNOMAC_PAGE=<n> dist/Gnomac.app/Contents/MacOS/Gnomac` opens on page n; capture with `screencapture -o -l<window id>`.
 

@@ -88,8 +88,11 @@ jobs:
           if xcrun stapler validate -q "$DMG" 2>/dev/null; then NOTE="Signed with Developer ID and notarized."
           elif [ -n "${SIGN_IDENTITY:-}" ]; then NOTE="Signed with Developer ID, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."
           else NOTE="Signed with Gnomac's own certificate, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."; fi
+          scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
+          printf '\n%s\n' "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE" >> "$RUNNER_TEMP/notes.md"
+          # --generate-notes adds the link to all changes below ours
           gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" \
-            --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE"
+            --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"
   # A job of its own, so that it can be run again alone ("Re-run failed jobs") without building a new, different DMG
   cask:
     needs: release
