@@ -18,6 +18,10 @@ import AppKit
 let a = CommandLine.arguments, b = NSPasteboard(name: .init(ProcessInfo.processInfo.environment["GNOMAC_PASTEBOARD"]!))
 switch a[1] {
 case "hide": NSRunningApplication(processIdentifier: Int32(a[2])!)!.hide()
+case "mode": // macOS's own shortcuts: 0 on, 2 off
+  let l = dlopen("/System/Library/PrivateFrameworks/SkyLight.framework/SkyLight", RTLD_LAZY); var m: Int32 = -1
+  typealias C = @convention(c) () -> Int32; typealias G = @convention(c) (Int32, UnsafeMutablePointer<Int32>) -> Int32
+  _ = unsafeBitCast(dlsym(l, "SLSGetGlobalHotKeyOperatingMode"), to: G.self)(unsafeBitCast(dlsym(l, "SLSMainConnectionID"), to: C.self)(), &m); print(m)
 case "front": print(NSWorkspace.shared.frontmostApplication?.bundleIdentifier ?? "")
 case "finder": NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.finder").first?.activate()
 case "text": b.clearContents(); b.setString(a[2], forType: .string)
@@ -29,6 +33,7 @@ swiftc -o "$T/tool" "$T/tool.swift" || exit 1
 ports() { $ORB run -m "$1" ss -Htn state established 2>/dev/null | grep -oE ':560[0-3] ' | tr -d ': ' | sort -u | tr '\n' ' '; }
 has() { [[ " $(ports "$1")" == *" $2 "* ]]; }
 none() { [ "$(in_state running "$1" && ports "$1")" = "" ]; }
+lock_key() { grep "lock key: $1" <<<"$(tail -n "+$FROM" "$GLOG" | grep "lock key:" | tail -1)" >/dev/null; }  # who has Ctrl+Cmd+Q now. Pressing it is for a person: it locks the Mac
 logged() { grep -q "$1" <<<"$(tail -n "+$FROM" "$GLOG")"; }
 bridges() { # machine: camera and mic are connected there
   for p in "5600 camera" "5601 microphone"; do read -r port what <<<"$p"
@@ -51,12 +56,14 @@ open -n -g --env GNOMAC_SUPPORT_DIR="$GNOMAC_SUPPORT_DIR" --env GNOMAC_PASTEBOAR
 ok "the app runs" test -n "$PID"; ok "clipboard connected to $K" within 20 has "$K" 5603; bridges "$K"; ok "nothing connected to $G" none "$G"
 echo "== 2. GNOME selected"; use gnome "$G"; bridges "$G"; ok "nothing left connected to $K" within 20 none "$K"
 echo "== 3. KDE again"; use kde "$K"; ok "clipboard back" within 45 has "$K" 5603; bridges "$K"; ok "nothing left connected to $G" within 20 none "$G"
-if screen_locked; then skip 8 "keys follow the front window, clipboard only read with Linux in front: the Mac's screen is locked"; else
+if screen_locked; then skip 11 "the lock key, keys follow the front window, clipboard only read with Linux in front: the Mac's screen is locked"; else
   echo "== 4. the front window"; "$T/tool" finder; sleep 1; F=$("$T/tool" front)
-  "$T/tool" text "copied in $$"; sleep 3; is "a Mac app is in front" com.apple.finder "$F"
+  "$T/tool" text "copied in $$"; sleep 3; is "a Mac app is in front" com.apple.finder "$F"; ok "Ctrl+Cmd+Q is macOS's own" within 5 lock_key "macOS"
   plasma_is() { [ "$(guest 'timeout 5 wl-paste -n 2>/dev/null')" = "$1" ]; }
   ok "the Mac's copy isn't read while a Mac app is in front" not plasma_is "copied in $$"
   "$BIN" open; ok "it crosses once Plasma's window is in front" within 10 plasma_is "copied in $$"
+  ok "Ctrl+Cmd+Q is Gnomac's with $K in front" within 5 lock_key "Gnomac"; echo "macOS's shortcuts with $K in front: mode $("$T/tool" mode)"
+  use gnome "$G"; "$BIN" open; ok "and with $G in front" within 5 lock_key "Gnomac"; echo "macOS's shortcuts with $G in front: mode $("$T/tool" mode)"; use kde "$K"; "$BIN" open
   if logged "cmd capture: enabled"; then
     ok "keys connected to $K" within 10 has "$K" 5602
     use gnome "$G"; "$BIN" open; ok "keys follow to $G" within 15 has "$G" 5602; ok "keys left $K" within 10 not has "$K" 5602
@@ -71,4 +78,4 @@ echo "== 6. Log Out"; "$BIN" open; ok "opens" opened; ok "clipboard reconnects b
 sleep 5; plasma logout; ok "window gone" within 40 closed; sleep 35; ok "stays closed, machine still runs" closed; in_state running || echo "FAIL machine $(state) after Log Out"
 ok "the app is still alive" kill -0 "$PID"
 } 2>&1 | clean | tee $OUT/app-run.txt
-finish $OUT/app-run.txt 33
+finish $OUT/app-run.txt 36

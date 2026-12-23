@@ -360,6 +360,7 @@ define_class!(
             let st = current(&c).unwrap_or_default();
             let busy = is_busy() || st.locked;
             keys::tap::tick(&c, busy, log);
+            hotkey::lock_key(ax::linux_front(), log);
             crate::clip::tick(&c, st.open(), busy, ax::linux_front(), log);
             let ask = ACCESS_READY.load(Ordering::SeqCst) != 0 || actions::older_setup(&c, &st).is_some();
             self.draw(c, st);
@@ -384,7 +385,9 @@ define_class!(
         #[unsafe(method(activated:))]
         fn activated(&self, n: &NSNotification) {
             let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
-            if app.is_some_and(|a| ax::is_linux_apps(&a)) {
+            let linux = app.is_some_and(|a| ax::is_linux_apps(&a));
+            hotkey::lock_key(linux, log);
+            if linux {
                 clip_now(true); // by the notification: NSWorkspace may still name the app before
             }
         }

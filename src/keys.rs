@@ -2,7 +2,7 @@
 //! (tap.rs). OrbStack never passes Cmd to Linux and macOS keeps Cmd-Tab, Cmd-Space and Mission Control for itself, so a
 //! session event tap (needs the Accessibility permission, granted by the user) takes Cmd chords and sends them to the
 //! desktop through key-sink.py in the machine. Everything else keeps going through OrbStack. Control-Option-Esc hands the
-//! keyboard back to macOS until the desktop leaves the front; Control-Option-Command-F stays Gnomac's full screen key.
+//! keyboard back to macOS until the desktop leaves the front; Control-Option-Command-F and Control-Command-Q (lock the Mac) stay Gnomac's.
 //! Nothing here logs which keys were pressed: only capture state.
 
 use std::collections::BTreeSet;
@@ -86,8 +86,9 @@ impl Capture {
                 self.escaped = true;
                 (true, self.release())
             }
-            // Gnomac's own full screen key, a Carbon hot key (gui/hotkey.rs): macOS must see it
+            // Gnomac's own keys for full screen and to lock the Mac, Carbon hot keys (gui/hotkey.rs): macOS must see them
             Ev::Key { code: 3, flags, .. } if flags & (CTRL | ALT | CMD) == CTRL | ALT | CMD => (false, self.release()),
+            Ev::Key { code: 12, flags, .. } if flags & (CTRL | ALT | CMD | SHIFT) == CTRL | CMD => (false, self.release()),
             Ev::Key { code, down, .. } => {
                 let mapped = evdev(code);
                 if self.cmd {
@@ -328,6 +329,20 @@ mod tests {
         assert_eq!(key(&mut c, 3, true, CMD), (false, vec![]));
         cmd(&mut c, true);
         assert!(key(&mut c, 3, true, CMD).0, "Cmd-F alone is still captured");
+    }
+
+    #[test]
+    fn lock_key_reaches_gnomac() {
+        let mut c = Capture::default();
+        cmd(&mut c, true);
+        c.event(true, Ev::Flags { code: 59, flags: CMD | CTRL });
+        let (swallow, mut out) = key(&mut c, 12, true, CTRL | CMD);
+        out.sort();
+        assert!(!swallow, "macOS gets Control-Command-Q");
+        assert_eq!(out, vec![(29, false), (125, false)], "and Linux is left with nothing held");
+        cmd(&mut c, false);
+        cmd(&mut c, true);
+        assert!(key(&mut c, 12, true, CMD).0, "Cmd-Q alone is still captured");
     }
 
     #[test]

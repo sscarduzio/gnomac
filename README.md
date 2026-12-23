@@ -262,6 +262,8 @@ the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md
 
 ## Known limits (OrbStack)
 - Cmd alone never reaches Linux; Cmd+key arrives as Ctrl+key.
+- While you work in a Linux window, macOS's own shortcuts can be off, and Apple menu → Lock Screen then does nothing (seen with OrbStack 2.3.0). Gnomac makes
+  Control-Command-Q lock the Mac there while it runs; or switch to a Mac app first.
 - A covered GNOME window is throttled to 1 frame/s by OrbStack.
 - What the Mac creates, changes or deletes in a shared folder (Downloads, Documents, Mac Home) is there at once, but Linux isn't told: an open Files or Dolphin window
   shows it after a reload (F5).
