@@ -28,8 +28,8 @@ Only the checks inside a machine, on one you already have (nothing is deleted):
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
-## Results: 0.2.2 (not released yet), 2026-12-23
-The runs in the table: build 77e3774, with the Mac locked. What they skipped ran on an unlocked Mac with build 9b6243a; nothing inside the machines changed between the two, or since.
+## Results: 0.2.2, 2026-12-23
+The runs in the table: build 77e3774, with the Mac locked. What they skipped ran on an unlocked Mac with build 9b6243a; nothing inside the machines changed between the two, or since. The app's own test ran on the final build, 62ba13f.
 
 | Run | Passed | Failed | Skipped |
 |---|---|---|---|
@@ -43,6 +43,7 @@ The runs in the table: build 77e3774, with the Mac locked. What they skipped ran
 | Phone passkeys, KDE Plasma ([log](e2e/gnomac-kde-e2e-passkey.txt)) | 15 | 0 | 0 |
 | Trackpad swipes, GNOME ([log](e2e/gnome-zero-e2e-swipe.txt)) | 9 | 0 | 0 |
 | Trackpad swipes, KDE Plasma ([log](e2e/gnomac-kde-e2e-swipe.txt)) | 9 | 0 | 0 |
+| The app with two machines, final build ([log](e2e/app-022-run.txt)) | 36 | 0 | 0 |
 
 - The skipped checks, on the unlocked Mac ([log](e2e/screen-run.txt)): 26 of 27 passed. The last, copying from the Mac to GNOME, failed on the test: it copied with GNOME in front (see
   OrbStack's empty clipboard, below). Copying as people do, it passed 5 of 5.
