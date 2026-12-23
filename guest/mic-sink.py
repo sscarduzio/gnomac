@@ -5,7 +5,7 @@
 # this script tells it over the same connection, "1" in use / "0" idle.
 # (Tried and dropped: GStreamer pipewiresink mode=provide loses ~90% of audio; module-pipe-source slipped a byte.)
 # Authenticated by sinkauth.py. Usage: mic-sink.py <port>
-import atexit, fcntl, os, signal, subprocess, sys, threading, time
+import atexit, fcntl, os, signal, struct, subprocess, sys, termios, threading, time
 import sinkauth
 port = int(sys.argv[1])
 pa = lambda *a: subprocess.run(['pactl', *a], capture_output=True, text=True, timeout=2).stdout
@@ -22,7 +22,6 @@ def feed():
     p = subprocess.Popen(['pw-cat', '--playback', '--raw', '--format', 's16', '--rate', '48000', '--channels', '1',
                           '--channel-map', 'mono', '--latency', '20ms', '-P',
                           '{ node.autoconnect = false node.name = mac-mic-feed media.role = Communication }', '-'], stdin=subprocess.PIPE)
-    fcntl.fcntl(p.stdin, fcntl.F_SETPIPE_SZ, 8192)  # 85 ms: what comes while it is full is dropped, or a delay would stay for good
     os.set_blocking(p.stdin.fileno(), False)
     for _ in range(100):
         if subprocess.run(['pw-link', 'mac-mic-feed:output_MONO', 'mac-mic:input_MONO'], capture_output=True, timeout=5).returncode == 0: return p
@@ -40,13 +39,18 @@ def tell():
         except OSError: pass
 def serve(conn):
     global link
-    sinkauth.ack(conn); link = conn; tell(); odd = b''
+    sinkauth.ack(conn); link = conn; tell(); odd, came, fed = b'', 0, None
     try:
         while (d := conn.recv(4096)):
             d = odd + d; n = len(d) & ~1; odd = d[n:]  # whole samples only: after half of one, all others would be noise
             if (p := cat):
-                try: os.write(p.stdin.fileno(), d[:n])
-                except (BlockingIOError, BrokenPipeError): pass
+                now = time.monotonic(); fresh = p is not fed or now - came > .1; came, fed = now, p
+                try:
+                    kept = struct.unpack('i', fcntl.ioctl(p.stdin, termios.FIONREAD, bytes(4)))[0]
+                    # pw-cat takes 4096 bytes (43 ms) at a time, the Mac sends some 20 ms: with nothing in hand they miss each other every 0.64 s, for
+                    # as long as an app records. So 43 ms of silence go first. Over 85 ms in hand: dropped, or a delay would stay for good.
+                    if kept <= 8192: os.write(p.stdin.fileno(), (bytes(4096) if fresh and kept < 4096 else b'') + d[:n])
+                except (BlockingIOError, BrokenPipeError, ValueError): pass  # ValueError: pw-cat was just closed
     except OSError: pass  # reset when Gnomac quits, or replaced by a new connection
     if link is conn: link = None  # the Mac side stopped or is reconnecting: wait for the next connection
 threading.Thread(target=sinkauth.watch, args=('mac-mic', used), daemon=True).start()
