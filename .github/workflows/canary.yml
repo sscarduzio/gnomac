@@ -20,7 +20,7 @@ jobs:
         fedora: ["44", "45"]
     container: fedora:${{ matrix.fedora }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install what setup installs to build
         run: |
           # shellcheck disable=SC1091 # steps.sh only defines functions and package lists at the top level
@@ -48,7 +48,7 @@ jobs:
     timeout-minutes: 15
     container: fedora:45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Today's Chrome still knows the features we switch on (the Mac's camera)
         run: |
           # shellcheck disable=SC1091
@@ -61,7 +61,7 @@ jobs:
     timeout-minutes: 30
     container: fedora:45
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: The coding agents and their desktop apps still install as we install them, and run
         run: |
           dnf install -y -q which findutils procps-ng
@@ -86,7 +86,7 @@ jobs:
       image: fedora:${{ matrix.fedora }}
       options: --cap-add=SYS_NICE  # KWin's file capability: without it the container may not run it
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Plasma as setup does
         run: |
           # shellcheck disable=SC1091
