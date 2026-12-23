@@ -217,7 +217,8 @@ def sound(mac):
     heard = []  # three tries: PipeWire alone, fed from a file, also has a gap of some 40 ms now and then; what a stall breaks stays broken
     while len(heard) < 3 and not (heard and 430 < heard[-1][0] < 450 and heard[-1][1] > 4000):
         b = record(mac, 5, wait=.4)[3 * RATE + RATE // 2:4 * RATE + RATE // 2]; heard.append([tone(b), round(rms(b))])
-    print('  microphone: a second of sound after a stall, Hz and loudness:', heard)
+    if len(heard) > 1:
+        print('WARNING microphone: the sound after a stall was clean only in recording', len(heard), heard)
     cam.check('microphone: and the sound is clean again', 430 < heard[-1][0] < 450 and heard[-1][1] > 4000, heard)
     old = 0
     for _ in range(4):  # each recording has a pitch of its own

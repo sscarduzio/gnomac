@@ -108,7 +108,7 @@ finish() { # log, how many checks a run has: one that neither passed nor was SKI
   local bad pass skipped; skipped=$(sed -nE 's/^ *SKIP .*\[([0-9]+) checks\]$/\1/p' "$1" | awk '{n+=$1} END{print n+0}'); bad=$(grep -cE '^ *FAIL|-> exit [1-9]' "$1"); pass=$(grep -cE '^ *PASS' "$1")
   if [ $((pass + skipped)) -lt "$2" ]; then echo "FAIL $pass checks passed and $skipped were skipped, a run has $2" | tee -a "$1"; bad=$((bad + 1)); fi
   echo "== summary: $pass passed, $bad failed, $(grep -cE '^ *SKIP' "$1") skipped (log: $1)" | tee -a "$1"
-  grep -E '^ *(FAIL|SKIP)|-> exit [1-9]' "$1"
+  grep -E '^ *(FAIL|SKIP|WARNING)|-> exit [1-9]' "$1"
   [ "$bad" = 0 ]
 }
 clean() { sed -u "s|$HOME|/Users/me|g; s/$USER/me/g"; }  # no personal data in a committed log

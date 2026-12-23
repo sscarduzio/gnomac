@@ -2,7 +2,7 @@
 # The machine's part of e2e-camera.sh: the machine's own desktop, opened in a compositor without a screen (sway) where OrbStack's
 # window would be; in it Chrome, started from its launcher, on a page that opens the camera and the microphone. Gnomac's place is taken by
 # feed(): three colours in turn and a 440 Hz tone, nothing of the Mac's.
-import atexit, glob, http.server, itertools, json, math, os, queue, re, shlex, socket, struct, subprocess, sys, threading, time
+import atexit, http.server, json, math, os, queue, re, shlex, socket, subprocess, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 UID, HOME = os.getuid(), os.path.expanduser('~')
@@ -21,13 +21,18 @@ addEventListener('load', async () => {
   await rest(3000)  // the window is up and in front by now
   await say({step: 'open'})
   try {
-    const s = await navigator.mediaDevices.getUserMedia({video: true})
+    // Chrome's first look for cameras after it started ends now and then before PipeWire has shown it any, also with 0.2.1's service: then once more
+    let early = false
+    const s = await navigator.mediaDevices.getUserMedia({video: true}).catch(async e => {
+      if (e.name != 'NotFoundError') throw e
+      early = true; await rest(1000); return navigator.mediaDevices.getUserMedia({video: true})
+    })
     if (location.search == '?both') {  // by name, never the default: that may be the Mac's real one
       const mic = (await navigator.mediaDevices.enumerateDevices()).find(d => d.kind == 'audioinput' && d.label == 'Mac Microphone')
       if (mic) s.addTrack((await navigator.mediaDevices.getUserMedia({audio: {deviceId: {exact: mic.deviceId}, echoCancellation: false, noiseSuppression: false, autoGainControl: false}})).getAudioTracks()[0])
     }
     v.srcObject = s
-    const m = {step: 'result', devices: await devices(), video: s.getVideoTracks()[0].label, colours: [], track: [], hertz: 0, loud: 0}
+    const m = {step: 'result', early, devices: await devices(), video: s.getVideoTracks()[0].label, colours: [], track: [], hertz: 0, loud: 0}
     // the same frames as Chrome gets them, whatever the desktop draws: black in `colours` alone means the screen stands still, not the camera
     const own = s.getVideoTracks()[0].clone(), frames = new MediaStreamTrackProcessor({track: own}).readable.getReader(), y = new OffscreenCanvas(16, 9).getContext('2d', {willReadFrequently: true});
     (async () => { for (let f; (f = (await frames.read()).value); f.close()) { y.drawImage(f, 0, 0, 16, 9); m.track.push([...y.getImageData(8, 4, 1, 1).data].slice(0, 3)) } })()
@@ -105,8 +110,6 @@ def screen():
             break
     else:
         sys.exit('FAIL no compositor without a screen')
-    if 'ASLEEP' not in os.environ:
-        threading.Thread(target=awake, daemon=True).start()
     os.makedirs(DROPIN, exist_ok=True)
     with open(f'{RUN}/e2e-session.env', 'w') as f:
         f.write(f'WAYLAND_DISPLAY={new[0]}\n')
@@ -129,20 +132,6 @@ def screen():
         else:
             sys.exit("FAIL GNOME's overview does not close")
     return new[0]
-
-
-def awake():
-    """sway asks a window for its next frame only when something changes on its own screen: now and then a window whose last frame changed
-    nothing waited for ever, and GNOME or Plasma stood still. So it always changes a little."""
-    path = max(glob.glob(f'{RUN}/sway-ipc.*'), key=os.path.getmtime)
-    say = socket.socket(socket.AF_UNIX); say.connect(path)
-    for i in itertools.count():
-        m = b'[app_id=".*"] opacity ' + (b'0.99' if i % 2 else b'1')
-        try:
-            say.sendall(b'i3-ipc' + struct.pack('=II', len(m), 0) + m); say.recv(4096)
-        except OSError:
-            return
-        time.sleep(.03)
 
 
 def screen_off():
@@ -281,6 +270,8 @@ def check(what, good, got=''):
 def seen(m):
     """The made-up picture and sound, as the page got them."""
     m = m or {'error': 'the page said nothing'}
+    if m.get('early'):
+        print('WARNING Chrome found no camera at its first try, and found it a second later', flush=True)
     near = lambda c: next((n for n, w in (('red', (232, 0, 1)), ('green', (20, 255, 9)), ('blue', (2, 0, 239))) if all(abs(a - b) < 40 for a, b in zip(c, w))), None)
     names, track = ([near(c) for c in m.get(k, [])] for k in ('colours', 'track'))
     return {'video': m.get('video'), 'audio': m.get('audio'), 'error': m.get('error'), 'colours': sorted({n for n in names if n}), 'other': names.count(None), 'track': sorted({n for n in track if n}), 'hertz': round(m.get('hertz', 0))}
