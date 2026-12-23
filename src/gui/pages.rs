@@ -114,6 +114,8 @@ struct Builder<'a> {
     ui: Ui,
     /// above and below the texts of a row
     pad: f64,
+    /// what stands before a row's icon
+    lead: Option<Retained<NSView>>,
     /// what a row with buttons has no text on: its icon, margins and buttons
     side: f64,
 }
@@ -154,7 +156,9 @@ impl Builder<'_> {
         let texts = vstack(mtm, &[&t, &s], 2.0);
         texts.setHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
         let ic = tile(mtm, sym, &color, 32.0);
-        let mut v: Vec<&NSView> = vec![&ic, &texts];
+        let lead = self.lead.clone();
+        let mut v: Vec<&NSView> = lead.iter().map(|l| &**l).collect();
+        v.extend([&*ic, &**texts]);
         if let Some(c) = &control {
             v.push(c);
         }
@@ -263,18 +267,43 @@ impl Builder<'_> {
         view(&hstack(self.mtm, &[&spinner, &state, &self.button(button, tag)], 10.0))
     }
 
+    /// The box that selects an app. Once the app is installed it is hidden, and leaves its place empty where `title` is.
+    fn check(&mut self, title: &str, tag: isize) -> Retained<NSButton> {
+        let b = unsafe { NSButton::checkboxWithTitle_target_action(&ns(title), Some(self.target), Some(sel!(act:)), self.mtm) };
+        b.setTag(tag);
+        self.ui.boxes.push((tag, b.clone()));
+        b
+    }
+
+    /// An app's row: its box in front; once installed, a button to remove it.
+    fn app_row(&mut self, sym: &str, color: Retained<NSColor>, tag: isize, more: Option<Retained<NSView>>) -> Retained<NSView> {
+        let name = EXTRAS[(tag - act::EXTRA) as usize].1;
+        let check = self.check("", tag);
+        check.setAccessibilityLabel(Some(&ns(name)));
+        let place = hstack(self.mtm, &[&check], 0.0);
+        size(&place, Some(18.0), None);
+        let mut control = self.work_button("Remove…", tag);
+        self.side = 275.0;
+        if let Some(more) = more {
+            control = view(&hstack(self.mtm, &[&more, &control], 10.0));
+            self.side = 400.0;
+        }
+        self.lead = Some(view(&place));
+        let row = self.row(sym, color, name, tag, Some(control));
+        let text = &self.ui.labels.last().expect("the row's text").1;
+        text.cell().expect("a label's cell").setTruncatesLastVisibleLine(true);
+        (self.lead, self.side) = (None, 250.0);
+        row
+    }
+
     /// A coding agent, with its maker's desktop app, if there is one, as a choice of its own.
     fn agent_row(&mut self, id: &str, app: Option<&str>) -> Retained<NSView> {
         let tag = extra_tag(id);
-        let mut control = self.work_button("Install", tag);
-        if let Some(app) = app {
-            let app = self.work_button("", extra_tag(app));
-            control = view(&hstack(self.mtm, &[&app, &control], 10.0));
-        }
-        self.side = if app.is_some() { 375.0 } else { 250.0 };
-        let row = self.row("terminal.fill", NSColor::blackColor(), EXTRAS[(tag - act::EXTRA) as usize].1, tag, Some(control));
-        self.side = 250.0;
-        row
+        let app = app.map(|app| {
+            let (app, check) = (extra_tag(app), self.check("Desktop App", extra_tag(app)));
+            view(&hstack(self.mtm, &[&check, &self.work_button("✓ Desktop App", app)], 6.0))
+        });
+        self.app_row("terminal.fill", NSColor::blackColor(), tag, app)
     }
 
     /// The line under a page's title: what the page is for.
@@ -291,19 +320,29 @@ impl Builder<'_> {
     /// Apps to install in Linux, nothing else: what comes from the Mac is on Import.
     fn apps(&mut self) -> Views {
         self.pad = 9.0; // two cards on one page
-        let hint = self.hint(lbl::APPS);
+        let hint = label(self.mtm, "", 13.0, false, Some(NSColor::secondaryLabelColor()));
+        hint.setPreferredMaxLayoutWidth(CARD - 170.0);
+        hint.setMaximumNumberOfLines(2);
+        hint.cell().expect("a label's cell").setTruncatesLastVisibleLine(true);
+        hint.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+        self.ui.labels.push((lbl::APPS, hint.clone()));
+        let button = self.button("Install", act::INSTALL);
+        button.setBezelColor(Some(&NSColor::controlAccentColor()));
+        let hint = hstack(self.mtm, &[&hint, &button], 12.0);
+        hint.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 0.0 });
+        size(&hint, Some(CARD), None);
         let rows: Vec<_> = EXTRAS
             .iter()
             .enumerate()
             .take_while(|(_, e)| e.0 != AGENTS[0].0)
-            .map(|(i, (id, name))| {
+            .map(|(i, (id, _))| {
                 let (sym, color) = match *id {
                     "chrome" => ("globe", NSColor::systemOrangeColor()),
                     "telegram" => ("paperplane.fill", NSColor::systemBlueColor()),
                     "whatsapp" => ("message.fill", NSColor::systemGreenColor()),
                     _ => ("chevron.left.forwardslash.chevron.right", NSColor::systemPurpleColor()),
                 };
-                self.work_row(sym, color, name, "Install", act::EXTRA + i as isize)
+                self.app_row(sym, color, act::EXTRA + i as isize, None)
             })
             .collect();
         let more = "Thousands more are in Linux's own app store: Software in GNOME, Discover in KDE Plasma.";
@@ -313,7 +352,7 @@ impl Builder<'_> {
         let about = self.hint(lbl::AGENTS);
         let heading = hstack(self.mtm, &[&title, &about], 6.0);
         heading.setEdgeInsets(NSEdgeInsets { top: 4.0, left: 4.0, bottom: 0.0, right: 0.0 });
-        vec![hint, view(&card(self.mtm, &rows)), view(&heading), view(&card(self.mtm, &agents)), note(self.mtm, more)]
+        vec![view(&hint), view(&card(self.mtm, &rows)), view(&heading), view(&card(self.mtm, &agents)), note(self.mtm, more)]
     }
 
     /// What can come from the Mac into Linux.
@@ -616,20 +655,40 @@ fn first_page() -> usize {
     std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len()).unwrap_or(0)
 }
 
-fn picture(ctrl: &Controller, root: &NSView, file: &std::path::Path) {
-    let c = cfg();
-    let st = app::status(&c, true);
-    shared(|s| s.status = Some(st));
+/// A picture of the page in a file. `clicks` (GNOMAC_CLICK, for tests) come first, comma-separated: an app's id clicks its box,
+/// "install" the button; "setup" runs setup; "say" prints the Apps page as text; "wait" waits for the work to end; a number waits that many
+/// seconds; "file.png" takes a picture in between.
+fn picture(ctrl: &Controller, root: &NSView, file: &str, clicks: &str) {
     VISIBLE.store(true, Ordering::SeqCst);
     ctrl.show_page(first_page());
-    ctrl.redraw();
-    root.layoutSubtreeIfNeeded();
-    let png = root.bitmapImageRepForCachingDisplayInRect(root.bounds()).and_then(|rep| {
-        root.cacheDisplayInRect_toBitmapImageRep(root.bounds(), &rep);
-        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
-    });
-    if let Err(e) = std::fs::write(file, png.expect("a picture").to_vec()) {
-        eprintln!("{}: {e}", file.display());
+    for step in clicks.split(',').filter(|s| !s.is_empty()).chain([file]) {
+        if !is_busy() {
+            let st = app::status(&cfg(), true);
+            shared(|s| s.status = Some(st));
+        }
+        ctrl.redraw();
+        match step {
+            "say" => ctrl.say(),
+            "wait" => {
+                while is_busy() {
+                    std::thread::sleep(Duration::from_millis(200));
+                }
+            }
+            "install" => ctrl.click(act::INSTALL),
+            "setup" => ctrl.handle(act::REPAIR), // as the first launch does it, without opening the desktop
+            id if EXTRAS.iter().any(|e| e.0 == id) => ctrl.click(extra_tag(id)),
+            n if n.parse::<u64>().is_ok() => std::thread::sleep(Duration::from_secs(n.parse().unwrap())),
+            file => {
+                root.layoutSubtreeIfNeeded();
+                let png = root.bitmapImageRepForCachingDisplayInRect(root.bounds()).and_then(|rep| {
+                    root.cacheDisplayInRect_toBitmapImageRep(root.bounds(), &rep);
+                    unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
+                });
+                if let Err(e) = std::fs::write(file, png.expect("a picture").to_vec()) {
+                    eprintln!("{file}: {e}");
+                }
+            }
+        }
     }
 }
 
@@ -637,14 +696,14 @@ pub fn run() {
     let mtm = MainThreadMarker::new().expect("main thread");
     let ns_app = NSApplication::sharedApplication(mtm);
     // GNOMAC_PICTURE=file.png: a picture of the page GNOMAC_PAGE, without a window or anything else on the screen
-    let file = std::env::var_os("GNOMAC_PICTURE");
+    let file = std::env::var("GNOMAC_PICTURE").ok();
     ns_app.setActivationPolicy(if file.is_some() { NSApplicationActivationPolicy::Prohibited } else { NSApplicationActivationPolicy::Regular });
     let window = window(mtm);
     let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };
     let target: &AnyObject = ctrl.as_ref();
 
-    let mut b = Builder { mtm, target, ui: Ui::default(), pad: 12.0, side: 250.0 };
+    let mut b = Builder { mtm, target, ui: Ui::default(), pad: 12.0, lead: None, side: 250.0 };
     let root = NSView::new(mtm);
     root.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)));
     root.addSubview(&b.sidebar());
@@ -653,7 +712,7 @@ pub fn run() {
     b.ui.window = Some(window.clone());
     if let Some(file) = file {
         *ctrl.ivars().borrow_mut() = b.ui;
-        return picture(&ctrl, &root, std::path::Path::new(&file));
+        return picture(&ctrl, &root, &file, &std::env::var("GNOMAC_CLICK").unwrap_or_default());
     }
     let status_item = b.menu_bar();
     ns_app.setMainMenu(Some(&main_menu(mtm)));

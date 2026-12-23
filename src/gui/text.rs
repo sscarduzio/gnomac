@@ -85,7 +85,17 @@ pub fn apps_hint(d: Desktop, stage: Stage) -> String {
     match stage {
         Stage::BeforeSetup => "Choose now: they are installed when Linux is set up.".into(),
         Stage::Stopped => format!("Launch {} on Home to see and change its apps.", d.name()),
-        Stage::Ready => format!("One click installs them in your {} machine.", d.name()),
+        Stage::Ready => format!("Select what you want in your {} machine, then click Install once.", d.name()),
+    }
+}
+
+/// The Apps page's one button, for `n` selected apps.
+pub fn install_button(n: usize, stage: Stage) -> String {
+    let verb = if matches!(stage, Stage::BeforeSetup) { "Set Up with" } else { "Install" };
+    match n {
+        0 => "Install".into(),
+        1 => format!("{verb} 1 App"),
+        n => format!("{verb} {n} Apps"),
     }
 }
 
@@ -102,7 +112,7 @@ pub fn app_text(id: &str) -> &'static str {
         "chrome" => "Google's own browser. Works with the Mac's camera.",
         "telegram" => "Telegram Desktop. Sign in by scanning a code with your phone.",
         "whatsapp" => "WhatsApp Web in its own window. Comes with Google Chrome.",
-        "t3code" => "One window for Claude Code, Codex and OpenCode. Updates itself.",
+        "t3code" => "One window for Claude Code, Codex and OpenCode.",
         "claude" => "By Anthropic. Has no desktop app for Fedora.",
         "codex" => "By OpenAI. The app is ChatGPT, 1.7 GB.",
         "opencode" => "Works with many models, some free.",

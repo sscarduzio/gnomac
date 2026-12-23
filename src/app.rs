@@ -184,12 +184,7 @@ impl Config {
     }
     /// Want an optional app or not, with what must come or go with it.
     pub fn choose_extra(&mut self, id: &str, install: bool) {
-        for e in provision::along_with(id, install) {
-            self.extras.retain(|x| x != e);
-            if install {
-                self.extras.push(e.into());
-            }
-        }
+        provision::choose(&mut self.extras, id, install);
     }
     /// Change the saved settings: read again right before writing (the app and `gnomac set` both write them), and
     /// written atomically (the app's poller reads them every few seconds). Returns the settings now in force.
@@ -322,6 +317,9 @@ pub fn mac_home() -> String {
 }
 
 pub fn log_path() -> PathBuf {
+    if std::env::var_os("GNOMAC_SUPPORT_DIR").is_some() {
+        return bridge::support_dir().join("gnomac.log"); // tests don't write into the user's
+    }
     PathBuf::from(mac_home()).join("Library/Logs/gnomac.log")
 }
 
@@ -481,8 +479,8 @@ fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> 
     Ok(done)
 }
 
-/// Install or remove one of the optional apps. For a machine not set up yet it is a choice, followed at setup.
-pub fn set_extra(o: &Orb, id: &str, install: bool, on: &mut dyn FnMut(provision::Event)) -> Result<(), String> {
+/// Install or remove optional apps. For a machine not set up yet it is a choice, followed at setup: no outcomes then.
+pub fn set_extras(o: &Orb, ids: &[&str], install: bool, on: &mut dyn FnMut(provision::Event)) -> Result<Vec<provision::Outcome>, String> {
     let cfg = Config::load();
     let m = cfg.machine();
     if let Some(there) = o.machine(m)? {
@@ -491,10 +489,10 @@ pub fn set_extra(o: &Orb, id: &str, install: bool, on: &mut dyn FnMut(provision:
             o.run(&["start", m])?;
         }
         if provision::recorded(o, m, cfg.desktop, &[], orb::SLOW)?.installed {
-            return provision::set_extra(o, m, cfg.desktop, &mac_home(), id, install, on);
+            return provision::set_extras(o, m, cfg.desktop, &mac_home(), ids, install, on);
         }
     }
-    Config::update(|c| c.choose_extra(id, install)).map(drop)
+    Config::update(|c| ids.iter().for_each(|id| c.choose_extra(id, install))).map(|_| vec![])
 }
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
@@ -789,7 +787,7 @@ pub fn stamp() -> String {
     Command::new("/bin/date").arg("+%Y%m%d-%H%M%S").output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default()
 }
 
-/// One line in ~/Library/Logs/gnomac.log.
+/// One line in the log.
 pub fn log(line: &str) {
     use std::io::Write;
     if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(log_path()) {

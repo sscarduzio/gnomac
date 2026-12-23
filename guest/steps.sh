@@ -396,14 +396,14 @@ has_agent() { [ "$(readlink "/usr/local/bin/$1")" = "$2" ] && [ -x "$2" ]; }
 no_other() {
   local there
   there=$(bash -lc "type -P $1" 2>/dev/null) || { [ -e "$2" ] && there=$2; } || return 0
-  echo "$1 is already there ($there). Gnomac leaves your own copy alone"; exit 1
+  echo "you have a copy of your own, which Gnomac leaves alone: ${there/#$HOME/\~}"; exit 1
 }
 add_agent() { # command, program, its maker's installer, what runs that (here it changes no shell files: see each)
   local get; get=$(mktemp)
   [ "$(readlink "/usr/local/bin/$1")" = "$2" ] || { no_other "$1" "$2"; sudo -n ln -s "$2" "/usr/local/bin/$1"; }
   if ! { retry curl -fsSL --proto '=https' -o "$get" "$3" && [ -s "$get" ] && PATH=~/.local/bin:$PATH "${@:4}" "$get" </dev/null; }; then
     rm -f "$get"; [ -x "$2" ] || sudo -n rm -f "/usr/local/bin/$1"
-    echo "Its installer, $3, could not be downloaded or did not finish"; exit 1
+    echo "Could not download or run its installer, $3"; exit 1
   fi
   rm -f "$get"
 }

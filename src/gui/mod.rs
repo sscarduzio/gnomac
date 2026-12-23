@@ -34,9 +34,21 @@ struct Shared {
     message: String,
     /// the row (act tag) the message is about, on the Apps and Import pages. 0: none
     row: isize,
+    /// apps selected on the Apps page, not installed until the click on Install
+    picked: Vec<String>,
+    /// the apps of the last click, but for those installed
+    apps: Vec<(&'static str, AppState)>,
 }
 
-static SHARED: Mutex<Shared> = Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0 });
+#[derive(Clone, PartialEq)]
+enum AppState {
+    Waiting,
+    Installing,
+    Failed(String),
+}
+
+static SHARED: Mutex<Shared> =
+    Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0, picked: vec![], apps: vec![] });
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Someone can see Gnomac's window, or part of it (Controller::look): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -136,7 +148,7 @@ fn poller() {
                 let prev = current(&c);
                 let update = if c.update_check { app::available_update() } else { None }; // cached: one request a day
                 shared(|s| s.update = update);
-                let mut st = app::status(&c, !busy);
+                let mut st = app::status(&c, !busy); // takes seconds
                 let c = cfg();
                 if st.about != c.machine() {
                     REFRESH.store(true, Ordering::SeqCst); // the desktop was switched meanwhile
@@ -144,14 +156,17 @@ fn poller() {
                 }
                 if let Some(p) = prev.filter(|p| st.running() && p.about == st.about) {
                     st.window = st.window.or(p.window);
-                    if busy || st.locked {
-                        st.setup = p.setup; // not probed while an action runs
-                    }
                 }
                 if !st.unknown() {
                     app::reconcile_bridges(&c, st.running(), st.open(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
                 }
-                shared(|s| s.status = Some(st));
+                shared(|s| {
+                    if busy || st.locked {
+                        // not probed while an action runs; what it did meanwhile stands
+                        st.setup = s.status.take().filter(|p| st.running() && p.about == st.about).and_then(|p| p.setup);
+                    }
+                    s.status = Some(st)
+                });
             }
             ticks += 1;
             std::thread::sleep(Duration::from_millis(250));
@@ -171,8 +186,16 @@ fn set_up(o: &orb::Orb, c: &Config) -> Result<(bool, String), String> {
             log(&format!("step {}/{total} {title} skipped={skipped}", index + 1));
         }
         provision::Event::Line(l) => log(l),
+        provision::Event::App(..) => {}
     })?;
-    shared(|s| s.progress = None);
+    shared(|s| {
+        s.progress = None;
+        for (id, r) in &done.failed {
+            // still selected: a click on Install tries them again
+            provision::choose(&mut s.picked, id, true);
+            s.apps.push((id, AppState::Failed(r.clone().err().unwrap_or_default())));
+        }
+    });
     Ok((done.reopen, done.warnings.iter().map(|w| format!("⚠️ {w}")).collect::<Vec<_>>().join(" ")))
 }
 
@@ -261,6 +284,7 @@ mod act {
     pub const GH_IMPORT: isize = 30;
     pub const DOWNLOAD: isize = 32;
     pub const DESKTOP: isize = 33;
+    pub const INSTALL: isize = 34;
     pub const SHOW_WINDOW: isize = 23;
     pub const PREF: isize = 40; // + index into app::PREFS
     pub const EXTRA: isize = 100; // + index into EXTRAS
@@ -318,6 +342,8 @@ struct Ui {
     labels: Vec<(isize, Retained<NSTextField>)>,
     switches: Vec<(isize, Retained<NSSwitch>)>,
     buttons: Vec<(isize, Retained<NSButton>)>,
+    /// what to install: a box for each app
+    boxes: Vec<(isize, Retained<NSButton>)>,
     /// turning while their row's work runs, in place of its button
     spinners: Vec<(isize, Retained<NSProgressIndicator>)>,
     menu: Vec<(isize, Retained<NSMenuItem>)>,

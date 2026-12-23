@@ -51,8 +51,10 @@ the main button sets up or launches the chosen desktop. See
 
 ![Apps page](screenshots/settings-apps.png)
 
-One click installs an app in Linux; its row shows how it goes, then **✓ Installed** and a **Remove…** button (the app's data stays
-in Linux). Before Linux is set up, the page is a list of choices for the setup.
+Tick every app you want, then click **Install** once: the button says how many it installs. They come one after another, and each row says whether its app waits, is being installed,
+is installed or failed, and why (all of a long reason: hold the pointer on it). One that fails stops no other and stays ticked, so a second click tries only that one. An installed app has a **Remove…** button; its data
+stays in Linux. Nothing you ticked is installed before you click. Before Linux is set up, the button reads **Set Up with 3 Apps**: it sets up Linux and installs them, as the button on Home does.
+In Terminal: `gnomac install chrome telegram claude`, and `gnomac remove` in the same way.
 - **Google Chrome**: Google's arm64 build, updated with the system.
 - **Telegram**: Telegram Desktop from Flathub. Sign in by scanning the code with your phone; it can't take over the Mac app's sign-in.
   If it says it works in Screen Reader mode, click Disable: Telegram misreads Fedora 45 there.
@@ -60,7 +62,7 @@ in Linux). Before Linux is set up, the page is a list of choices for the setup.
   Chrome window of its own, so it brings Chrome along. Sign in by scanning the code; removing Chrome removes it too.
 - **T3 Code**: the official AppImage, checksum-verified.
 - Each desktop's machine has its own apps. One you remove inside Linux (Software, Discover) shows as not installed and doesn't come
-  back by itself. If an app can't be downloaded during setup, setup says so and finishes without it: click Install to try again.
+  back by itself. If an app can't be downloaded during setup, setup says so and finishes without it. It stays ticked: click Install to try again.
 - Everything else: Software in GNOME or Discover in KDE Plasma (Flathub and Fedora), no password needed.
 
 ### Coding agents
@@ -76,7 +78,7 @@ nothing is taken from the Mac. T3 Code finds Claude Code and Codex by itself, an
 | **Oh My Pi** | `omp` | `gnomac install omp` | None |
 | **Antigravity CLI** | `agy` | `gnomac install agy` | Antigravity: `agyapp` |
 
-- **+ Desktop App** installs the app of the same maker, with or without the command; **✓ Desktop App** removes it again.
+- **Desktop App** in the same row is a choice of its own: the app of the same maker, with or without the command; once installed, **✓ Desktop App** removes it again.
 - Claude Code and ChatGPT come from their makers' signed Fedora repositories, so Update System updates them. The others are their makers' own downloads, over https and
   checked against the maker's signature or checksum where it publishes one (OpenCode's command has none), and look for new versions themselves.
 - Removing one deletes the program only. Its settings, sign-in and history (`~/.claude`, `~/.codex`...) stay and are there again if you reinstall it.
