@@ -40,8 +40,8 @@
 
   <path class="l" d="M280 92H577"/>
   <text x="410" y="86" class="k">orbctl</text>
-  <path class="l" d="M260 148H357"/>
-  <text x="362" y="119" class="k">TCP 5600/5601</text>
+  <path class="l" d="M360 148H263"/>
+  <text x="362" y="119" class="k">127.0.0.1:5610</text>
   <path class="l" d="M670 114V152"/>
   <path class="l" d="M670 199V237"/>
   <path class="l" d="M580 262H283"/>

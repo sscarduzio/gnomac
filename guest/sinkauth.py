@@ -1,10 +1,10 @@
-# Shared by the Mac bridges' guest services (key-sink, clip-sink, cam-sink, mic-sink). Their ports are reachable from
+# Shared by the Mac bridges' guest services (key-sink, clip-sink, passkey-sink; the camera's and microphone's is mac-media.c). Their ports are reachable from
 # every OrbStack machine and container, so a client must first send the token from ~/.config/gnomac/bridge.token (0600,
 # created once; Gnomac reads it through `orbctl run`), as one line within 5 s. The service's handler answers
 # "ok\n" (ack()) once it can take input: clients count as connected only after that. A newly authenticated
 # client replaces the current one (a stale connection from a Mac app that went to sleep must not hold the slot).
 # Wrong tokens are dropped without an answer. Also here: what several sinks ask about the desktop.
-import fcntl, os, re, secrets, select, socket, subprocess, threading, time
+import fcntl, os, re, secrets, socket, subprocess, threading
 
 TOKEN_PATH = os.path.expanduser('~/.config/gnomac/bridge.token')
 
@@ -65,50 +65,6 @@ def plasma_env():
     if not m or not pid_of('plasmashell'):
         raise RuntimeError('Plasma is not running')
     return dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
-
-
-def in_use(node):
-    """Does an app take what this PipeWire node offers (any link from its output ports)? None: the node isn't there."""
-    there, cur = None, ''
-    for line in subprocess.run(['pw-link', '-l', '-o'], capture_output=True, text=True, timeout=5).stdout.splitlines():
-        if not line.startswith(' '):
-            cur = line
-            if cur.startswith(node + ':'):
-                there = False
-        elif '|->' in line and cur.startswith(node + ':'):
-            return True
-    return there
-
-
-def watch(node, tell):
-    """Calls tell(in use?) when links change, and never returns. `pw-link -m` rings when something changes, but it neither ends nor speaks up
-    again when PipeWire restarts, so it is also looked at without: every 2 s in use, every 5 s idle. The node gone or no answer: the
-    service is told "not in use" at once, so the Mac's camera or microphone goes off, and looks again a second later (a busy machine may miss
-    one answer). Twice in a row, or any other error: it ends, and systemd starts it again, with a new node."""
-    missed = False
-    try:
-        while True:
-            bell, used = subprocess.Popen(['pw-link', '-m', '-l', '-o'], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL), False
-            ended = False
-            while not ended:
-                if missed:
-                    time.sleep(1)
-                else:
-                    ended = select.select([bell.stdout], [], [], 2 if used else 5)[0] and not os.read(bell.stdout.fileno(), 65536)
-                try:
-                    used, why = in_use(node), 'is gone'
-                except subprocess.TimeoutExpired:
-                    used, why = None, 'gave no answer'
-                tell(bool(used))
-                if used is None and missed:
-                    raise RuntimeError(f'{node} {why}')
-                missed = used is None
-            bell.wait()
-            time.sleep(.2)
-    except Exception as e:
-        print(f'{node}: {type(e).__name__}: {e}: starting again', flush=True)
-    finally:
-        os._exit(1)
 
 
 def ack(conn):
