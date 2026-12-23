@@ -22,6 +22,22 @@ KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsett
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak dbus-daemon gnome-keyring wl-clipboard
   gcc vulkan-headers vulkan-loader-devel wayland-devel plasma-wayland-protocols-devel pipewire-devel glib2-devel"
+# Every language, as on macOS (some 160 MB): Fedora's own fonts for today's languages, the Noto fonts for the other
+# scripts, and two fonts of last resort for characters none of those has (99-gnomac-fonts.conf keeps them off
+# everything else). Not google-noto-fonts-all: 600 MB, with every serif and older copies.
+FONT_PKGS="fontconfig default-fonts-cjk-sans default-fonts-other-sans hanamin-fonts unifont-ttf-fonts"
+NOTO_SANS="adlam-vf avestan balinese-vf bamum-vf bassa-vah-vf batak bhaiksuki brahmi buginese buhid carian
+  caucasian-albanian chakma cham-vf coptic cuneiform cypriot deseret duployan egyptian-hieroglyphs elbasan
+  glagolitic grantha gunjala-gondi-vf hanifi-rohingya-vf hanunoo hatran imperial-aramaic inscriptional-pahlavi
+  inscriptional-parthian javanese-vf kaithi kayah-li-vf kharoshthi khudawadi lepcha limbu linear-a linear-b
+  lisu-vf lycian lydian mahajani malayalam-vf mandaic manichaean marchen masaram-gondi math mende-kikakui
+  meroitic miao modi mongolian mro multani nabataean nag-mundari-vf new-tai-lue-vf newa ogham old-hungarian
+  old-italic old-north-arabian old-permic old-persian old-south-arabian old-turkic osage osmanya pahawh-hmong
+  palmyrene pau-cin-hau phagspa phoenician psalter-pahlavi rejang runic samaritan saurashtra sharada shavian
+  siddham sora-sompeng-vf sundanese-vf sunuwar syloti-nagri symbols-2 symbols-vf tagalog tagbanwa tai-le
+  tai-tham-vf tai-viet takri tamil-supplement tifinagh tirhuta ugaritic vai wancho warang-citi"
+NOTO_OTHER="music naskh-arabic-vf serif-ahom serif-khojki-vf serif-np-hmong-vf serif-tibetan-vf serif-yezidi-vf"
+noto_pkgs() { printf 'google-noto-sans-%s-fonts ' $NOTO_SANS; printf 'google-noto-%s-fonts ' $NOTO_OTHER; }
 BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
   pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel"
 gs() { dbus-run-session gsettings "$@"; }
@@ -36,6 +52,18 @@ dnf_install() { retry sudo -n dnf install -y -q "$@"; }
 
 check_desktop() { rpm -q $DESKTOP_PKGS >/dev/null; }
 apply_desktop() { dnf_install $DESKTOP_PKGS; }
+
+FONTCONF=/etc/fonts/conf.d/99-gnomac-fonts.conf
+check_fonts() { rpm -q $FONT_PKGS >/dev/null && cmp -s $D/99-gnomac-fonts.conf $FONTCONF; }
+apply_fonts() {
+  sudo -n install -D -m 644 $D/99-gnomac-fonts.conf $FONTCONF
+  dnf_install $FONT_PKGS
+  # one that Fedora renamed leaves out its script, it must not end a setup (the nightly canary notices)
+  # shellcheck disable=SC2046
+  dnf_install --skip-unavailable $(noto_pkgs)
+  # fontconfig keeps what it read from a font, whatever the rules say since: read them again
+  sudo -n fc-cache -f; fc-cache -f
+}
 
 check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
 apply_buildtools() { dnf_install $BUILD_PKGS; }

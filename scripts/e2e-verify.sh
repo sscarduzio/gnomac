@@ -21,6 +21,8 @@ r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(c
 r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "grep -aq 'emblem-system-symbolic' /opt/gnomac/mdk/mutter-devkit && grep -aq 'background-color: #1d1d20' /opt/gnomac/mdk/mutter-devkit" "0003 patch: Gnomac buttons + opaque title bar"
 r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu \"\$(id -u)\" gsd-media-keys && pgrep -xu \"\$(id -u)\" at-spi2-registr" "started by session-manager.py"
 fi
+FONTS=$(bash "$GNOMAC_REPO/scripts/fonts-check.sh")
+r "fonts: every language shows as text, those of last resort only fill gaps" "[ \"\$FONTS\" = 'every script has a font' ]" "$FONTS"
 # The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
 # session's GPU environment, with and without the layer. "bug still there" means the layer is still needed.
 # Counts failing draws, or "error" when the test itself didn't run: no compiler/binary, no GL context, or the

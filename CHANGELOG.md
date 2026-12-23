@@ -16,6 +16,8 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **GNOME: the mouse pointer follows your hand more closely.** The Mac draws it now, about one picture sooner than before.
 - **KDE: 4K video takes less power.** At 60 fps the whole Mac uses about 10% less: Plasma no longer draws every picture a second time.
 - **KDE: right colours in video players that leave the drawing to Plasma.** They could come out all red (mpv with `--vo=dmabuf-wayland`, for one).
+- **Every language shows as text**, not as empty boxes: Korean, Chinese, Bengali, Khmer and many more had no font. Linux now draws what macOS draws, all but a few of the
+  rarest Chinese characters. Updating adds the fonts to the machines you have (some 160 MB); restart an app that was open to see them.
 - **The camera and microphone no longer need macOS's Local Network permission**, and no port of theirs is open on your network. (Cmd keys, KDE's clipboard and phone passkeys still do.)
 
 ## 0.2.2 - 2026-12-23

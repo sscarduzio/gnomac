@@ -29,6 +29,14 @@ jobs:
           # shellcheck disable=SC2086
           dnf_install $BUILD_PKGS mutter-devkit gnome-shell
           rpm -q mutter-devkit gnome-shell
+      - name: The fonts for every language install, and those of last resort only fill gaps
+        run: |
+          install -D -m 644 guest/99-gnomac-fonts.conf /opt/gnomac/99-gnomac-fonts.conf
+          # shellcheck disable=SC1091,SC2046
+          . guest/steps.sh
+          sudo() { shift; "$@"; }
+          apply_fonts; check_fonts; rpm -q $(noto_pkgs) >/dev/null || { rpm -q $(noto_pkgs) | grep 'not installed'; exit 1; }
+          bash scripts/fonts-check.sh
       - name: Build the patched viewer (guest/mdk/build.sh, as setup does)
         run: bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
       - name: The same with mutter's source from Fedora's build system (what remains once the repos drop a version)

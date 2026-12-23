@@ -35,6 +35,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "clip-sink.py",
     "gnomac-settings.desktop",
     "49-gnomac.rules",
+    "99-gnomac-fonts.conf",
     "10-orbsnd-quantum.conf",
     "50-gnomac-volume.conf",
     "layer/orb_uint8_layer.c",
@@ -219,6 +220,7 @@ pub const STEPS: &[Step] = &[
     gnome("buildtools", "Installing build tools", &[]),
     kde("kdedesktop", "Installing KDE Plasma desktop packages", &[]),
     step("assets", "Copying setup files into the machine", &[]),
+    step("fonts", "Installing fonts for every language", &["99-gnomac-fonts.conf"]),
     step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
     gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
     kde(
@@ -291,7 +293,7 @@ pub const STEPS: &[Step] = &[
 ];
 
 /// Steps an open desktop doesn't notice, as it doesn't an extra; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "trust", "network", "spare", "flatpak", "files", "media"];
+const QUIET: &[&str] = &["buildtools", "assets", "fonts", "trust", "network", "spare", "flatpak", "files", "media"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
 pub const EXTRAS: &[(&str, &str)] = &[
@@ -1013,6 +1015,7 @@ mod tests {
         // variables and helpers count, through each other too
         assert!(step_code("desktop").unwrap().contains("adwaita-sans-fonts"), "the package list, all its lines");
         assert!(step_code("t3code").unwrap().contains("T3_SHA256="));
+        assert!(step_code("fonts").unwrap().contains("warang-citi"), "a list used by a helper");
         assert!(step_code("session").unwrap().contains("ELECTRON_"), "session_env, a helper of a helper");
         assert!(!step_code("network").unwrap().contains("KDE_PKGS") && !step_code("audio").unwrap().contains("dnf"));
         assert!(step_version(get("gnome"), Desktop::Gnome).starts_with("5."));
