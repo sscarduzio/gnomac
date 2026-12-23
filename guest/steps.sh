@@ -53,7 +53,7 @@ apply_viewer() { sudo -n bash $D/mdk/build.sh; }
 check_media() { [ -x $D/mac-media ] && [ $D/mac-media -nt $D/mac-media.c ]; }
 apply_media() {
   # shellcheck disable=SC2046
-  sudo -n cc -O2 -Wall $D/mac-media.c -o $D/mac-media.new $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0)
+  sudo -n cc -O2 -Wall $D/mac-media.c -o $D/mac-media.new $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0) -lm
   sudo -n mv $D/mac-media.new $D/mac-media
   userbus; for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
 }

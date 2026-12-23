@@ -1,12 +1,14 @@
 // The Mac's camera or microphone as a PipeWire device: mac-media camera|mic <host> <port>
 // It dials the Mac (nothing listens in the machine), and what arrives there is the clock: each picture or piece of
-// sound starts the sound system's next step, so there is no second clock to drift from and no reserve against it.
+// sound starts the sound system's next step, so there is no second clock to drift from and no reserve against it. An app that
+// joins the microphone to the speaker gets both at the speaker's pace, 2048 samples (50-gnomac-volume.conf): OrbStack's sound card
+// has gaps when it doesn't lead.
 // Mac -> here: a header (struct head), then `len` bytes: NV12 picture as the camera made it, or s16 mono 48 kHz.
 // Here -> Mac: "1" (an app uses it) / "0" (none does).
 // Before that, both prove that they know the machine's bridge token, and neither ever sends it: something else may
 // listen on that port of the Mac, and every OrbStack machine and container can reach it.
 //   here: <what> <machine> <nonce>    Mac: <nonce> <proof("mac")>    here: <proof("linux")>
-// Build: cc -O2 -Wall mac-media.c -o mac-media $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0)
+// Build: cc -O2 -Wall mac-media.c -o mac-media $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0) -lm
 #include <errno.h>
 #include <fcntl.h>
 #include <glib.h>
@@ -16,6 +18,7 @@
 #include <signal.h>
 #include <spa/param/audio/format-utils.h>
 #include <spa/param/video/format-utils.h>
+#include <spa/utils/dll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,6 +28,7 @@
 
 #define RATE 48000
 #define BLOCK 512               // frames per step: what CoreAudio delivers by default (10.7 ms)
+#define LATE 16                 // blocks: 170 ms
 #define RING (1 << 15)          // samples, a power of 2: 0.68 s
 #define W 1280
 #define H 720
@@ -55,6 +59,8 @@ static struct {
 	int16_t ring[RING];
 	_Atomic uint32_t in, out;
 	_Atomic bool fresh;         // a new app: nothing old for it
+	struct spa_dll dll;         // only when the speaker leads
+	bool gather;
 	uint32_t owed;              // samples not yet asked for by a step
 	bool busy;                  // a step runs: the next waits, or its sound would stay queued as delay
 	unsigned long steps, dropped, starves;
@@ -142,7 +148,7 @@ static void sound(const int16_t *s, uint32_t n)
 	m.silent = false;
 	if (!pw_stream_is_driving(m.stream))
 		return;
-	m.owed = SPA_MIN(m.owed + n, 4 * quantum());
+	m.owed = SPA_MIN(m.owed + n, LATE * quantum());
 	go_on();
 	after(m.starved, 200 * SPA_NSEC_PER_MSEC);
 }
@@ -166,14 +172,30 @@ static void on_process(void *d)
 	if (m.camera || !(b = pw_stream_dequeue_buffer(m.stream)))
 		return;
 	struct spa_data *a = &b->buffer->datas[0];
-	uint32_t want = b->requested ? b->requested : quantum(), out = m.fresh ? m.in - SPA_MIN(m.in, quantum()) : m.out, have = m.in - out;
+	bool leads = pw_stream_is_driving(m.stream), fresh = m.fresh;
+	uint32_t q = quantum(), want = SPA_MIN(b->requested ? b->requested : q, a->maxsize / 2);
+	uint32_t in = m.in, out = fresh ? in - SPA_MIN(in, leads ? q : 0) : m.out, have = in - out;
 	m.fresh = false;
-	want = SPA_MIN(want, a->maxsize / 2);
-	if (have > want + 3 * quantum()) {  // never let a delay stay
-		m.dropped += have - want - quantum();
-		out += have - want - quantum();
-		have = want + quantum();
+	// Never let a delay stay. Leading, the steps owed catch up by themselves after a stall of up to LATE blocks
+	if (have > want + (leads ? LATE * BLOCK : 2 * q)) {
+		m.dropped += have - want - q / 2;
+		out += have - want - q / 2;
+		have = want + q / 2;
 	}
+	if (!leads) {  // two clocks: keep half a step in reserve, by making the sound a hair faster or slower
+		if (fresh) {
+			spa_dll_init(&m.dll);
+			spa_dll_set_bw(&m.dll, SPA_DLL_BW_MIN, q, RATE);
+		}
+		if (have < want + (m.gather ? q / 2 : 0)) {
+			have = 0;  // silence until the reserve is there
+			m.gather = true;
+		} else {
+			m.gather = false;
+			pw_stream_set_rate(m.stream, 1.0 / spa_dll_update(&m.dll, SPA_CLAMPD((double)want + q / 2 - have, -256.0, 256.0)));
+		}
+	} else if (fresh)
+		pw_stream_set_rate(m.stream, 0);
 	int16_t *o = a->data;
 	for (uint32_t i = 0; i < want; i++)
 		o[i] = i < have ? m.ring[out++ % RING] : 0;
@@ -444,7 +466,7 @@ int main(int argc, char **argv)
 		? pw_properties_new(PW_KEY_MEDIA_CLASS, "Video/Source", PW_KEY_MEDIA_ROLE, "Camera", PW_KEY_NODE_NAME, "mac-camera",
 				    PW_KEY_NODE_DESCRIPTION, "Mac Camera", NULL)
 		: pw_properties_new(PW_KEY_MEDIA_CLASS, "Audio/Source", PW_KEY_NODE_NAME, "mac-mic", PW_KEY_NODE_DESCRIPTION, "Mac Microphone",
-				    PW_KEY_PRIORITY_SESSION, "3000", PW_KEY_PRIORITY_DRIVER, "3000", PW_KEY_NODE_FORCE_QUANTUM, SPA_STRINGIFY(BLOCK),
+				    PW_KEY_PRIORITY_SESSION, "3000", PW_KEY_PRIORITY_DRIVER, "100", PW_KEY_NODE_LATENCY, SPA_STRINGIFY(BLOCK) "/" SPA_STRINGIFY(RATE),
 				    PW_KEY_NODE_FORCE_RATE, SPA_STRINGIFY(RATE), NULL);
 	m.stream = pw_stream_new_simple(loop(), "mac-media", p, &events, NULL);
 

@@ -143,7 +143,8 @@ network, and macOS's Local Network permission isn't needed for them. Every OrbSt
 both ends prove with an HMAC over two nonces that they know the token below; neither sends it. Tested on both sides
 with the other one made up (`scripts/fakemac.py`).
 - **No second clock.** The device leads PipeWire's graph: each block from the Mac starts the next step. So nothing drifts, and there is no reserve and
-  no delay but the block itself (512 samples, 10.7 ms). `node.force-quantum` holds for this device only; the speaker keeps its 2048. A step
+  no delay but the block itself (512 samples, 10.7 ms). OrbStack's sound card needs 2048 and has gaps when it doesn't lead: a WirePlumber rule
+  asks for that on the card alone, and an app that joins the two gets both at the card's pace (the microphone is then resampled by a hair). A step
   waits for the one before: PipeWire would queue its sound, as delay that stays.
 - **No codec.** NV12 as the Mac captured it, read from the socket into the app's buffer, some 41 MB/s while in use. It must be one block for both
   planes: Chrome looks at the first only, and shows black if there are two (what GStreamer's `pipewiresink` makes of NV12).
