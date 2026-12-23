@@ -58,7 +58,8 @@ static struct {
 	// microphone: `in` belongs to the main thread, `out` to PipeWire's sound thread
 	int16_t ring[RING];
 	_Atomic uint32_t in, out;
-	_Atomic bool fresh;         // a new app: nothing old for it
+	_Atomic bool fresh;         // a new app: nothing old for it, its sound begins at `start`
+	_Atomic uint32_t start;
 	struct spa_dll dll;         // only when the speaker leads
 	bool gather;
 	uint32_t owed;              // samples not yet asked for by a step
@@ -176,7 +177,7 @@ static void on_process(void *d)
 	struct spa_data *a = &b->buffer->datas[0];
 	bool leads = pw_stream_is_driving(m.stream), fresh = m.fresh;
 	uint32_t q = quantum(), want = SPA_MIN(b->requested ? b->requested : q, a->maxsize / 2);
-	uint32_t in = m.in, out = fresh ? in - SPA_MIN(in, leads ? q : 0) : m.out, have = in - out;
+	uint32_t in = m.in, out = !fresh ? m.out : leads ? m.start : in, have = in - out;
 	m.fresh = false;
 	// Never let a delay stay. Leading, the steps owed catch up by themselves after a stall of up to LATE blocks
 	if (have > want + (leads ? LATE * BLOCK : 2 * q)) {
@@ -366,6 +367,7 @@ static void on_state(void *d, enum pw_stream_state old, enum pw_stream_state s, 
 	if (on == m.streaming)
 		return;
 	m.streaming = on;
+	m.start = m.in;
 	m.fresh = true;
 	m.owed = 0;
 	m.busy = false;

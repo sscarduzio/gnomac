@@ -21,7 +21,7 @@ def sine(hertz, seconds):
 class Mac:
     """Gnomac's end of one bridge."""
     def __init__(self, what):
-        self.what, self.told, self.sock, self.hertz, self.wait, self.mute = what, [], None, 440, 0, False
+        self.what, self.told, self.sock, self.hertz, self.wait, self.mute, self.late = what, [], None, 440, 0, False, 0
         self.white = frame(picture(WHITE))
 
     def on(self):
@@ -42,6 +42,7 @@ class Mac:
             while self.sock is s:
                 if not self.on():
                     time.sleep(.005); continue
+                time.sleep(self.late)  # a real microphone takes a while to start
                 t = time.time(); n, tone = 0, sine(self.hertz, 1)
                 while self.sock is s and self.on():
                     if self.what == 'camera':
@@ -208,11 +209,11 @@ def sound(mac):
         print('WARNING microphone: the sound after a stall was clean only in recording', len(heard), heard)
     cam.check('microphone: and the sound is clean again', 430 < heard[-1][0] < 450 and heard[-1][1] > 4000, heard)
     old = 0
-    for _ in range(4):  # each recording has a pitch of its own
-        mac.hertz = 440; time.sleep(1); record(mac, 1.5); mac.hertz = 1760; time.sleep(1); c = record(mac, 1.5)
+    for i in range(4):  # each recording has a pitch of its own
+        mac.late = .3 * (i % 2); mac.hertz = 440; time.sleep(1); record(mac, 1.5); mac.hertz = 1760; time.sleep(1); c = record(mac, 1.5)
         at = next((i for i, x in enumerate(c) if abs(x) > 1000), None)
         old += at is None or tone(c[at:at + 960]) < 1500
-    mac.hertz = 440
+    mac.hertz, mac.late = 440, 0
     cam.check('microphone: a recording never starts with the end of the one before', old == 0, f'{old} of 4 did')
     print(f'  microphone: heard after {first} ms, {second} ms after a stall; {old} of 4 recordings started with the one before')
 
