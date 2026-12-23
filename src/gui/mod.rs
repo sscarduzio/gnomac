@@ -261,7 +261,6 @@ mod act {
     pub const GH_IMPORT: isize = 30;
     pub const DOWNLOAD: isize = 32;
     pub const DESKTOP: isize = 33;
-    pub const LAN: isize = 34;
     pub const SHOW_WINDOW: isize = 23;
     pub const PREF: isize = 40; // + index into app::PREFS
     pub const EXTRA: isize = 100; // + index into EXTRAS

@@ -106,8 +106,6 @@ impl Controller {
             }
             act::FINDER => app::open([orb::mac_dir_of(&m)]),
             act::DOWNLOAD => app::open([app::RELEASES]),
-            // no address of its own for Local Network (macOS 27): the page it is on
-            act::LAN => app::open(["x-apple.systempreferences:com.apple.preference.security"]),
             act::LOG => app::open([std::ffi::OsStr::new("-a"), "Console".as_ref(), app::log_path().as_os_str()]),
             act::SNAPSHOT => with_orb("Taking a snapshot", Box::new(|o, c| o.run(&["snapshot", "create", c.machine()]).map(|_| "Snapshot taken.".into()))),
             act::RESTORE => {
@@ -307,7 +305,7 @@ impl View {
     fn enabled(&self, k: isize) -> bool {
         let (st, act) = (&self.st, self.ready() && self.idle());
         match k {
-            act::LOG | act::SHOW_WINDOW | act::LAN => true,
+            act::LOG | act::SHOW_WINDOW => true,
             act::FINDER => st.machine.is_some(),
             act::LAUNCH => self.idle() && st.orb.is_some() && !st.unknown(),
             act::RESTORE => act && st.snapshots.as_ref().is_some_and(|s| !s.is_empty()),

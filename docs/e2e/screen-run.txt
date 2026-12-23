@@ -1,0 +1,47 @@
+== 2026-12-23 08:32:19 what a locked Mac skips
+commit 9b6243a, Gnomac 0.2.2, binary 081bd499075109bb, OrbStack Version: 2.3.0 (2030000), macOS 27.0.1
+== gnome-zero-e2e, set up from zero
+PASS gnome-zero-e2e: opens
+PASS the light wallpaper is on screen (target/e2e/shots/gnome-zero-e2e-light.png)
+PASS keys: Option toggles the overview: OverviewActive (<false>,) -> (<true>,)
+Nothing is copied
+Nothing is copied
+Nothing is copied
+Nothing is copied
+Nothing is copied
+Nothing is copied
+Nothing is copied
+Nothing is copied
+FAIL clipboard: Mac -> GNOME, Unicode
+PASS clipboard: GNOME -> Mac, Unicode (wl-copy doesn't empty the Mac's clipboard)
+PASS the dark wallpaper is on screen (target/e2e/shots/gnome-zero-e2e-dark.png)
+PASS the own wallpaper is on screen (target/e2e/shots/gnome-zero-e2e-own.png)
+== kde-zero-e2e, set up from zero
+PASS kde-zero-e2e: opens
+PASS the light wallpaper is on screen (target/e2e/shots/kde-zero-e2e-light.png)
+PASS keys: a tap of Option opens the launcher: KEY_LEFTALT
+PASS keys: a tap of Cmd (Super) opens the launcher: KEY_LEFTMETA
+PASS smooth: apps animate at the display's full rate: 48 fps on a 48 Hz display
+PASS the dark wallpaper is on screen (target/e2e/shots/kde-zero-e2e-dark.png)
+PASS the own wallpaper is on screen (target/e2e/shots/kde-zero-e2e-own.png)
+== gnome-up-e2e, upgraded
+[  15s] setup complete
+PASS gnome-up-e2e: opens
+PASS the first wallpaper is on screen (target/e2e/shots/gnome-up-e2e-first.png)
+PASS keys: Option toggles the overview: OverviewActive (<false>,) -> (<true>,)
+PASS the upgraded wallpaper is on screen (target/e2e/shots/gnome-up-e2e-upgraded.png)
+== kde-up-e2e, upgraded
+[   4s] setup complete
+PASS kde-up-e2e: opens
+PASS the first wallpaper is on screen (target/e2e/shots/kde-up-e2e-first.png)
+PASS keys: a tap of Option opens the launcher: KEY_LEFTALT
+PASS keys: a tap of Cmd (Super) opens the launcher: KEY_LEFTMETA
+PASS smooth: apps animate at the display's full rate: 48 fps on a 48 Hz display
+PASS the upgraded wallpaper is on screen (target/e2e/shots/kde-up-e2e-upgraded.png)
+== kde-up-e2e, upgraded while stopped, with a wallpaper of the user's own
+PASS with a wallpaper of the user's own
+[   5s] setup complete
+PASS kde-up-e2e: opens again
+PASS and the wallpaper
+FAIL 26 checks passed and 0 were skipped, a run has 27
+== summary: 26 passed, 2 failed, 0 skipped (log: target/e2e/screen-run.txt)

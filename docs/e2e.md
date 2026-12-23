@@ -29,7 +29,7 @@ Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
 ## Results: 0.2.2 (not released yet), 2026-12-23
-Build 77e3774. The Mac was locked; the runs that need its screen come before the release.
+The runs in the table: build 77e3774, with the Mac locked. What they skipped ran on an unlocked Mac with build 9b6243a; nothing inside the machines changed between the two, or since.
 
 | Run | Passed | Failed | Skipped |
 |---|---|---|---|
@@ -44,6 +44,9 @@ Build 77e3774. The Mac was locked; the runs that need its screen come before the
 | Trackpad swipes, GNOME ([log](e2e/gnome-zero-e2e-swipe.txt)) | 9 | 0 | 0 |
 | Trackpad swipes, KDE Plasma ([log](e2e/gnomac-kde-e2e-swipe.txt)) | 9 | 0 | 0 |
 
+- The skipped checks, on the unlocked Mac ([log](e2e/screen-run.txt)): 26 of 27 passed. The last, copying from the Mac to GNOME, failed on the test: it copied with GNOME in front (see
+  OrbStack's empty clipboard, below). Copying as people do, it passed 5 of 5.
+- By hand, on build 0dad1ce with KDE Plasma: Control-Command-Q locks the Mac, two fingers go back in Chrome, and the Mac's camera works in Google Meet and goes off afterwards.
 - Camera, 8 runs more on each of four machines: 32 of 32 passed; in 16 of them Chrome found no camera at its first try and found it a second later.
 - Plasma hidden for a minute, as on a locked Mac: calls, sound, timers and clocks go on; animations, GTK and GL programs that wait for the screen pause.
 - GNOME against 0.2.1 on one machine: opens in 1.6 s instead of 3.8; closing (0.16 s), frame rate (62 a second), memory and processor time when idle are the same.
