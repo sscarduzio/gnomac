@@ -149,6 +149,8 @@ static void sound(const int16_t *s, uint32_t n)
 	if (!pw_stream_is_driving(m.stream))
 		return;
 	m.owed = SPA_MIN(m.owed + n, LATE * quantum());
+	if (m.owed == LATE * quantum())
+		m.busy = false;  // that step never ended: PipeWire recovers from the next one
 	go_on();
 	after(m.starved, 200 * SPA_NSEC_PER_MSEC);
 }
