@@ -122,6 +122,9 @@ fn poller() {
         let mut ticks = 0;
         loop {
             let _ = Kind::ALL.map(crate::bridge::state); // for the window
+            if ticks % 8 == 0 {
+                crate::bridge::watch_lan();
+            }
             // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
             // processes (and a shell in the machine).
             let busy = is_busy();
@@ -258,6 +261,7 @@ mod act {
     pub const GH_IMPORT: isize = 30;
     pub const DOWNLOAD: isize = 32;
     pub const DESKTOP: isize = 33;
+    pub const LAN: isize = 34;
     pub const SHOW_WINDOW: isize = 23;
     pub const PREF: isize = 40; // + index into app::PREFS
     pub const EXTRA: isize = 100; // + index into EXTRAS
@@ -282,6 +286,7 @@ mod lbl {
     pub const APPS: isize = 16;
     pub const IMPORT: isize = 17;
     pub const PASSKEY: isize = 18;
+    pub const LAN: isize = 19;
     pub const DONE: isize = 1000; // + act tag: what stands before a row's button
 }
 

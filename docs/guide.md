@@ -95,6 +95,11 @@ Linux forget your answer.
 Each row says what its bridge is doing: waiting for the machine, ready, in use, or not allowed by macOS (then allow it in
 System Settings → Privacy & Security, and turn the switch off and on).
 
+**Local Network**: macOS counts your Linux machine as a device on your local network. The camera, microphone, passkeys, KDE Plasma's clipboard and the
+Cmd keys all reach it that way, so if macOS asks whether Gnomac may find devices on your local network, choose Allow. If it doesn't let Gnomac
+through, the rows and Gnomac's log say so: click **Open Settings…**, choose Local Network and turn Gnomac on. Repair doesn't help there.
+Is it on already? Turn it off and on, and keep only one copy of Gnomac on the Mac: with several, macOS can check the wrong one.
+
 **Phone Passkeys** (off at first) let you sign in to a website in Linux Chrome with a passkey on your phone, as on the Mac: choose
 **Use a phone or tablet** in Chrome's passkey window and scan the QR code with the phone. Your phone has to be near: it proves that with a
 short Bluetooth message, which the Mac hears and Gnomac passes on.

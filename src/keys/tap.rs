@@ -67,6 +67,9 @@ pub fn status(cfg: &Config) -> String {
         return "Waiting for you to allow Gnomac in Privacy & Security → Accessibility. Already on there? Remove it with −, then add it again".into();
     }
     if let Some(e) = PROBLEM.lock().unwrap().as_ref() {
+        if e == crate::bridge::LAN_DENIED {
+            return e.clone();
+        }
         return format!("Can't reach {d}'s key helper, trying again (Repair if this stays): {e}");
     }
     RT.with(|r| {
@@ -149,7 +152,8 @@ fn connect(machine: String, log: fn(&str)) {
                 log("cmd capture: connected to the machine's key helper");
             }
             Err(e) => {
-                log(&format!("cmd capture: key helper not reachable ({e}); run Set up / Repair if this stays"));
+                let advice = if e == crate::bridge::LAN_DENIED { "" } else { "; run Set up / Repair if this stays" };
+                log(&format!("cmd capture: key helper not reachable ({e}){advice}"));
                 *PROBLEM.lock().unwrap() = Some(e);
                 RETRY.lock().unwrap().failed(Duration::from_secs(5));
             }

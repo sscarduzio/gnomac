@@ -1,6 +1,6 @@
 //! What the window says: plain functions of the status and settings.
 use super::*;
-use crate::bridge::State;
+use crate::bridge::{LAN_DENIED, State};
 use crate::provision::Desktop;
 
 /// The first line of an error, short enough for a label.
@@ -154,6 +154,15 @@ pub fn version_text(update: Option<&str>, checking: bool) -> String {
     }
 }
 
+pub fn lan_text(denied: bool) -> String {
+    if denied {
+        LAN_DENIED
+    } else {
+        "How the camera, microphone, clipboard and Cmd keys reach Linux. If macOS asks, allow it: this connection stays on your Mac."
+    }
+    .into()
+}
+
 /// The camera's, microphone's or passkeys' row: what it is, or what is wrong with it.
 pub fn bridge_text(kind: Kind, on: bool, state: State) -> String {
     if kind == Kind::Passkey {
@@ -166,6 +175,7 @@ pub fn bridge_text(kind: Kind, on: bool, state: State) -> String {
             State::Denied => "macOS doesn't let Gnomac use Bluetooth. Allow it in System Settings → Privacy & Security → Bluetooth.",
             State::NoDevice => "The Mac's Bluetooth is off: turn it on to use a phone.",
             State::Refused => "The machine's helper refuses the connection: use Repair in Machine.",
+            State::NoLan => LAN_DENIED,
         }
         .into();
     }
@@ -182,6 +192,7 @@ pub fn bridge_text(kind: Kind, on: bool, state: State) -> String {
         }
         State::NoDevice => format!("No {name} found on this Mac. Connect one, then turn this off and on."),
         State::Refused => "The machine's helper refuses the connection: use Repair in Machine.".into(),
+        State::NoLan => LAN_DENIED.into(),
     }
 }
 
@@ -244,5 +255,10 @@ mod tests {
         assert!(bridge_text(Kind::Camera, true, State::Denied).contains("Privacy & Security → Camera"));
         assert!(bridge_text(Kind::Passkey, true, State::NoDevice).contains("Bluetooth is off"));
         assert!(!bridge_text(Kind::Mic, false, State::Denied).contains("macOS doesn't"));
+        // kept off the local network: every row names the setting, none sends to Repair
+        for t in [bridge_text(Kind::Camera, true, State::NoLan), bridge_text(Kind::Passkey, true, State::NoLan), lan_text(true)] {
+            assert!(t.contains("Privacy & Security → Local Network") && !t.contains("Repair"), "{t}");
+        }
+        assert!(!lan_text(false).contains("doesn't"));
     }
 }

@@ -172,6 +172,25 @@ func bytes(_ sb: CMSampleBuffer) -> Data? {
 }
 
 // C API for Rust. kind: 0 camera, 1 mic, 2 passkeys. State lives on one serial queue.
+/// Does macOS keep this app off the local network (Privacy & Security > Local Network)? There is no call that says so (Apple's TN3179), but a
+/// connection to an address there is refused for that reason. UDP: nothing is sent. By address: a connection by name doesn't give the reason.
+@_cdecl("gnomac_lan_denied")
+public func lanDenied(_ address: UnsafePointer<CChar>, _ port: UInt16) -> Bool {
+    let c = NWConnection(host: NWEndpoint.Host(String(cString: address)), port: NWEndpoint.Port(rawValue: port)!, using: .udp)
+    let done = DispatchSemaphore(value: 0); nonisolated(unsafe) var denied = false
+    c.stateUpdateHandler = { st in
+        switch st {
+        case .waiting, .failed: denied = c.currentPath?.unsatisfiedReason == .localNetworkDenied; done.signal()
+        case .ready: done.signal()
+        default: break
+        }
+    }
+    c.start(queue: DispatchQueue(label: "gnomac.lan"))
+    let answered = done.wait(timeout: .now() + 2) == .success
+    c.cancel()
+    return answered && denied
+}
+
 let ctl = DispatchQueue(label: "gnomac.capture.ctl")
 nonisolated(unsafe) var active: [Int32: Link] = [:]
 

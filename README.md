@@ -74,7 +74,7 @@ Your Mac home is at the same path inside Linux ("Mac Home" in Files); the Linux 
 | Home | Launch / Show GNOME; **Immersive Mode** (the desktop opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, disk limit) |
 | Apps | One click installs, or removes, Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned); everything else from Software or Discover inside Linux, with no password |
 | Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts (linked), GitHub sign-in |
-| Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, the no-Linux-passwords trust model |
+| Permissions | Mac camera and microphone bridges (macOS asks Gnomac once; the camera light and mic indicator come on only while a Linux app uses them; the setting is remembered), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), the Mac's Local Network permission (the camera, microphone, clipboard and Cmd keys need it), sound, the no-Linux-passwords trust model |
 | Sharing | Clipboard (KDE Plasma), Mac home inside Linux, Linux files in Finder |
 | Network | `<machine>.orb.local` hostname and address |
 | Machine | Start/Stop, Close GNOME, Resources, snapshots (take/restore), full backup export, Repair (reruns setup), Delete |

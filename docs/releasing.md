@@ -49,6 +49,11 @@ build has a different requirement, so on the first launch of that version every 
 microphone, Accessibility and Full Disk Access again. There is no way around it; say so in that release's notes.
 After that, grants survive Developer ID updates the same way.
 
+**Local Network is different.** macOS keeps the answer by the signature, but recognizes the running app by its build ID (`LC_UUID`), which changes with
+every build. It looks the ID up in the installed copy, so with several copies of Gnomac on one Mac (a release in `/Applications`, a build in `dist/`)
+it can refuse one that is allowed, with "No route to host" (seen on macOS 27.0.1, 2026-12-23: its log says "allowed by preference … but received prompt"
+when it notices). Don't give every build the same ID: Apple asks for a unique one ([TN3179](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy)).
+
 With the certificate, the app is signed with the hardened runtime (with the camera and microphone entitlements;
 the capture runs in-process); with the Apple ID secrets as well, the DMG is notarized and stapled.
 

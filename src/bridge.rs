@@ -6,7 +6,7 @@
 use crate::orb::{self, Orb};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
-use std::net::TcpStream;
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -15,6 +15,7 @@ unsafe extern "C" {
     fn gnomac_capture_start(kind: i32, host: *const std::ffi::c_char, port: u16, token: *const std::ffi::c_char);
     fn gnomac_capture_stop(kind: i32);
     fn gnomac_capture_state(kind: i32) -> i32;
+    fn gnomac_lan_denied(address: *const std::ffi::c_char, port: u16) -> bool;
 }
 
 /// Swift's messages (src/capture.swift) go to Gnomac's log.
@@ -109,12 +110,53 @@ pub enum State {
     NoDevice,
     /// the service hangs up on us again and again: wrong token
     Refused,
+    /// macOS keeps Gnomac off the local network, where the machine is (src/capture.swift doesn't know this one)
+    NoLan,
+}
+
+/// What to say then: in the window and the log. macOS can also refuse an app that is on in that list, when several copies of it are on the Mac.
+pub const LAN_DENIED: &str = "macOS doesn't let Gnomac reach Linux over the local network. Allow it in System Settings → Privacy & Security → Local Network \
+     (already on there? Turn it off and on).";
+/// The address macOS last refused, until it lets Gnomac through.
+static NO_LAN: Mutex<Option<SocketAddr>> = Mutex::new(None);
+
+/// Is macOS known to keep Gnomac off the local network?
+pub fn lan_denied() -> bool {
+    NO_LAN.lock().unwrap().is_some()
+}
+
+fn set_lan_denied(at: Option<SocketAddr>) {
+    let before = std::mem::replace(&mut *NO_LAN.lock().unwrap(), at);
+    if before.is_some() != at.is_some() {
+        crate::app::log(if at.is_some() { LAN_DENIED } else { "local network: allowed" });
+    }
+}
+
+fn address(machine: &str, port: u16) -> Result<SocketAddr, String> {
+    (format!("{machine}.orb.local").as_str(), port).to_socket_addrs().map_err(|e| e.to_string())?.next().ok_or("no address".into())
+}
+
+fn ask_lan(addr: SocketAddr) {
+    let ip = CString::new(addr.ip().to_string()).unwrap_or_default();
+    set_lan_denied(unsafe { gnomac_lan_denied(ip.as_ptr(), addr.port()) }.then_some(addr));
+}
+
+/// Asked by the poller every few seconds: does macOS still refuse, or is it why a capture can't connect?
+pub fn watch_lan() {
+    let refused = *NO_LAN.lock().unwrap();
+    let waiting = || Kind::ALL.into_iter().find(|k| last_state(*k) == State::Connecting).and_then(|k| address(&capturing(k)?, k.port()).ok());
+    if let Some(a) = refused.or_else(waiting) {
+        ask_lan(a);
+    }
 }
 
 /// Asked by the poller: it waits while the device starts, which the main thread (it serves the event tap) must not.
 pub fn state(kind: Kind) -> State {
     use State::*;
-    let s = [Off, Connecting, Ready, InUse, Denied, NoDevice, Refused][unsafe { gnomac_capture_state(kind.id()) } as usize];
+    let mut s = [Off, Connecting, Ready, InUse, Denied, NoDevice, Refused][unsafe { gnomac_capture_state(kind.id()) } as usize];
+    if s == Connecting && lan_denied() {
+        s = NoLan;
+    }
     LAST.lock().unwrap()[kind as usize] = s;
     s
 }
@@ -169,9 +211,17 @@ fn await_ack(s: &mut TcpStream) -> Result<(), String> {
 pub fn dial(machine: &str, port: u16) -> Result<TcpStream, String> {
     use std::io::Write;
     let token = token(machine)?;
-    let addr =
-        std::net::ToSocketAddrs::to_socket_addrs(&(format!("{machine}.orb.local").as_str(), port)).map_err(|e| e.to_string())?.next().ok_or("no address")?;
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| e.to_string())?;
+    let addr = address(machine, port)?;
+    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| {
+        if e.kind() == std::io::ErrorKind::HostUnreachable {
+            ask_lan(addr);
+            if lan_denied() {
+                return LAN_DENIED.into();
+            }
+        }
+        e.to_string()
+    })?;
+    set_lan_denied(None);
     s.set_nodelay(true).ok();
     let r = writeln!(s, "{token}").map_err(|e| e.to_string()).and_then(|_| await_ack(&mut s));
     r.inspect_err(|_| forget_token(machine))?;
@@ -270,6 +320,13 @@ mod tests {
         assert_eq!(passkey_frame("0000fde2-0000-1000-8000-00805f9b34fb", &ad).unwrap()[21], 20);
         assert!(passkey_frame("FFF9", &ad[1..]).is_none() && passkey_frame("FFF9", &[0; 21]).is_none() && passkey_frame("FFF9", &[]).is_none());
         assert!(passkey_frame("FEAA", &ad).is_none() && passkey_frame("0000FFF9-0000-1000-8000-000000000000", &ad).is_none());
+    }
+
+    /// The question itself works (a "no" can't be made here: it takes the Mac's settings), and an allowed address isn't called forbidden.
+    #[test]
+    fn an_allowed_address_is_not_called_forbidden() {
+        ask_lan("127.0.0.1:9".parse().unwrap());
+        assert!(!lan_denied());
     }
 
     #[test]
