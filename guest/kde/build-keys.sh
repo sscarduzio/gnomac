@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds kde-keys (KWin fake-input client) next to this script, and the library that names KWin's window, passes on what a trackpad's scrolling is keeps KWin still while hidden and lets it pass pictures through. Run as the machine's user.
+# Builds kde-keys (KWin fake-input client) next to this script, and the library that names KWin's window, passes on what a trackpad's scrolling is keeps KWin still while hidden, lets it pass pictures through and gets raw video colours right. Run as the machine's user.
 set -euo pipefail
 HERE=$(cd "$(dirname "$0")" && pwd); W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 X=/usr/share/plasma-wayland-protocols/fake-input.xml

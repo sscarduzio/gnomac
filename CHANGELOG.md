@@ -15,6 +15,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **GNOME: smoother 30 fps video in Chrome.** It dropped about 7% of the pictures; now usually 2 to 3%. GNOME also follows the rate of the Mac's screen, 120 Hz too, instead of always 60.
 - **GNOME: the mouse pointer follows your hand more closely.** The Mac draws it now, about one picture sooner than before.
 - **KDE: 4K video takes less power.** At 60 fps the whole Mac uses about 10% less: Plasma no longer draws every picture a second time.
+- **KDE: right colours in video players that leave the drawing to Plasma.** They could come out all red (mpv with `--vo=dmabuf-wayland`, for one).
 - **The camera and microphone no longer need macOS's Local Network permission**, and no port of theirs is open on your network. (Cmd keys, KDE's clipboard and phone passkeys still do.)
 
 ## 0.2.2 - 2026-12-23

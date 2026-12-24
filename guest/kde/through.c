@@ -5,6 +5,7 @@
 // If OrbStack ever takes profiles, KWin asks it about them (scroll.c's wl_proxy_add_listener sees that) and apps get them back.
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdint.h>
 #include <string.h>
 #include <wayland-server-core.h>
 
@@ -18,4 +19,33 @@ static bool offered(const struct wl_client *c, const struct wl_global *g, void *
 void wl_display_set_global_filter(struct wl_display *d, wl_display_global_filter_func_t filter, void *data) {
     kwins = filter;
     ((void (*)(struct wl_display *, wl_display_global_filter_func_t, void *))dlsym(RTLD_NEXT, __func__))(d, filter ? offered : filter, data);
+}
+
+// A video that an app passes on undecoded in colour (NV12, P010) came out red: Mesa's zink lists these formats but no layouts for them, and
+// KWin then takes them for plain RGB and shows the brightness alone. Say what is so: plain rows, and only through the driver's own conversion.
+typedef void (*fn)(void);
+extern fn (*epoxy_eglGetProcAddress)(const char *) __attribute__((weak));
+typedef unsigned (*layouts_fn)(void *, int32_t, int32_t, uint64_t *, unsigned *, int32_t *);
+static fn (*egls)(const char *);
+static layouts_fn egls_layouts;
+
+static unsigned layouts(void *d, int32_t format, int32_t max, uint64_t *layout, unsigned *only_external, int32_t *n) {
+    unsigned ok = egls_layouts(d, format, max, layout, only_external, n);
+    if (ok && !*n && (format == 0x3231564e /* NV12 */ || format == 0x30313050 /* P010 */)) {
+        *n = 1;
+        if (max > 0) { layout[0] = 0; only_external[0] = 1; }
+    }
+    return ok;
+}
+static fn egl(const char *name) {
+    fn f = egls(name);
+    if (!f || strcmp(name, "eglQueryDmaBufModifiersEXT")) return f;
+    egls_layouts = (layouts_fn)f;
+    return (fn)layouts;
+}
+__attribute__((constructor)) static void hook(void) {
+    if (!&epoxy_eglGetProcAddress) return; // not KWin
+    epoxy_eglGetProcAddress("eglQueryDmaBufModifiersEXT"); // the first call makes epoxy look the real one up
+    egls = epoxy_eglGetProcAddress;
+    epoxy_eglGetProcAddress = egl;
 }
