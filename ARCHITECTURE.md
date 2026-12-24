@@ -127,6 +127,9 @@ next frame. Frames that were seen are never held, and nothing is on another disp
 
 Video: Chrome decodes H.264, HEVC and VP9 on the Mac's media engine through OrbStack's VA-API driver (`orbva`; `session.env` passes its
 `LIBVA_*` on). GNOME's viewer draws on a steady beat (patch 0007), because Chrome takes the moments GNOME reports for the screen's refresh.
+KWin passes a picture that changes all the time (video, also in a window) straight on instead of drawing it again, unless it carries a colour
+profile and KWin's own screen takes none, as OrbStack's. Chrome marks everything as sRGB. `guest/kde/through.c`, preloaded into KWin, therefore
+hides KWin's colour profiles from apps, until OrbStack takes them.
 
 Frame rate: KWin follows the Mac display's rate and apps animate at it (Chrome: 48 fps on a 48 Hz display in Low Power
 Mode). `vkcube`'s strict FIFO mode gets half of that; it is not a measure of Plasma.

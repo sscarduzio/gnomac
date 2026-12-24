@@ -12,6 +12,7 @@ r "kwin: no on-screen keyboard (closing Plasma would wait 15 s for it)" "! pgrep
 r "session: Plasma runs under gnomac-session" "systemctl --user is-active -q gnomac-session && systemctl --user is-active -q plasma-kwin_wayland && systemctl --user is-active -q plasma-plasmashell" "units active"
 WD=$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p')
 r "session: apps started by systemd or D-Bus open inside Plasma" "[ -n \"\$WD\" ] && WAYLAND_DISPLAY=\$WD timeout 10 wayland-info | grep -q org_kde_plasma_shell" "WAYLAND_DISPLAY=$WD"
+r "kwin: can pass video straight on (apps are offered no colour profiles: through.c)" "I=\$(WAYLAND_DISPLAY=\$WD timeout 10 wayland-info) && grep -q wl_compositor <<<\"\$I\" && ! grep -q wp_color_manager_v1 <<<\"\$I\"" "not offered"
 r "no lock, dim, blank or sleep (fixed in /etc/xdg)" "[ \"\$(kreadconfig6 --file kscreenlockerrc --group Daemon --key Autolock)\" = false ] && [ \"\$(kreadconfig6 --file powerdevilrc --group AC --group Display --key TurnOffDisplayWhenIdle)\" = false ] && [ \"\$(kreadconfig6 --file powerdevilrc --group AC --group SuspendAndShutdown --key AutoSuspendAction)\" = 0 ]" "Autolock, TurnOffDisplayWhenIdle, AutoSuspendAction"
 kwriteconfig6 --file kscreenlockerrc --group Daemon --key Autolock --type bool true 2>/dev/null
 r "no lock: a user setting can't turn it back on" "[ \"\$(kreadconfig6 --file kscreenlockerrc --group Daemon --key Autolock)\" = false ]" "immutable"
