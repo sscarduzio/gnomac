@@ -48,6 +48,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "mdk/0005-mdk-pass-on-finger-scrolling.patch",
     "mdk/0006-mdk-keep-the-next-frame-request.patch",
     "mdk/0007-mdk-draw-on-a-steady-beat.patch",
+    "mdk/0008-mdk-let-the-host-draw-the-pointer.patch",
     "gnome-ext/gnomac@gnomac/extension.js",
     "gnome-ext/gnomac@gnomac/metadata.json",
     "units/gnomac-session.service",
