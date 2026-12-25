@@ -236,6 +236,7 @@ apply_audio() {
   sudo -n systemctl daemon-reload; sudo -n systemctl try-restart rtkit-daemon
   install -D -m 644 $D/10-orbsnd-quantum.conf $PWC
   install -D -m 644 $D/50-gnomac-volume.conf $WPC
+  userbus; systemctl --user try-restart wireplumber
 }
 
 BM=~/.config/gtk-3.0/bookmarks

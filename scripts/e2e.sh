@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((117 + CAMERA_CHECKS + BRIDGE_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((77 + CAMERA_CHECKS + BRIDGE_CHECKS)); fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((118 + CAMERA_CHECKS + BRIDGE_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((78 + CAMERA_CHECKS + BRIDGE_CHECKS)); fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {

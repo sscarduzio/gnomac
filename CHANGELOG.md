@@ -18,7 +18,9 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **KDE: right colours in video players that leave the drawing to Plasma.** They could come out all red (mpv with `--vo=dmabuf-wayland`, for one).
 - **Every language shows as text**, not as empty boxes: Korean, Chinese, Bengali, Khmer and many more had no font. Linux now draws what macOS draws, all but a few of the
   rarest Chinese characters. Updating adds the fonts to the machines you have (some 160 MB); restart an app that was open to see them.
+- **Mac Microphone off means off:** Linux apps took OrbStack's own microphone then, and macOS could ask whether OrbStack may use the microphone. Linux no longer sees that one.
 - **The camera and microphone no longer need macOS's Local Network permission**, and no port of theirs is open on your network. (Cmd keys, KDE's clipboard and phone passkeys still do.)
+- **macOS 15 or newer:** OrbStack 2.3, which Gnomac needs, no longer runs on macOS 14. OrbStack 2.3 is a normal update now, and what `brew install --cask orbstack` installs.
 
 ## 0.2.2 - 2026-12-23
 

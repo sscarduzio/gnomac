@@ -51,6 +51,7 @@ r "settings: Gnomac Settings launcher and Quick Settings button" "[ -f ~/.local/
 fi
 VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)
 for _ in 1 2 3 4 5; do [ "$SINK" = auto_null ] || break; sleep 1; SINK=$(timeout 5 pactl get-default-sink 2>/dev/null); done  # sound started just now
+r "sound: OrbStack's own microphone is hidden (else Linux uses it while Gnomac's is off)" "pactl list sources short | grep -q orbsnd && ! pactl list sources short | grep -q alsa_input" "$(timeout 5 pactl list sources short | cut -f2 | xargs)"
 r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
 r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"
 Q=$(timeout 5 pw-cli info "$SINK" 2>/dev/null | grep -o 'node.force-quantum = "[0-9]*"')
