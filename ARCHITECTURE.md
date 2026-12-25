@@ -130,8 +130,12 @@ Video: Chrome decodes H.264, HEVC and VP9 on the Mac's media engine through OrbS
 The Mac draws GNOME's pointer, with GNOME's image (patch 0008).
 KWin passes a picture that changes all the time (video, also in a window) straight on instead of drawing it again, unless it carries a colour
 profile and KWin's own screen takes none, as OrbStack's. Chrome marks everything as sRGB. `guest/kde/through.c`, preloaded into KWin, therefore
-hides KWin's colour profiles from apps, until OrbStack takes them.
-The same file tells KWin that raw video pictures (NV12, P010) need the driver's own colour conversion; without it they came out red.
+hides KWin's colour profiles from apps. (OrbStack 2.3.0 takes sRGB and P3 by name, which is too little for KWin to use.)
+Raw video (NV12) KWin refuses to pass on for the same reason, and that is good: OrbStack 2.3.0 takes it, but converts it on the CPU, in its main thread,
+for 120 to 240 ms a 4K picture, and all its windows wait. So KWin converts it, on the GPU.
+In a window KWin 6.8 also paints its whole screen anew for every frame, unless its host takes any colour profile. `guest/kde/still.c` has it draw only
+what changed.
+`through.c` also tells KWin that raw video pictures (NV12, P010) need the driver's own colour conversion; without it they came out red.
 
 Frame rate: KWin follows the Mac display's rate and apps animate at it (Chrome: 48 fps on a 48 Hz display in Low Power
 Mode). `vkcube`'s strict FIFO mode gets half of that; it is not a measure of Plasma.

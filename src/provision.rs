@@ -75,6 +75,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/scroll.c",
     "kde/hidden.c",
     "kde/through.c",
+    "kde/still.c",
     "kde/build-keys.sh",
     "kde/gnomac-kde-keys.desktop",
     "kde/gnomac-session.service",
@@ -223,7 +224,7 @@ pub const STEPS: &[Step] = &[
     kde(
         "kdekeys",
         "Building the key helper (Cmd as Super)",
-        &["kde/kde-keys.c", "kde/window-title.c", "kde/scroll.c", "kde/hidden.c", "kde/through.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"],
+        &["kde/kde-keys.c", "kde/window-title.c", "kde/scroll.c", "kde/hidden.c", "kde/through.c", "kde/still.c", "kde/build-keys.sh", "kde/gnomac-kde-keys.desktop"],
     ),
     step("media", "Building the camera and microphone helper", &["mac-media.c"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),

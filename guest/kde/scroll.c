@@ -8,7 +8,6 @@
 #include <string.h>
 #include <wayland-client.h>
 
-extern int host_colours;    // through.c
 void hidden_release(void);  // hidden.c
 void (**hidden_wrap(struct wl_proxy *, void (**)(void), void *))(void);
 
@@ -46,7 +45,6 @@ static void on_frame(void *d, struct wl_pointer *p) {
 int wl_proxy_add_listener(struct wl_proxy *p, void (**listener)(void), void *data) {
     static int (*add)(struct wl_proxy *, void (**)(void), void *);
     if (!add) add = (int (*)(struct wl_proxy *, void (**)(void), void *))dlsym(RTLD_NEXT, "wl_proxy_add_listener");
-    if (!strcmp(wl_proxy_get_class(p), "wp_color_manager_v1")) host_colours = 1;
     if (!strcmp(wl_proxy_get_class(p), "wl_pointer") && (!kwins || kwins == (void *)listener)) {
         kwins = (void *)listener;
         // as many entries as a version 7 pointer has, the most KWin asks for
