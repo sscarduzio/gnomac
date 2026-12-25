@@ -2,7 +2,7 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
-## 0.3.0 - unreleased
+## 0.3.0 - 2026-12-25
 
 - **A clearer Apps page:** a tick means the app is in Linux. Tick and untick as you like, then click once: the button says what it does ("Install 2, Remove 1"), and Undo takes your changes back.
   One that fails doesn't stop the others, says why, and stays marked for a second try.
