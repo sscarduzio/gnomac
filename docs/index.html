@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gnomac: a Linux desktop on your Mac, in a native window</title>
-<meta name="description" content="A full GNOME or KDE Plasma desktop on your Mac in a native window: GPU-accelerated Wayland, no VM display, no RDP or VNC, no compression.">
+<meta name="description" content="A full GNOME or KDE Plasma desktop on your Mac in a native window: GPU-accelerated Wayland, no RDP or VNC, no compression.">
 <meta property="og:title" content="Gnomac: a Linux desktop on your Mac, in a native window">
-<meta property="og:description" content="GPU-accelerated Wayland in a native macOS window. Not a remote desktop. Not a VM window.">
+<meta property="og:description" content="GPU-accelerated Wayland in a native macOS window. Not a remote desktop.">
 <meta property="og:image" content="https://sscarduzio.github.io/gnomac/screenshots/gnome-desktop.png">
 <link rel="icon" id="icon" href="logo.svg">
 <style>
@@ -78,7 +78,7 @@ th,td{padding:13px 16px;text-align:left;border-bottom:1px solid var(--line);vert
 tr:last-child td{border-bottom:0}
 th{color:var(--dim);font-weight:600;font-size:.84rem;letter-spacing:.04em;text-transform:uppercase}
 td:first-child{color:var(--fg);font-weight:600;white-space:nowrap}
-td:nth-child(2),td:nth-child(3){color:var(--dim)}
+td:nth-child(2),td:nth-child(3),td:nth-child(4){color:var(--dim)}
 td:last-child,th:last-child{background:linear-gradient(90deg,#1b2c63,#1a2456);color:var(--fg);font-weight:600;border-left:1px solid #4a61b8}
 th:last-child{color:var(--good)}
 .path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:1.4em 0 1.8em}
@@ -106,9 +106,9 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 <main>
 <header class="hero">
   <a class="pill" href="https://github.com/sscarduzio/gnomac/releases/latest"><b>New</b> Fedora 45 · GNOME 51 or KDE Plasma 6 · Apple Silicon</a>
-  <h1>Linux on your Mac.<em>Not a remote desktop. Not a VM window.</em></h1>
+  <h1>Linux on your Mac.<em>Not a remote desktop.</em></h1>
   <p class="lead">A full Linux desktop, GNOME or KDE Plasma, in a <b>native macOS window</b>, drawn by <b>your Mac's GPU</b> over Wayland.
-  No video stream. No emulated monitor. No compression.</p>
+  No compression, no network in between.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
     <a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Read the guide</a>
@@ -119,24 +119,24 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
     <img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME Shell running in a native window on macOS" width="1400" height="878">
     <span class="tag a">Native macOS window</span>
     <span class="tag b">Rendered on the Mac GPU</span>
-    <span class="tag c">Wayland, end to end</span>
+    <span class="tag c">Shown over Wayland</span>
   </div>
 
   <div class="stats">
     <div><b>0</b><span>video codecs in the display path</span></div>
-    <div><b>60 Hz</b><span>GPU-accelerated shell</span></div>
-    <div><b>2×</b><span>Retina, pixel-exact</span></div>
+    <div><b>120 Hz</b><span>if your Mac's screen has it</span></div>
+    <div><b>2×</b><span>Retina, no compression</span></div>
     <div><b>Seconds</b><span>to start, no boot</span></div>
-    <div><b>1.5 MB</b><span>native Rust + AppKit app</span></div>
+    <div><b>2 MB</b><span>native Rust + AppKit app</span></div>
   </div>
 </header>
 
 <section id="why">
 <span class="eyebrow">Why it's different</span>
-<h2>Every other Linux desktop on a Mac is a video of a screen</h2>
-<p>A VM draws into an emulated display. RDP, VNC and SPICE compress frames and stream them to a client.
-Gnomac does neither: GNOME's output is a <b>Wayland surface, shown by a native macOS window, drawn by the Mac's GPU</b>.
-No pixels are encoded, streamed or decoded between GNOME Shell and your display.</p>
+<h2>Not a video of a screen</h2>
+<p>Remote desktops (RDP, VNC) compress the picture and send it as video. Gnomac doesn't: the Linux desktop arrives as
+<b>one Wayland window on your Mac, drawn by the Mac's GPU</b>. The picture is never compressed and never crosses a network.
+Some VM apps draw on the Mac's GPU too. What Gnomac adds is GNOME or KDE set up with one click, and tied into your Mac.</p>
 
 <div class="path">
   <span>GNOME Shell</span><i>→</i><span>zink (OpenGL on Vulkan)</span><i>→</i><span>Venus virtio-gpu</span><i>→</i><span>Mac GPU</span><i>→</i><span>native macOS window</span>
@@ -144,16 +144,13 @@ No pixels are encoded, streamed or decoded between GNOME Shell and your display.
 
 <div class="tablewrap">
 <table>
-<tr><th></th><th>Remote desktop (RDP, VNC)</th><th>Generic VM (QEMU, UTM, Parallels…)</th><th>Gnomac</th></tr>
-<tr><td>In the window</td><td>A decoded video stream</td><td>An emulated monitor</td><td>A Wayland surface in a native Mac window</td></tr>
-<tr><td>Rendering</td><td>Often software, then encoded</td><td>Emulated or paravirtual GPU, own framebuffer</td><td>The Mac's GPU, through Vulkan</td></tr>
-<tr><td>Image</td><td>Lossy, blocky under motion</td><td>Scaled framebuffer</td><td>Pixel-exact at Retina 2×, no compression</td></tr>
-<tr><td>Latency</td><td>Encode + network + decode</td><td>Display emulation</td><td>No codec, no stream: frames go GPU to window</td></tr>
-<tr><td>Keyboard</td><td>Keysyms translated by a protocol</td><td>Emulated USB keyboard</td><td>Wayland key events with your Mac's layout</td></tr>
-<tr><td>Resize, full screen</td><td>Reconnect or rescale</td><td>Guest tools, mode switches</td><td>GNOME follows the Mac window, live</td></tr>
-<tr><td>Start</td><td>Boot a machine, then connect</td><td>Boot a VM</td><td>Seconds: a systemd container, no boot</td></tr>
-<tr><td>Camera, mic, sound</td><td>Redirected, re-encoded, often out of sync</td><td>USB passthrough or emulated devices</td><td>Uncompressed audio and mic; camera frames never buffered</td></tr>
-<tr><td>Files, sound, network</td><td>Redirection channels</td><td>Shared folders, guest drivers</td><td>Mac home at the same path; sound and <code>*.orb.local</code> work as is</td></tr>
+<tr><th></th><th>Remote desktop (RDP, VNC)</th><th>VM app without GPU</th><th>VM app with GPU (UTM with the option on, Parallels, Underlay)</th><th>Gnomac</th></tr>
+<tr><td>Picture</td><td>Compressed video</td><td>Drawn by the CPU</td><td>Drawn by the Mac's GPU</td><td>Drawn by the Mac's GPU, through Vulkan</td></tr>
+<tr><td>Setup</td><td>A second machine</td><td>Usually an ISO to install</td><td>From one click to an ISO to install</td><td>One click, once OrbStack is there</td></tr>
+<tr><td>Resize, full screen</td><td>Depends on the client</td><td>Guest tools</td><td>Varies</td><td>The desktop follows the Mac window, live</td></tr>
+<tr><td>Camera, mic, sound</td><td>Re-encoded</td><td>Basic</td><td>Varies</td><td>Uncompressed; late camera frames are dropped</td></tr>
+<tr><td>Mac integration</td><td>Depends on the client</td><td>Basic</td><td>Varies</td><td>Clipboard, phone passkeys, Chrome import, Mac home at the same path</td></tr>
+<tr><td>Start</td><td>Connect</td><td>Boot a VM</td><td>Boot a VM</td><td>About 2 seconds, once the Linux machine runs</td></tr>
 </table>
 </div>
 
@@ -162,13 +159,13 @@ No pixels are encoded, streamed or decoded between GNOME Shell and your display.
 <span class="eyebrow">Features</span>
 <h2>A desktop you can actually live in</h2>
 <div class="grid">
-  <div class="card"><u>⚡</u><b>60 Hz, GPU-accelerated</b><span>GNOME Shell and GTK 4 apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
+  <div class="card"><u>⚡</u><b>GPU-accelerated</b><span>GNOME Shell and GTK 4 apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
   <div class="card"><u>⛶</u><b>Real macOS full screen</b><span>GNOME in its own Space at the display's full Retina resolution. Cmd works as Super there.</span></div>
   <div class="card"><u>📁</u><b>Your files, where you expect</b><span>Downloads and Documents are the Mac's. The Mac home is at the same path inside Linux.</span></div>
   <div class="card"><u>✨</u><b>One click to set up</b><span>Gnomac creates a Fedora 45 machine, installs GNOME and applies the fixes. Then it starts in seconds.</span></div>
   <div class="card"><u>🖥️</u><b>KDE Plasma too</b><span>Pick GNOME or KDE Plasma in the app. Each has a machine of its own, so you can keep both and switch.</span></div>
-  <div class="card"><u>🎥</u><b>Camera, mic and sound without the lag</b><span>Sound and the Mac microphone are uncompressed 48 kHz PCM. The Mac camera arrives as 720p30 frames, hardware-encoded one by one and dropped rather than queued, so it never falls behind.</span></div>
-  <div class="card"><u>🪶</u><b>Tiny and native</b><span>A 1.5 MB Rust + AppKit app. Snapshots, backups, updates and resources from one window or the CLI.</span></div>
+  <div class="card"><u>🎥</u><b>Camera, mic and sound without the lag</b><span>Sound and the Mac microphone are uncompressed 48 kHz PCM. Your voice arrives some 15 ms later. The Mac camera's picture is uncompressed too, and late frames are dropped, so it doesn't fall behind.</span></div>
+  <div class="card"><u>🪶</u><b>Tiny and native</b><span>A 2 MB Rust + AppKit app. Snapshots, backups, updates and resources from one window or the CLI.</span></div>
 </div>
 
 </section>
@@ -184,11 +181,11 @@ No pixels are encoded, streamed or decoded between GNOME Shell and your display.
 <h2>How it's put together</h2>
 <p><a href="https://orbstack.dev">OrbStack</a> 2.3 provides the GPU and shows Linux GUI apps as Mac windows; it is the only backend
 and Gnomac never installs it for you. GNOME Shell runs in its devkit mode. Gnomac adds what was missing: a Vulkan
-layer for a GPU bug that left GNOME without text, a patched viewer for 60 Hz and real full screen, Cmd as Super,
+layer for a GPU bug that left GNOME without text, a patched viewer for smooth drawing and real full screen, Cmd as Super,
 working Power Off, and a native settings app.</p>
 <p><img class="shot" src="architecture.svg" alt="Gnomac architecture: the Mac app drives an OrbStack machine running GNOME" width="800" height="340" loading="lazy"></p>
 <p><img class="shot" src="screenshots/settings-home.png" alt="Gnomac settings window" loading="lazy"></p>
-<p>Requirements: Apple Silicon, macOS 14 or newer, OrbStack 2.3.0 or newer, about 6 GB of disk.
+<p>Requirements: Apple Silicon, macOS 15 or newer, OrbStack 2.3.0 or newer, about 6 GB of disk.
 Limits are listed in the <a href="https://github.com/sscarduzio/gnomac#known-limits-orbstack">README</a>;
 the full design is in <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p>
 

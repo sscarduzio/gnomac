@@ -58,7 +58,7 @@ open a PAM/logind session and move GNOME into a new `session-*.scope`, outside t
 would leave GNOME running; a sudoers drop-in sets `!pam_session` for `unshare`.
 
 ## GUI
-`objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a 1.5 MB app, no web view.
+`objc2` + AppKit, no UI toolkit: native controls, dark mode and accessibility for free, a 2 MB app, no web view.
 `egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.
 The cost is some `unsafe` and verbose constructors, contained in `src/gui/`. The look (sidebar of colored symbol tiles,
 a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.

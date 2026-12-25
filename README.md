@@ -9,28 +9,25 @@ A Mac app that gives you a full Linux desktop, GNOME or KDE Plasma, in one windo
 Download the app; if OrbStack is missing it tells you to install it, then it creates a Fedora 45 machine from Fedora's official image, sets it up,
 and opens GNOME. It also manages the machine, its files, snapshots and backups, and optional camera/mic bridges.
 
-## Not a remote desktop. Not a VM window.
+## Not a remote desktop
 
-Every other way to get a Linux desktop on a Mac puts a **video of a screen** in a window: a VM draws into an
-emulated display, or RDP/VNC/SPICE compresses frames and streams them to a client. Gnomac has neither.
+Remote desktops (RDP, VNC) compress the picture and send it as video. Gnomac doesn't: the Linux desktop arrives as
+**one Wayland window on your Mac, drawn by the Mac's GPU**. The picture is never compressed and never crosses a network.
 
-GNOME's output is a **Wayland surface, shown by a native macOS window, drawn by the Mac's GPU**. No pixels are
-encoded, streamed or decoded anywhere between GNOME Shell and your display.
+Some VM apps draw on the Mac's GPU too, among them UTM (with its GPU option on), Parallels and Underlay. What Gnomac adds is
+the rest: GNOME or KDE set up with one click, and tied into your Mac.
 
-| | Remote desktop (RDP, VNC) | Generic VM (QEMU, UTM, Parallels…) | **Gnomac** |
-|---|---|---|---|
-| What's in the window | A decoded video stream | An emulated monitor | **A native Mac window showing a Wayland surface** |
-| Rendering | Often software, then encoded | Emulated or paravirtual GPU, own framebuffer | **Mac GPU: GNOME → zink → Vulkan (Venus) → Metal** |
-| Image | Lossy, blocky under motion | Scaled framebuffer | **Pixel-exact at Retina 2×, no compression** |
-| Latency | Encode + network + decode | Display emulation | **None added: frames go GPU to window** |
-| Keyboard | Keysyms translated by a protocol | Emulated USB keyboard | **Wayland key events with your Mac's layout** |
-| Resize, full screen | Reconnect or rescale | Guest tools, mode switches | **GNOME follows the Mac window, live** |
-| Start | Boot a machine, then connect | Boot a VM (tens of seconds) | **Seconds: a systemd container, no boot** |
-| Camera, mic, sound | Redirected, re-encoded, often out of sync | USB passthrough or emulated devices | **Uncompressed 48 kHz audio and mic; camera is 720p30, each frame hardware-encoded and dropped rather than queued, so it never lags behind** |
-| Files, sound, network | Redirection channels | Shared folders, guest drivers | **Your Mac home at the same path; sound and `*.orb.local` work as is** |
+| | Remote desktop (RDP, VNC) | VM app without GPU | VM app with GPU (UTM with the option on, Parallels, Underlay) | **Gnomac** |
+|---|---|---|---|---|
+| Picture | Compressed video | Drawn by the CPU | Drawn by the Mac's GPU | **Drawn by the Mac's GPU: zink → Vulkan (Venus) → Metal** |
+| Setup | A second machine | Usually an ISO to install | From one click to an ISO to install | **One click, once OrbStack is there** |
+| Resize, full screen | Depends on the client | Guest tools | Varies | **The desktop follows the Mac window, live** |
+| Camera, mic, sound | Re-encoded | Basic | Varies | **Uncompressed; late camera pictures are dropped, so it doesn't fall behind** |
+| Mac integration | Depends on the client | Basic | Varies | **Clipboard, phone passkeys, Chrome import, your Mac home at the same path** |
+| Start | Connect | Boot a VM | Boot a VM | **About 2 seconds, once the Linux machine runs** |
 
-What that gives you: 60 Hz animations in the overview, text as sharp as any Mac app, typing with no perceptible delay,
-GNOME Shell and GTK 4 apps on real hardware acceleration, in a 1.5 MB native AppKit app that only
+What that gives you: animations at the rate of your Mac's screen, text as sharp as any Mac app,
+GNOME Shell and GTK 4 apps on real hardware acceleration, in a 2 MB native AppKit app that only
 orchestrates. Check it yourself in a GNOME terminal (it prints the GPU driver GNOME Shell has loaded):
 
 ```bash
@@ -38,12 +35,13 @@ grep -om1 libvulkan_virtio.so /proc/$(pgrep -ox gnome-shell)/maps
 ```
 
 The pieces that make it work are OrbStack 2.3's GPU and Linux GUI app support, GNOME Shell's devkit mode, and
-Gnomac's fixes on top (a Vulkan layer for a GPU bug that left GNOME without text, a patched viewer for 60 Hz and
+Gnomac's fixes on top (a Vulkan layer for a GPU bug that left GNOME without text, a patched viewer for smooth drawing and
 real full screen, Cmd as Super). [ARCHITECTURE.md](ARCHITECTURE.md) has the full path; [Known limits](#known-limits-orbstack) are listed honestly below.
 
 ## Requirements
-- Apple Silicon Mac, macOS 14 or newer
-- OrbStack 2.3.0 or newer (first version with GPU and Linux GUI apps). The app never installs it for you.
+- Apple Silicon Mac, macOS 15 or newer (OrbStack 2.3 needs it)
+- OrbStack 2.3.0 or newer (first version with GPU and Linux GUI apps). The app never installs it for you. OrbStack is free for
+  personal use; at work it needs a [paid licence](https://orbstack.dev/pricing).
 - About 6 GB of disk for the machine
 
 ## Install
@@ -52,9 +50,7 @@ real full screen, Cmd as Super). [ARCHITECTURE.md](ARCHITECTURE.md) has the full
 - **Homebrew:** `brew install --cask sscarduzio/tap/gnomac`
 
 Releases are not signed with an Apple Developer ID yet, so macOS blocks the first launch ("Apple could not verify…").
-Open it once, then go to System Settings → Privacy & Security and click **Open Anyway** (on macOS 14 a
-right-click → Open also works); after that it opens normally. With Homebrew you can instead choose to skip the quarantine flag yourself:
-`brew install --cask --no-quarantine sscarduzio/tap/gnomac` (your call: it turns off that check for this app).
+Open it once, then go to System Settings → Privacy & Security and click **Open Anyway**; after that it opens normally.
 
 ## Use
 Open `Gnomac.app` and click **Set Up GNOME** (about 5–10 minutes the first time, mostly package downloads), then
@@ -205,7 +201,7 @@ Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair 
 - A Vulkan layer that hides 8-bit index buffers on OrbStack's GPU, which draws nothing with them
   ([orbstack/orbstack#2851](https://github.com/orbstack/orbstack/issues/2851)); without it GNOME Shell shows no text.
   In Plasma it also keeps KWin from using 10-bit color, which OrbStack shows with red and blue swapped.
-- A patched `mutter-devkit` viewer (built in the machine from Fedora's source RPM): 60 Hz instead of 0 Hz, which
+- A patched `mutter-devkit` viewer (built in the machine from Fedora's source RPM): the rate of the Mac's screen instead of 0 Hz, which
   fixes seconds of input lag in GTK 4.24 apps, and a window title per machine. Bind-mounted in a private mount
   namespace; the package itself is untouched.
 - **The Mac is the security boundary.** The machine belongs to one Mac user, who already has passwordless sudo in
@@ -268,7 +264,7 @@ the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md
 - What the Mac creates, changes or deletes in a shared folder (Downloads, Documents, Mac Home) is there at once, but Linux isn't told: an open Files or Dolphin window
   shows it after a reload (F5).
 - Machines share one sound card. If two desktops start in the same second, one may have no sound until it is reopened.
-- No camera passthrough and a silent microphone in OrbStack itself, hence the bridges. No Bluetooth in Linux either: only passkey sign-in with a phone works, in Google Chrome.
+- OrbStack doesn't pass the Mac's built-in camera to Linux, hence the bridges. Gnomac hides OrbStack's own microphone, so that Mac Microphone off means off. No Bluetooth in Linux either: only passkey sign-in with a phone works, in Google Chrome.
 
 More: [ARCHITECTURE.md](ARCHITECTURE.md), [docs/e2e.md](docs/e2e.md).
 

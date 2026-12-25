@@ -74,7 +74,7 @@ cask "gnomac" do
   homepage "https://github.com/sscarduzio/gnomac"
 
   depends_on arch: :arm64
-  depends_on macos: ">= :sonoma"
+  depends_on macos: :sequoia
 
   app "Gnomac.app"
 
