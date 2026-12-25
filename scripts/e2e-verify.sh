@@ -24,7 +24,7 @@ fi
 FONTS=$(bash "$GNOMAC_REPO/scripts/fonts-check.sh")
 r "fonts: every language shows as text, those of last resort only fill gaps" "[ \"\$FONTS\" = 'every script has a font' ]" "$FONTS"
 # The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
-# session's GPU environment, with and without the layer. "bug still there" means the layer is still needed.
+# session's GPU environment, with and without the layer. OrbStack 2.3.0 fixed it; the layer stays for older ones.
 # Counts failing draws, or "error" when the test itself didn't run: no compiler/binary, no GL context, or the
 # control draw (no index buffer) failing. A missing binary must never read as "0 failing draws".
 [ -f /usr/include/EGL/egl.h ] || sudo -n dnf install -y -q libglvnd-devel >/dev/null 2>&1
@@ -38,7 +38,7 @@ I8=$(draws "$O8"); I8OFF=$(draws "$O8OFF")
 [ "$I8" = error ] && echo "idx8 with the layer:" && echo "$O8"
 [ "$I8OFF" = error ] && echo "idx8 without the layer:" && echo "$O8OFF"
 r "gpu: 8-bit index draws work with the uint8 layer" "[ '$I8' = 0 ]" "$I8 failing draws"
-r "gpu: OrbStack's uint8 bug still there (layer still needed)" "[ '$I8OFF' -gt 0 ]" "$I8OFF failing draws without the layer; 0 would mean OrbStack fixed it"
+r "gpu: the same draws tried without the layer" "[ '$I8OFF' != error ]" "$I8OFF failing draws (0: this OrbStack has the fix, as 2.3.0 does; older ones need the layer)"
 # Power Off / Restart / Log Out answer through guest/session-manager.py on the Shell's bus (the clicks themselves stop
 # the machine, so they are tested by hand: docs/e2e.md)
 if [ "$DESK" = gnome ]; then

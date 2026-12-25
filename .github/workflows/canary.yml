@@ -69,10 +69,11 @@ jobs:
           # shellcheck disable=SC1091
           . guest/steps.sh
           sudo() { shift; "$@"; }
-          was=$(cat ~/.bashrc ~/.bash_profile | sha256sum)
+          shell_files() { { cat ~/.bashrc ~/.bash_profile 2>/dev/null || :; } | sha256sum; }  # GitHub's home has neither
+          was=$(shell_files)
           for a in claude codex opencode omp agy; do "apply_$a"; "check_$a"; "$a" --version; done
           for a in codexapp opencodeapp agyapp; do "apply_$a"; "check_$a"; done
-          [ "$was" = "$(cat ~/.bashrc ~/.bash_profile | sha256sum)" ] || { echo "::error::an installer changed the shell files"; exit 1; }
+          [ "$was" = "$(shell_files)" ] || { echo "::error::an installer changed the shell files"; exit 1; }
           for a in claude codex opencode omp agy codexapp opencodeapp agyapp; do "remove_$a"; ! "has_$a" || exit 1; done
   kde:
     runs-on: ubuntu-24.04-arm
