@@ -628,7 +628,11 @@ pub fn set_extras(
         refresh_files(orb, machine, desktop)?; // set up by an older Gnomac, it lacks what a newer step uses
     }
     let mut all: Vec<Outcome> = vec![];
-    for s in STEPS.iter().filter(|s| ids.iter().any(|id| along_with(id, install).any(|e| e == s.id))) {
+    let mut steps: Vec<_> = STEPS.iter().filter(|s| ids.iter().any(|id| along_with(id, install).any(|e| e == s.id))).collect();
+    if !install {
+        steps.reverse(); // WhatsApp before Chrome: without Chrome it doesn't count as there, and would be left behind
+    }
+    for s in steps {
         let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
         if !install && !ids.contains(&s.id) && orb.check(machine, &script("has")) == Ok(false) {
             continue; // would go along, but isn't there
@@ -971,6 +975,23 @@ mod tests {
         assert!(seen.contains("remove_t3code\n") && seen.contains("/^t3code /d"), "{seen}");
         assert!(!seen.contains("apply_t3code\n") && !seen.contains("apply_telegram\n"), "{seen}");
         [log, o.bin, o2.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
+    }
+
+    #[test]
+    fn removing_chrome_takes_whatsapp_along() {
+        let log = std::env::temp_dir().join(format!("gnomac-along-{}", std::process::id()));
+        // as in steps.sh: WhatsApp is only there while Chrome is
+        let body = format!(
+            r#"s=$(cat); L={}; touch $L; case "$s" in *"cat ~/.config/gnomac/desktop"*) printf 'DESKTOP=gnome\nsession 1.a\n';; esac
+               grep -oE "^remove_[a-z0-9]+$" <<<"$s" >> $L
+               ! grep -qx has_whatsapp <<<"$s" || ! grep -qx remove_chrome $L"#,
+            log.display()
+        );
+        let o = crate::orb::fake_orb("along", "running", &body);
+        let all = set_extras(&o, "m", Desktop::Gnome, "/Users/me", &["chrome"], false, &mut |_| {}).unwrap();
+        assert_eq!(all.iter().map(|a| (a.0, a.1.is_ok())).collect::<Vec<_>>(), [("whatsapp", true), ("chrome", true)]);
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), "remove_whatsapp\nremove_chrome\n");
+        [log, o.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
     }
 
     #[test]
