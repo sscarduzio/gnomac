@@ -106,6 +106,20 @@ def check(what, want, got):
 here = lambda: js(p, 'document.title')
 # As OrbStack passes it on: a negative distance is content moving right, the way to the page before
 swipe(0, 0)  # the pointer arrives: Chrome learns of it while the page is still settling
+if not KDE:  # the pointer came from the corner, which opens the overview: there a swipe changes the workspace
+    pid = subprocess.run(['pgrep', '-f', f'^gnome-shell .*{inner}'], capture_output=True, text=True).stdout.split()[0]
+    with open(f'/proc/{pid}/environ') as f:
+        bus = next(e for e in f.read().split('\0') if e.startswith('DBUS_SESSION_BUS_ADDRESS='))
+    overview = lambda f, *v: subprocess.run(['env', bus, 'gdbus', 'call', '--session', '-d', 'org.gnome.Shell', '-o', '/org/gnome/Shell', '-m',
+                                             f'org.freedesktop.DBus.Properties.{f}', 'org.gnome.Shell', 'OverviewActive', *v], capture_output=True, text=True).stdout
+    for _ in range(15):
+        overview('Set', '<false>')
+        time.sleep(1)
+        if 'false' in overview('Get'):
+            break
+    else:
+        sys.exit("FAIL GNOME's overview does not close")
+    swipe(0, 0)
 go('two')
 go('three')
 swipe(-700, 0); check('two fingers, content to the right: the page before', lambda g: g == 'two', here())
