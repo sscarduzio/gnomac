@@ -48,7 +48,7 @@ smooth() {
   for _ in $(seq 15); do sleep 1; FPS=$(curl -s http://127.0.0.1:9333/json/list | sed -n 's/.*"title": "FPS \([0-9]*\)".*/\1/p' | head -1); [ -n "$FPS" ] && break; done
   HZ=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation | sed -n 's/^Refresh Rate: //p' | head -1); HZ=$(( ${HZ:-60000} / 1000 ))
   if [ -n "${LOCKED:-}" ]; then echo "SKIP smooth: apps animate at the display's full rate: the Mac's screen is locked, Plasma draws nothing [1 checks]"
-  else r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display"; fi
+  else r "smooth: apps animate at the display's full rate" "[ '${FPS:-0}' -ge $(( HZ * 9 / 10 )) ]" "${FPS:-0} fps on a $HZ Hz display, Linux's clocks $(python3 -c 'import time; print(round((time.clock_gettime(time.CLOCK_MONOTONIC_RAW) - time.monotonic()) * 1000))') ms apart"; fi
 }
 chrome_off() { pkill -u "$(id -u)" -f 'user-data-dir=/tmp/og-chrome'; sleep 1; rm -rf /tmp/og-chrome; }
 

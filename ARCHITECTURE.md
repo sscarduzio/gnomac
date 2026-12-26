@@ -123,7 +123,9 @@ Two things exist only because Plasma runs on the user bus:
 Out of sight: OrbStack answers each frame of a window that can't be seen with "discarded" at once and keeps its buffer (20-32 MB), so KWin drew 60 a
 second for nobody. `guest/kde/hidden.c`, in the library preloaded into KWin, passes "discarded" on only when OrbStack asks for a
 next frame. Frames that were seen are never held, and nothing is on another display than OrbStack's (the camera test's sway).
-`scripts/test_hidden.sh` checks it with made-up answers in any order, under AddressSanitizer.
+`hidden.c` also sets right when a frame was shown: OrbStack 2.3.1 tells it by Linux's raw clock (`CLOCK_MONOTONIC_RAW`), KWin reads it by
+`CLOCK_MONOTONIC`, and the two drift apart while OrbStack runs. GNOME's viewer keeps its own beat and doesn't mind.
+`scripts/test_hidden.sh` checks both with made-up answers in any order and made-up clocks, under AddressSanitizer.
 
 Video: Chrome decodes H.264, HEVC and VP9 on the Mac's media engine through OrbStack's VA-API driver (`orbva`; `session.env` passes its
 `LIBVA_*` on). GNOME's viewer draws on a steady beat (patch 0007), because Chrome takes the moments GNOME reports for the screen's refresh.

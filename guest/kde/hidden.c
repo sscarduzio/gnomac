@@ -5,10 +5,14 @@
 // hears that at once.
 // Only on OrbStack's display (wayland-0): sway, which the tests use as a screen, also keeps the callback of a frame that changes nothing on
 // it, and is waited for in vain. If OrbStack ever does that, Plasma stands still until the mouse moves.
+//
+// It also sets right the moment a frame was shown. OrbStack (2.3.1) tells it by Linux's raw clock, but it is read by the one that is kept
+// right (CLOCK_MONOTONIC), and the two drift apart: 79 ms in 6 hours. KWin waited for moments still to come: 8-15 frames a second.
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <wayland-client-core.h>
 
 typedef void (*fn)(void);
@@ -37,9 +41,18 @@ void hidden_release(void) {
     }
 }
 static void on_sync(void *d, struct wl_proxy *p, void *o) { ((void (*)(void *, struct wl_proxy *, void *))feedback[0])(d, p, o); }
+static int64_t clock_ns(clockid_t c) { struct timespec t; clock_gettime(c, &t); return t.tv_sec * 1000000000LL + t.tv_nsec; }
+// A moment more than a frame ahead gives the raw clock away. From then on always, so that the beat stays even
+static int64_t shown_at(int64_t t, uint32_t every) {
+    static int raw;
+    int64_t now = clock_ns(CLOCK_MONOTONIC);
+    if (t > now + (every ? every : 16666667)) raw = 1;
+    return raw ? t - (clock_ns(CLOCK_MONOTONIC_RAW) - now) : t;
+}
 static void on_presented(void *d, struct wl_proxy *p, uint32_t hi, uint32_t lo, uint32_t ns, uint32_t every, uint32_t shi, uint32_t slo, uint32_t flags) {
+    int64_t t = shown_at((int64_t)((uint64_t)hi << 32 | lo) * 1000000000 + ns, every);
     hidden_release();  // KWin takes every answer for its oldest frame's: they stay in order
-    ((void (*)(void *, struct wl_proxy *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))feedback[1])(d, p, hi, lo, ns, every, shi, slo, flags);
+    ((void (*)(void *, struct wl_proxy *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))feedback[1])(d, p, t / 1000000000 >> 32, t / 1000000000, t % 1000000000, every, shi, slo, flags);
 }
 static void on_discarded(void *d, struct wl_proxy *p) {
     for (int i = 0; i < n; i++) if (f[i].answer == p && f[i].next && f[n - 1].next) { f[i].held = 1; return; }
