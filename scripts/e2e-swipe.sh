@@ -10,6 +10,8 @@ M=$1; [[ $M == *e2e* ]] || { echo "'$M' is not a test machine: use a name with e
 {
 about "two fingers: '$M'${STOCK:+, without the fix}"
 $ORB run -m "$M" bash -c '
+  # its PipeWire would answer for the test'"'"'s: the viewer gets the camera instead of the screen
+  pgrep -x gnome-shell >/dev/null && { echo "FAIL GNOME is open: close it first"; exit 1; }
   W=/tmp/e2e-swipe-build; mkdir -p $W; cd $W || exit
   rpm -q sway wlr-protocols-devel wayland-devel gcc >/dev/null || sudo -n dnf install -yq sway wlr-protocols-devel wayland-devel gcc >/dev/null 2>&1
   X=/usr/share/wlr-protocols/unstable/wlr-virtual-pointer-unstable-v1.xml
