@@ -1,0 +1,563 @@
+mdk: pass the shell's picture on instead of drawing it once more
+
+The viewer drew the shell's whole picture into its own window again for every frame. Now the shell's own buffers go to the host as they are,
+on a surface over the picture (mdk-pass.c): about 2 W less on an M1 Max for a 4K60 video in full screen. Where the host doesn't take them, and with
+MDK_PASS=0, GTK draws the picture as before.
+
+--- a/mdk/mdk-monitor.c
++++ b/mdk/mdk-monitor.c
+@@ -670,6 +670,7 @@
+ 
+   gtk_picture_set_paintable (GTK_PICTURE (monitor->picture),
+                              GDK_PAINTABLE (monitor->stream));
++  mdk_stream_set_widget (monitor->stream, monitor->picture);
+   g_signal_connect_object (monitor->stream, "cursor-changed",
+                            G_CALLBACK (update_cursor), monitor,
+                            G_CONNECT_SWAPPED);
+--- a/mdk/mdk-pass.c
++++ b/mdk/mdk-pass.c
+@@ -0,0 +1,281 @@
++/* The shell's picture, passed on to the host in the shell's own buffers: a surface of its own over the widget, which GTK
++ * neither draws nor commits. (GtkGraphicsOffload would make a new wl_buffer and commit the window for every frame.) */
++
++#include "mdk-pass.h"
++
++#include <drm_fourcc.h>
++#include <gdk/wayland/gdkwayland.h>
++
++#include "linux-dmabuf-client.h"
++#include "viewporter-client.h"
++
++struct _MdkPass
++{
++  GtkWidget *widget;
++  void (*ready) (gpointer);
++  gpointer user_data;
++
++  struct wl_display *display;
++  struct wl_compositor *compositor;
++  struct wl_subcompositor *subcompositor;
++  struct zwp_linux_dmabuf_v1 *dmabuf;
++  struct wp_viewporter *viewporter;
++  GArray *modifiers; /* of XRGB8888 */
++
++  struct wl_surface *surface;
++  struct wl_subsurface *subsurface;
++  struct wp_viewport *viewport;
++  struct wl_callback *frame;
++  gboolean waiting;
++  gboolean shown;
++  int x, y, width, height;
++};
++
++static void
++on_format (void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format)
++{
++}
++
++static void
++on_modifier (void *data, struct zwp_linux_dmabuf_v1 *dmabuf, uint32_t format, uint32_t hi, uint32_t lo)
++{
++  MdkPass *pass = data;
++  uint64_t modifier = (uint64_t) hi << 32 | lo;
++
++  if (format == DRM_FORMAT_XRGB8888)
++    g_array_append_val (pass->modifiers, modifier);
++}
++
++static const struct zwp_linux_dmabuf_v1_listener dmabuf_listener = { on_format, on_modifier };
++
++static void
++on_global (void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
++{
++  MdkPass *pass = data;
++
++  if (g_str_equal (interface, wl_compositor_interface.name) && version >= 4)
++    pass->compositor = wl_registry_bind (registry, name, &wl_compositor_interface, 4);
++  else if (g_str_equal (interface, wl_subcompositor_interface.name))
++    pass->subcompositor = wl_registry_bind (registry, name, &wl_subcompositor_interface, 1);
++  else if (g_str_equal (interface, wp_viewporter_interface.name))
++    pass->viewporter = wl_registry_bind (registry, name, &wp_viewporter_interface, 1);
++  else if (g_str_equal (interface, zwp_linux_dmabuf_v1_interface.name) && version >= 3)
++    {
++      pass->dmabuf = wl_registry_bind (registry, name, &zwp_linux_dmabuf_v1_interface, 3);
++      zwp_linux_dmabuf_v1_add_listener (pass->dmabuf, &dmabuf_listener, pass);
++    }
++}
++
++static void
++on_global_remove (void *data, struct wl_registry *registry, uint32_t name)
++{
++}
++
++static const struct wl_registry_listener registry_listener = { on_global, on_global_remove };
++
++static struct wl_surface *
++get_window_surface (MdkPass *pass)
++{
++  return gdk_wayland_surface_get_wl_surface (gtk_native_get_surface (gtk_widget_get_native (pass->widget)));
++}
++
++/* NULL where the host lacks something; MDK_PASS=0 asks for GTK's drawing, to compare. ready: see mdk_pass_is_waiting */
++MdkPass *
++mdk_pass_new (GtkWidget *widget,
++              void     (*ready) (gpointer),
++              gpointer   user_data)
++{
++  GdkDisplay *display = gtk_widget_get_display (widget);
++  struct wl_event_queue *queue;
++  struct wl_display *wrapper;
++  struct wl_registry *registry;
++  struct wl_region *region;
++  MdkPass *pass;
++
++  if (!GDK_IS_WAYLAND_DISPLAY (display) || g_strcmp0 (g_getenv ("MDK_PASS"), "0") == 0)
++    return NULL;
++
++  pass = g_new0 (MdkPass, 1);
++  pass->widget = widget;
++  pass->ready = ready;
++  pass->user_data = user_data;
++  pass->display = gdk_wayland_display_get_wl_display (display);
++  pass->modifiers = g_array_new (FALSE, FALSE, sizeof (uint64_t));
++
++  /* A queue of its own for the two answers waited for here; everything later comes on GDK's */
++  queue = wl_display_create_queue (pass->display);
++  wrapper = wl_proxy_create_wrapper (pass->display);
++  wl_proxy_set_queue ((struct wl_proxy *) wrapper, queue);
++  registry = wl_display_get_registry (wrapper);
++  wl_registry_add_listener (registry, &registry_listener, pass);
++  wl_display_roundtrip_queue (pass->display, queue);
++  wl_display_roundtrip_queue (pass->display, queue);
++  if (pass->compositor)
++    wl_proxy_set_queue ((struct wl_proxy *) pass->compositor, NULL);
++  if (pass->subcompositor)
++    wl_proxy_set_queue ((struct wl_proxy *) pass->subcompositor, NULL);
++  if (pass->viewporter)
++    wl_proxy_set_queue ((struct wl_proxy *) pass->viewporter, NULL);
++  if (pass->dmabuf)
++    wl_proxy_set_queue ((struct wl_proxy *) pass->dmabuf, NULL);
++  wl_registry_destroy (registry);
++  wl_proxy_wrapper_destroy (wrapper);
++  wl_event_queue_destroy (queue);
++
++  if (!pass->compositor || !pass->subcompositor || !pass->viewporter || !pass->dmabuf)
++    {
++      mdk_pass_free (pass);
++      return NULL;
++    }
++
++  pass->surface = wl_compositor_create_surface (pass->compositor);
++  pass->subsurface = wl_subcompositor_get_subsurface (pass->subcompositor, pass->surface, get_window_surface (pass));
++  wl_subsurface_set_desync (pass->subsurface);
++  pass->viewport = wp_viewporter_get_viewport (pass->viewporter, pass->surface);
++
++  /* Clicks and the pointer stay the window's */
++  region = wl_compositor_create_region (pass->compositor);
++  wl_surface_set_input_region (pass->surface, region);
++  wl_region_add (region, 0, 0, G_MAXINT32, G_MAXINT32);
++  wl_surface_set_opaque_region (pass->surface, region);
++  wl_region_destroy (region);
++
++  return pass;
++}
++
++void
++mdk_pass_free (MdkPass *pass)
++{
++  g_clear_pointer (&pass->frame, wl_callback_destroy);
++  g_clear_pointer (&pass->viewport, wp_viewport_destroy);
++  g_clear_pointer (&pass->subsurface, wl_subsurface_destroy);
++  g_clear_pointer (&pass->surface, wl_surface_destroy);
++  g_clear_pointer (&pass->dmabuf, zwp_linux_dmabuf_v1_destroy);
++  g_clear_pointer (&pass->viewporter, wp_viewporter_destroy);
++  g_clear_pointer (&pass->subcompositor, wl_subcompositor_destroy);
++  g_clear_pointer (&pass->compositor, wl_compositor_destroy);
++  g_array_unref (pass->modifiers);
++  g_free (pass);
++}
++
++gboolean
++mdk_pass_takes (MdkPass *pass, uint32_t drm_format, uint64_t modifier)
++{
++  guint i;
++
++  if (drm_format != DRM_FORMAT_ARGB8888 && drm_format != DRM_FORMAT_XRGB8888)
++    return FALSE;
++  for (i = 0; i < pass->modifiers->len; i++)
++    {
++      if (g_array_index (pass->modifiers, uint64_t, i) == modifier)
++        return TRUE;
++    }
++  return FALSE;
++}
++
++static void
++on_frame (void *data, struct wl_callback *callback, uint32_t time)
++{
++  MdkPass *pass = data;
++
++  g_clear_pointer (&pass->frame, wl_callback_destroy);
++  if (pass->waiting)
++    {
++      pass->waiting = FALSE;
++      pass->ready (pass->user_data);
++    }
++}
++
++static const struct wl_callback_listener frame_listener = { on_frame };
++
++/* The host hasn't taken the last frame yet, for long if the window is hidden: ready is called once it has */
++gboolean
++mdk_pass_is_waiting (MdkPass *pass)
++{
++  pass->waiting = pass->frame != NULL;
++  return pass->waiting;
++}
++
++/* Where GtkPicture would put it: as large as fits, in the middle */
++static void
++place (MdkPass *pass, int buffer_width, int buffer_height)
++{
++  GtkNative *native = gtk_widget_get_native (pass->widget);
++  graphene_rect_t bounds;
++  double dx, dy, scale;
++  int x, y, width, height;
++
++  if (!gtk_widget_compute_bounds (pass->widget, GTK_WIDGET (native), &bounds) ||
++      bounds.size.width < 1 || bounds.size.height < 1)
++    return;
++
++  gtk_native_get_surface_transform (native, &dx, &dy);
++  scale = MIN (bounds.size.width / buffer_width, bounds.size.height / buffer_height);
++  width = MAX (1, (int) (buffer_width * scale + 0.5));
++  height = MAX (1, (int) (buffer_height * scale + 0.5));
++  x = (int) (dx + bounds.origin.x + (bounds.size.width - width) / 2);
++  y = (int) (dy + bounds.origin.y + (bounds.size.height - height) / 2);
++
++  if (width != pass->width || height != pass->height)
++    wp_viewport_set_destination (pass->viewport, width, height);
++  if (x != pass->x || y != pass->y || !pass->shown)
++    {
++      /* The position counts from the window's next commit, and GTK makes none while its own picture stays the same */
++      wl_subsurface_set_position (pass->subsurface, x, y);
++      wl_surface_commit (get_window_surface (pass));
++    }
++  pass->x = x;
++  pass->y = y;
++  pass->width = width;
++  pass->height = height;
++}
++
++/* wl_buffer: made at the buffer's first frame, the caller keeps it (and wl_buffer_destroys it) with the buffer */
++void
++mdk_pass_show (MdkPass *pass, gpointer *wl_buffer, struct spa_buffer *buffer, int width, int height,
++               uint32_t drm_format, uint64_t modifier, const cairo_region_t *damage)
++{
++  int i, n_rects = damage && pass->shown ? cairo_region_num_rectangles (damage) : 0;
++
++  if (!*wl_buffer)
++    {
++      struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params (pass->dmabuf);
++
++      for (i = 0; i < (int) buffer->n_datas; i++)
++        zwp_linux_buffer_params_v1_add (params, buffer->datas[i].fd, i,
++                                        buffer->datas[i].chunk->offset, buffer->datas[i].chunk->stride,
++                                        modifier >> 32, modifier & 0xffffffff);
++      /* A desktop is never see-through, whatever its format says */
++      *wl_buffer = zwp_linux_buffer_params_v1_create_immed (params, width, height, DRM_FORMAT_XRGB8888, 0);
++      zwp_linux_buffer_params_v1_destroy (params);
++    }
++
++  place (pass, width, height);
++  wl_surface_attach (pass->surface, *wl_buffer, 0, 0);
++  for (i = 0; i < n_rects; i++)
++    {
++      cairo_rectangle_int_t rect;
++
++      cairo_region_get_rectangle (damage, i, &rect);
++      wl_surface_damage_buffer (pass->surface, rect.x, rect.y, rect.width, rect.height);
++    }
++  if (n_rects == 0)
++    wl_surface_damage_buffer (pass->surface, 0, 0, width, height);
++  if (!pass->frame)
++    {
++      pass->frame = wl_surface_frame (pass->surface);
++      wl_callback_add_listener (pass->frame, &frame_listener, pass);
++    }
++  wl_surface_commit (pass->surface);
++  wl_display_flush (pass->display);
++  pass->shown = TRUE;
++}
++
++void
++mdk_pass_hide (MdkPass *pass)
++{
++  g_clear_pointer (&pass->frame, wl_callback_destroy);
++  pass->waiting = pass->shown = FALSE;
++  wl_surface_attach (pass->surface, NULL, 0, 0);
++  wl_surface_commit (pass->surface);
++}
+--- a/mdk/mdk-pass.h
++++ b/mdk/mdk-pass.h
+@@ -0,0 +1,17 @@
++#pragma once
++
++#include <gtk/gtk.h>
++#include <spa/buffer/buffer.h>
++
++typedef struct _MdkPass MdkPass;
++
++MdkPass *mdk_pass_new (GtkWidget *widget,
++                       void     (*ready) (gpointer),
++                       gpointer   user_data);
++void mdk_pass_free (MdkPass *pass);
++
++gboolean mdk_pass_takes (MdkPass *pass, uint32_t drm_format, uint64_t modifier);
++gboolean mdk_pass_is_waiting (MdkPass *pass);
++void mdk_pass_show (MdkPass *pass, gpointer *wl_buffer, struct spa_buffer *buffer, int width, int height,
++                    uint32_t drm_format, uint64_t modifier, const cairo_region_t *damage);
++void mdk_pass_hide (MdkPass *pass);
+--- a/mdk/mdk-stream.c
++++ b/mdk/mdk-stream.c
+@@ -45,6 +45,7 @@
+ #endif
+ 
+ #include "mdk-context.h"
++#include "mdk-pass.h"
+ #include "mdk-pipewire.h"
+ #include "mdk-session.h"
+ #include "mdk-utils.h"
+@@ -120,6 +121,9 @@
+ 
+   struct pw_buffer *active_buffer;
+ 
++  MdkPass *pass;
++  gboolean passing;
++
+   GMainContext *main_context;
+ 
+   struct {
+@@ -494,6 +498,8 @@
+     case PW_STREAM_STATE_STREAMING:
+       gdk_paintable_invalidate_size (GDK_PAINTABLE (stream));
+       gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
++      if (stream->passing)
++        g_source_set_ready_time (stream->beat, 0);
+       break;
+     case PW_STREAM_STATE_UNCONNECTED:
+     case PW_STREAM_STATE_CONNECTING:
+@@ -542,7 +548,9 @@
+     &pod_builder.b,
+     pod_offsets,
+     SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
+-    SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int (2, 2, 2),
++    SPA_PARAM_BUFFERS_buffers, /* Passed on, a buffer is still on the screen when it goes back to the shell, just before the next request. Of four,
++     * three newer ones come before the shell draws into it again. */
++    SPA_POD_CHOICE_RANGE_Int (4, 4, 4),
+     SPA_PARAM_BUFFERS_dataType, SPA_POD_Int ((1 << SPA_DATA_MemFd) |
+                                              (1 << SPA_DATA_DmaBuf)));
+ 
+@@ -837,7 +845,19 @@
+   return cairo_region_create_rectangles (cairo_rects, num_rects);
+ }
+ 
++/* Back to GTK's drawing, for a picture the host doesn't take */
+ static void
++stop_passing (MdkStream *stream)
++{
++  if (!stream->passing)
++    return;
++
++  mdk_pass_hide (stream->pass);
++  stream->passing = FALSE;
++  gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
++}
++
++static void
+ on_stream_process (void *user_data)
+ {
+   MdkStream *stream = MDK_STREAM (user_data);
+@@ -886,6 +906,26 @@
+           goto read_metadata;
+         }
+ 
++      if (stream->pass &&
++          mdk_pass_takes (stream->pass, drm_format, stream->format.info.raw.modifier))
++        {
++          mdk_pass_show (stream->pass, &buffer->user_data, spa_buffer,
++                         stream->format.info.raw.size.width,
++                         stream->format.info.raw.size.height,
++                         drm_format, stream->format.info.raw.modifier,
++                         damage_region);
++          if (!stream->passing)
++            {
++              /* GTK's last one is of a buffer that may be gone when the window is drawn again */
++              g_clear_object (&stream->paintable);
++              stream->paintable = gdk_paintable_new_empty (stream->width, stream->height);
++              stream->passing = TRUE;
++            }
++          hold_buffer = TRUE;
++          goto read_metadata;
++        }
++      stop_passing (stream);
++
+       builder = gdk_dmabuf_texture_builder_new ();
+       gdk_dmabuf_texture_builder_set_display (builder,
+                                               gdk_display_get_default ());
+@@ -948,6 +988,8 @@
+       uint32_t bpp;
+       size_t size;
+ 
++      stop_passing (stream);
++
+       if (!spa_pixel_format_to_gdk_memory_format (stream->format.info.raw.format,
+                                                   &gdk_format,
+                                                   &bpp))
+@@ -1022,7 +1064,7 @@
+       pw_stream_queue_buffer (stream->pipewire_stream, buffer);
+     }
+ 
+-  if (!pw_stream_is_driving (stream->pipewire_stream))
++  if (!stream->passing && !pw_stream_is_driving (stream->pipewire_stream))
+     gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
+ 
+   g_clear_pointer (&damage_region, cairo_region_destroy);
+@@ -1039,13 +1081,32 @@
+ 
+ static GSourceFuncs beat_funcs = { .dispatch = on_beat };
+ 
++static gboolean is_streaming (MdkStream *stream);
++static void render_compositor_frame (MdkStream *stream);
++static void request_again (MdkStream *stream);
++
+ static gboolean
+ draw_cb (gpointer user_data)
+ {
+-  gdk_paintable_invalidate_contents (GDK_PAINTABLE (user_data));
++  MdkStream *stream = MDK_STREAM (user_data);
++
++  if (!stream->passing)
++    gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
++  else if (is_streaming (stream) && !mdk_pass_is_waiting (stream->pass))
++    {
++      render_compositor_frame (stream);
++      request_again (stream);
++    }
++
+   return G_SOURCE_CONTINUE;
+ }
+ 
++static void
++on_host_ready (gpointer user_data)
++{
++  draw_cb (user_data);
++}
++
+ /* Draw at the next of evenly spaced moments, as many a second as the screen has; after a pause at once, and count from there.
+  * What answers a key or a click doesn't wait either */
+ static void
+@@ -1096,6 +1157,7 @@
+ 
+   if (buffer == stream->active_buffer)
+     stream->active_buffer = NULL;
++  g_clear_pointer ((struct wl_buffer **) &buffer->user_data, wl_buffer_destroy);
+ }
+ 
+ static const struct pw_stream_events stream_events = {
+@@ -1184,6 +1246,15 @@
+   mdk_pipewire_pop_main_context (pipewire, stream->main_context);
+ }
+ 
++static gboolean
++is_streaming (MdkStream *stream)
++{
++  return stream->pipewire_stream &&
++         pw_stream_is_driving (stream->pipewire_stream) &&
++         pw_stream_get_state (stream->pipewire_stream, NULL) ==
++         PW_STREAM_STATE_STREAMING;
++}
++
+ static void
+ reinvalidate_paintable_cb (gpointer user_data)
+ {
+@@ -1194,6 +1265,19 @@
+ }
+ 
+ static void
++request_again (MdkStream *stream)
++{
++  if (stream->process_requested &&
++      !stream->reinvalidate_source_id &&
++      stream->pipewire_stream &&
++      pw_stream_is_driving (stream->pipewire_stream))
++    {
++      stream->reinvalidate_source_id =
++        g_idle_add_once (reinvalidate_paintable_cb, stream);
++    }
++}
++
++static void
+ mdk_stream_paintable_snapshot (GdkPaintable *paintable,
+                                GdkSnapshot  *snapshot,
+                                double        width,
+@@ -1201,22 +1285,12 @@
+ {
+   MdkStream *stream = MDK_STREAM (paintable);
+ 
+-  if (stream->pipewire_stream &&
+-      pw_stream_is_driving (stream->pipewire_stream) &&
+-      pw_stream_get_state (stream->pipewire_stream, NULL) ==
+-      PW_STREAM_STATE_STREAMING)
++  if (!stream->passing && is_streaming (stream))
+     render_compositor_frame (stream);
+ 
+   gdk_paintable_snapshot (stream->paintable, snapshot, width, height);
+ 
+-  if (stream->process_requested &&
+-      !stream->reinvalidate_source_id &&
+-      stream->pipewire_stream &&
+-      pw_stream_is_driving (stream->pipewire_stream))
+-    {
+-      stream->reinvalidate_source_id =
+-        g_idle_add_once (reinvalidate_paintable_cb, stream);
+-    }
++  request_again (stream);
+ }
+ 
+ static GdkPaintable *
+@@ -1534,6 +1608,7 @@
+ 
+   g_clear_pointer (&stream->pipewire_stream, pw_stream_destroy);
+   g_clear_handle_id (&stream->reinvalidate_source_id, g_source_remove);
++  g_clear_pointer (&stream->pass, mdk_pass_free);
+   g_source_destroy (stream->beat);
+   g_source_unref (stream->beat);
+   if (stream->proxy)
+@@ -1666,6 +1741,14 @@
+ mdk_stream_get_scale (MdkStream *stream)
+ {
+   return stream->scale;
++}
++
++/* The widget the stream is shown in */
++void
++mdk_stream_set_widget (MdkStream *stream,
++                       GtkWidget *widget)
++{
++  stream->pass = mdk_pass_new (widget, on_host_ready, stream);
+ }
+ 
+ void
+--- a/mdk/mdk-stream.h
++++ b/mdk/mdk-stream.h
+@@ -47,6 +47,9 @@
+ 
+ GdkCursor * mdk_stream_create_cursor (MdkStream *stream);
+ 
++void mdk_stream_set_widget (MdkStream *stream,
++                            GtkWidget *widget);
++
+ void mdk_stream_notify_input (MdkStream *stream);
+ 
+ void mdk_stream_set_refresh_rate (MdkStream *stream,

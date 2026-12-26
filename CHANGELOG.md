@@ -6,6 +6,8 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 
 - **KDE no longer gets slower the longer OrbStack runs.** After some hours, animations and video could fall from 60 pictures a second to 15 or fewer: OrbStack told
   Plasma the time of each picture by a clock that drifts away from Linux's. Update the machine when Gnomac asks, then close and open the desktop once.
+- **GNOME uses less power when the picture moves.** Its viewer hands each picture straight to the Mac instead of drawing it once more: about 2 W less for a 4K
+  video at 60 pictures a second in full screen, on an M1 Max.
 
 ## 0.3.0 - 2026-12-25
 

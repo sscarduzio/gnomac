@@ -39,7 +39,7 @@ NOTO_SANS="adlam-vf avestan balinese-vf bamum-vf bassa-vah-vf batak bhaiksuki br
 NOTO_OTHER="music naskh-arabic-vf serif-ahom serif-khojki-vf serif-np-hmong-vf serif-tibetan-vf serif-yezidi-vf"
 noto_pkgs() { printf 'google-noto-sans-%s-fonts ' $NOTO_SANS; printf 'google-noto-%s-fonts ' $NOTO_OTHER; }
 BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
-  pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel"
+  pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel wayland-devel wayland-protocols-devel"
 gs() { dbus-run-session gsettings "$@"; }
 same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots

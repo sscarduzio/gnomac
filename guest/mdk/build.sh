@@ -18,8 +18,12 @@ for n in RemoteDesktop:remote-desktop ScreenCast:screen-cast Devkit:devkit; do
 done
 glib-compile-resources --generate-source --target=mutter-devkit-resources.c --c-name mutter_devkit mutter-devkit.gresource.xml
 glib-compile-resources --generate-header --target=mutter-devkit-resources.h --c-name mutter_devkit mutter-devkit.gresource.xml
+P=$(pkg-config --variable=pkgdatadir wayland-protocols)/stable  # for 0009
+for x in linux-dmabuf/linux-dmabuf-v1 viewporter/viewporter; do
+  wayland-scanner client-header "$P/$x.xml" "${x%%/*}-client.h"; wayland-scanner private-code "$P/$x.xml" "mdk-${x%%/*}-protocol.c"
+done
 printf '#define VERSION "%s"\n#define GETTEXT_PACKAGE "mutter"\n' "$V" > config.h
 gcc -O2 -D_GNU_SOURCE -o "$OUT.tmp" -I. -I.. -DG_LOG_DOMAIN='"mdk"' mdk-*.c mutter-devkit-resources.c \
-  $(pkg-config --cflags --libs gio-unix-2.0 gmodule-no-export-2.0 gtk4 libadwaita-1 libpipewire-0.3 libdrm libei-1.0 xkbcommon epoxy) -lm
+  $(pkg-config --cflags --libs gio-unix-2.0 gmodule-no-export-2.0 gtk4 gtk4-wayland wayland-client libadwaita-1 libpipewire-0.3 libdrm libei-1.0 xkbcommon epoxy) -lm
 mv "$OUT.tmp" "$OUT"
 echo "$V" > "$OUT.version"; echo "built $OUT (mutter $V + patches)"
