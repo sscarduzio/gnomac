@@ -8,6 +8,8 @@ What changed in each version of Gnomac. The section of a version becomes the tex
   Plasma the time of each picture by a clock that drifts away from Linux's. Update the machine when Gnomac asks, then close and open the desktop once.
 - **GNOME uses less power when the picture moves.** Its viewer hands each picture straight to the Mac instead of drawing it once more: about 2 W less for a 4K
   video at 60 pictures a second in full screen, on an M1 Max.
+- **GNOME comes back by itself after a crash**, within seconds. It was meant to, but stayed closed.
+- **Setup no longer fails now and then on a busy Mac** while it builds GNOME's window viewer.
 
 ## 0.3.0 - 2026-12-25
 

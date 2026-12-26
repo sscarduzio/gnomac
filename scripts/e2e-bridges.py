@@ -198,11 +198,16 @@ def delays(mac):
 
 
 def sound(mac):
-    a = record(mac, 3)[RATE:2 * RATE]
-    cam.check('microphone: the sound arrives', 430 < tone(a) < 450 and rms(a) > 4000, [tone(a), rms(a)])
+    # three tries: PipeWire alone, fed from a file, also has a gap of some 40 ms now and then
+    heard = []
+    while len(heard) < 3 and not (heard and 430 < heard[-1][0] < 450 and heard[-1][1] > 4000):
+        a = record(mac, 3)[RATE:2 * RATE]; heard.append([tone(a), round(rms(a))])
+    if len(heard) > 1:
+        print('WARNING microphone: the sound was clean only in recording', len(heard), heard)
+    cam.check('microphone: the sound arrives', 430 < heard[-1][0] < 450 and heard[-1][1] > 4000, heard)
     first, second = delays(mac)
     cam.check('microphone: its delay recovers after the Mac stalled', limit(first, 80) and limit(second, 80), [first, second])
-    heard = []  # three tries: PipeWire alone, fed from a file, also has a gap of some 40 ms now and then; what a stall breaks stays broken
+    heard = []  # three tries again: what a stall breaks stays broken
     while len(heard) < 3 and not (heard and 430 < heard[-1][0] < 450 and heard[-1][1] > 4000):
         b = record(mac, 5, wait=.4)[3 * RATE + RATE // 2:4 * RATE + RATE // 2]; heard.append([tone(b), round(rms(b))])
     if len(heard) > 1:

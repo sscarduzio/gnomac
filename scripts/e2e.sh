@@ -8,7 +8,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((118 + CAMERA_CHECKS + BRIDGE_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((78 + CAMERA_CHECKS + BRIDGE_CHECKS)); fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((118 + CAMERA_CHECKS + BRIDGE_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((79 + CAMERA_CHECKS + BRIDGE_CHECKS)); fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
@@ -18,6 +18,10 @@ echo "== 1. setup from zero"; t setup || exit 1
 echo "== 2. setup again"; ok "second setup: every step already done" again
 echo "== 3. open the desktop"; t "$BIN" open; ok "window open" opened; sleep 8
 echo "== 3b. close + reopen (session must really stop)"; t "$BIN" close; sleep 2; ok "window gone" closed; t "$BIN" open; ok "window back" opened; sleep 8
+if [ "$GNOMAC_DESKTOP" = gnome ]; then
+  echo "== 3c. GNOME crashes"; shell_pid() { guest 'pgrep -xo gnome-shell'; }; back() { local p; p=$(shell_pid) && [ "$p" != "$OLD" ] && opened; }
+  OLD=$(shell_pid); guest "kill -KILL $OLD"; ok "it comes back by itself" within 60 back; sleep 8
+fi
 sky_is light light
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify.sh; } | $ORB run -m "$M" bash -s; echo "  -> exit $? (checks)"
 echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi

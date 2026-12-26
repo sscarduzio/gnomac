@@ -8,7 +8,8 @@ trap 'echo "mdk/build.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 HERE=$(cd "$(dirname "$0")" && pwd); V=${1:-$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)}
 OUT=$HERE/mutter-devkit${1:+.next}; rm -f "$HERE"/mutter-devkit.next*
 W=$(mktemp -d /var/tmp/gnomac-mdk.XXXX); trap 'rm -rf "$W"' EXIT; cd "$W"
-bash "$HERE/fetch-srpm.sh" mutter "$V"; rpm2cpio mutter-*.src.rpm | cpio -idm --quiet
+bash "$HERE/fetch-srpm.sh" mutter "$V"; rpm2cpio mutter-*.src.rpm > src.cpio  # not in a pipe: cpio may stop reading first, which counts as a failure
+cpio -idm --quiet < src.cpio
 tar xJf mutter-*.tar.xz
 cd "$W"/mutter-*/
 for p in "$HERE"/*.patch; do patch -s -p1 < "$p"; done
