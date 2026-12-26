@@ -2,7 +2,7 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
-## 0.3.1 - unreleased
+## 0.3.1 - 2026-12-27
 
 - **KDE no longer gets slower the longer OrbStack runs.** After some hours, animations and video could fall from 60 pictures a second to 15 or fewer: OrbStack told
   Plasma the time of each picture by a clock that drifts away from Linux's. Update the machine when Gnomac asks, then close and open the desktop once.

@@ -1,8 +1,9 @@
 mdk: pass the shell's picture on instead of drawing it once more
 
 The viewer drew the shell's whole picture into its own window again for every frame. Now the shell's own buffers go to the host as they are,
-on a surface over the picture (mdk-pass.c): about 2 W less on an M1 Max for a 4K60 video in full screen. Where the host doesn't take them, and with
-MDK_PASS=0, GTK draws the picture as before.
+on a surface over the picture (mdk-pass.c): about 2 W less on an M1 Max for a 4K60 video in full screen. Eight buffers
+instead of four keep the shell from drawing into one that is still on the screen. Where the host doesn't take them, and
+with MDK_PASS=0, GTK draws the picture as before.
 
 --- a/mdk/mdk-monitor.c
 +++ b/mdk/mdk-monitor.c
@@ -328,17 +329,30 @@ MDK_PASS=0, GTK draws the picture as before.
  #include "mdk-pipewire.h"
  #include "mdk-session.h"
  #include "mdk-utils.h"
-@@ -120,6 +121,9 @@
+@@ -82,6 +83,10 @@
+   GArray *modifiers;
+ } MdkFormat;
+ 
++/* A buffer goes back to the shell at the next frame, when the host may show it for two or three more: the shell takes the
++ * others first */
++#define N_BUFFERS 8
++
+ struct _MdkStream
+ {
+   GtkMediaStream parent;
+@@ -119,6 +124,11 @@
+   int64_t last_input_us;
  
    struct pw_buffer *active_buffer;
- 
++  struct pw_buffer *buffers[N_BUFFERS]; /* in PipeWire's order */
++  int n_buffers;
++
 +  MdkPass *pass;
 +  gboolean passing;
-+
+ 
    GMainContext *main_context;
  
-   struct {
-@@ -494,6 +498,8 @@
+@@ -494,6 +504,8 @@
      case PW_STREAM_STATE_STREAMING:
        gdk_paintable_invalidate_size (GDK_PAINTABLE (stream));
        gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
@@ -347,23 +361,21 @@ MDK_PASS=0, GTK draws the picture as before.
        break;
      case PW_STREAM_STATE_UNCONNECTED:
      case PW_STREAM_STATE_CONNECTING:
-@@ -542,7 +548,9 @@
+@@ -542,7 +554,7 @@
      &pod_builder.b,
      pod_offsets,
      SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
 -    SPA_PARAM_BUFFERS_buffers, SPA_POD_CHOICE_RANGE_Int (2, 2, 2),
-+    SPA_PARAM_BUFFERS_buffers, /* Passed on, a buffer is still on the screen when it goes back to the shell, just before the next request. Of four,
-+     * three newer ones come before the shell draws into it again. */
-+    SPA_POD_CHOICE_RANGE_Int (4, 4, 4),
++    SPA_PARAM_BUFFERS_buffers, SPA_POD_Int (N_BUFFERS),
      SPA_PARAM_BUFFERS_dataType, SPA_POD_Int ((1 << SPA_DATA_MemFd) |
                                               (1 << SPA_DATA_DmaBuf)));
  
-@@ -837,7 +845,19 @@
+@@ -837,6 +849,18 @@
    return cairo_region_create_rectangles (cairo_rects, num_rects);
  }
  
 +/* Back to GTK's drawing, for a picture the host doesn't take */
- static void
++static void
 +stop_passing (MdkStream *stream)
 +{
 +  if (!stream->passing)
@@ -374,11 +386,10 @@ MDK_PASS=0, GTK draws the picture as before.
 +  gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
 +}
 +
-+static void
+ static void
  on_stream_process (void *user_data)
  {
-   MdkStream *stream = MDK_STREAM (user_data);
-@@ -886,6 +906,26 @@
+@@ -886,6 +910,26 @@
            goto read_metadata;
          }
  
@@ -405,7 +416,7 @@ MDK_PASS=0, GTK draws the picture as before.
        builder = gdk_dmabuf_texture_builder_new ();
        gdk_dmabuf_texture_builder_set_display (builder,
                                                gdk_display_get_default ());
-@@ -948,6 +988,8 @@
+@@ -948,6 +992,8 @@
        uint32_t bpp;
        size_t size;
  
@@ -414,7 +425,7 @@ MDK_PASS=0, GTK draws the picture as before.
        if (!spa_pixel_format_to_gdk_memory_format (stream->format.info.raw.format,
                                                    &gdk_format,
                                                    &bpp))
-@@ -1022,7 +1064,7 @@
+@@ -1022,7 +1068,7 @@
        pw_stream_queue_buffer (stream->pipewire_stream, buffer);
      }
  
@@ -423,7 +434,7 @@ MDK_PASS=0, GTK draws the picture as before.
      gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
  
    g_clear_pointer (&damage_region, cairo_region_destroy);
-@@ -1039,13 +1081,32 @@
+@@ -1039,13 +1085,32 @@
  
  static GSourceFuncs beat_funcs = { .dispatch = on_beat };
  
@@ -457,15 +468,41 @@ MDK_PASS=0, GTK draws the picture as before.
  /* Draw at the next of evenly spaced moments, as many a second as the screen has; after a pause at once, and count from there.
   * What answers a key or a click doesn't wait either */
  static void
-@@ -1096,6 +1157,7 @@
+@@ -1089,6 +1154,16 @@
+ }
+ 
+ static void
++on_stream_add_buffer (void             *user_data,
++                      struct pw_buffer *buffer)
++{
++  MdkStream *stream = MDK_STREAM (user_data);
++
++  if (stream->n_buffers < N_BUFFERS)
++    stream->buffers[stream->n_buffers++] = buffer;
++}
++
++static void
+ on_stream_remove_buffer (void             *user_data,
+                          struct pw_buffer *buffer)
+ {
+@@ -1096,6 +1171,8 @@
  
    if (buffer == stream->active_buffer)
      stream->active_buffer = NULL;
++  stream->n_buffers = 0;
 +  g_clear_pointer ((struct wl_buffer **) &buffer->user_data, wl_buffer_destroy);
  }
  
  static const struct pw_stream_events stream_events = {
-@@ -1184,6 +1246,15 @@
+@@ -1104,6 +1181,7 @@
+   .param_changed = on_stream_param_changed,
+   .process = on_stream_process,
+   .command = on_stream_command,
++  .add_buffer = on_stream_add_buffer,
+   .remove_buffer = on_stream_remove_buffer,
+ };
+ 
+@@ -1184,6 +1262,15 @@
    mdk_pipewire_pop_main_context (pipewire, stream->main_context);
  }
  
@@ -481,7 +518,7 @@ MDK_PASS=0, GTK draws the picture as before.
  static void
  reinvalidate_paintable_cb (gpointer user_data)
  {
-@@ -1194,6 +1265,19 @@
+@@ -1194,6 +1281,19 @@
  }
  
  static void
@@ -501,7 +538,7 @@ MDK_PASS=0, GTK draws the picture as before.
  mdk_stream_paintable_snapshot (GdkPaintable *paintable,
                                 GdkSnapshot  *snapshot,
                                 double        width,
-@@ -1201,22 +1285,12 @@
+@@ -1201,22 +1301,12 @@
  {
    MdkStream *stream = MDK_STREAM (paintable);
  
@@ -526,7 +563,7 @@ MDK_PASS=0, GTK draws the picture as before.
  }
  
  static GdkPaintable *
-@@ -1534,6 +1608,7 @@
+@@ -1534,6 +1624,7 @@
  
    g_clear_pointer (&stream->pipewire_stream, pw_stream_destroy);
    g_clear_handle_id (&stream->reinvalidate_source_id, g_source_remove);
@@ -534,21 +571,51 @@ MDK_PASS=0, GTK draws the picture as before.
    g_source_destroy (stream->beat);
    g_source_unref (stream->beat);
    if (stream->proxy)
-@@ -1666,6 +1741,14 @@
- mdk_stream_get_scale (MdkStream *stream)
- {
+@@ -1668,6 +1759,14 @@
    return stream->scale;
-+}
-+
+ }
+ 
 +/* The widget the stream is shown in */
 +void
 +mdk_stream_set_widget (MdkStream *stream,
 +                       GtkWidget *widget)
 +{
 +  stream->pass = mdk_pass_new (widget, on_host_ready, stream);
++}
++
+ void
+ mdk_stream_notify_input (MdkStream *stream)
+ {
+@@ -1697,6 +1796,20 @@
+   mdk_stream_renegotiate (stream);
  }
  
++/* PipeWire (1.6) puts the number of the last buffer it sent among the new ones too, as if it were free once more: that one goes
++ * round twice as often. Of the last or the first, the shell would draw into it while it is on the screen; one from the middle
++ * is four frames away from itself. */
++static void
++stop_in_the_middle (MdkStream *stream)
++{
++  int i;
++
++  for (i = 0; i < 2 * N_BUFFERS && is_streaming (stream) && stream->n_buffers == N_BUFFERS && stream->active_buffer &&
++       stream->active_buffer != stream->buffers[N_BUFFERS / 2 - 1] &&
++       stream->active_buffer != stream->buffers[N_BUFFERS / 2]; i++)
++    render_compositor_frame (stream);
++}
++
  void
+ mdk_stream_resize (MdkStream *stream,
+                    int        width,
+@@ -1717,6 +1830,8 @@
+       stream->height == height)
+     return;
+ 
++  stop_in_the_middle (stream);
++
+   stream->width = width;
+   stream->height = height;
+ 
 --- a/mdk/mdk-stream.h
 +++ b/mdk/mdk-stream.h
 @@ -47,6 +47,9 @@
