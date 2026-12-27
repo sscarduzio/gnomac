@@ -1,5 +1,5 @@
 #!/usr/bin/python3
-# Guest side of Gnomac's shared clipboard (KDE Plasma: nested KWin doesn't forward the Mac's clipboard at all).
+# Guest side of Gnomac's shared clipboard (KDE Plasma and Omarchy: nested KWin and Hyprland don't forward the Mac's clipboard at all).
 # Authenticated by sinkauth.py; after the handshake both directions carry frames: 1 byte kind, 4 bytes big-endian
 # length, data. Kinds: 't' UTF-8 text, 'p' PNG, and first, once, from here: 'a', how many seconds ago Plasma's clipboard
 # last changed (empty: nothing in it), so a new connection doesn't replace a newer copy with an older one.
@@ -106,7 +106,7 @@ def watch(board):
             time.sleep(1)
             continue
         try:
-            env = sinkauth.plasma_env()
+            env = sinkauth.wayland_env()
             board.start(env)
             # one line per change; the shell drops the data, current() picks the type. It ends with Plasma, and with
             # this service (KillMode=process leaves other children running)

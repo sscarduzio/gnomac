@@ -33,6 +33,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "session-manager.py",
     "sinkauth.py",
     "clip-sink.py",
+    "portal-name.py",
     "gnomac-settings.desktop",
     "49-gnomac.rules",
     "99-gnomac-fonts.conf",
@@ -85,38 +86,53 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/kwin.conf",
     "kde/portal.conf",
     "kde/stop.conf",
-    "kde/portal-name.py",
     "kde/org.kde.Shutdown.service",
     "kde/kscreenlockerrc",
     "kde/kwinrc",
     "kde/powerdevilrc",
+    "omarchy/omarchy.asc",
+    "omarchy/session.sh",
+    "omarchy/prefs.sh",
+    "omarchy/window.c",
+    "omarchy/keys.c",
+    "omarchy/virtual-keyboard.xml",
+    "omarchy/build.sh",
+    "omarchy/gnomac-session.service",
+    "omarchy/hyprland.conf",
+    "omarchy/portal.conf",
+    "omarchy/mac-clip.service",
 ];
 
 /// Scripts the app pipes into the machine; never copied there.
 #[cfg(test)]
-const APP_SIDE: &[&str] = &["steps.sh", "pref.sh", "prefs.sh", "kde/prefs.sh"];
+const APP_SIDE: &[&str] = &["steps.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh"];
 
 /// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
-/// level; KDE Plasma: kde/) and in the steps marked with the desktop below.
+/// level; KDE Plasma: kde/; Omarchy, an experiment: omarchy/) and in the steps marked with the desktop below.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Desktop {
     Gnome,
     Kde,
+    Omarchy,
 }
 
-pub const DESKTOPS: [Desktop; 2] = [Desktop::Gnome, Desktop::Kde];
+pub const DESKTOPS: [Desktop; 3] = [Desktop::Gnome, Desktop::Kde, Desktop::Omarchy];
+/// The desktops on Fedora. Omarchy brings its own: Arch Linux.
+const FEDORA: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
 
 impl Desktop {
     pub fn id(self) -> &'static str {
         match self {
             Desktop::Gnome => "gnome",
             Desktop::Kde => "kde",
+            Desktop::Omarchy => "omarchy",
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Desktop::Gnome => "GNOME",
             Desktop::Kde => "KDE Plasma",
+            Desktop::Omarchy => "Omarchy",
         }
     }
     pub fn parse(s: &str) -> Option<Desktop> {
@@ -126,21 +142,35 @@ impl Desktop {
         match self {
             Desktop::Gnome => "gnome",
             Desktop::Kde => "gnomac-kde",
+            Desktop::Omarchy => "gnomac-omarchy",
         }
     }
-    /// The package whose version the app shows ("GNOME 51" / "KDE Plasma 6.8.4").
-    pub fn version_pkg(self) -> &'static str {
+    /// Its name in the app's list of desktops.
+    pub fn listed(self) -> &'static str {
+        if self == Desktop::Omarchy { "Omarchy (experimental)" } else { self.name() }
+    }
+    pub fn on_fedora(self) -> bool {
+        FEDORA.contains(&self)
+    }
+    /// The Linux it runs on.
+    pub fn system(self) -> &'static str {
+        if self.on_fedora() { "Fedora" } else { "Arch Linux" }
+    }
+    /// Shell: "VERSION=<the desktop's>", which the app shows ("GNOME 51" / "KDE Plasma 6.8.4").
+    fn look_for_version(self) -> &'static str {
         match self {
-            Desktop::Gnome => "gnome-shell",
-            Desktop::Kde => "plasma-workspace",
+            Desktop::Gnome => "rpm -q --qf 'VERSION=%{VERSION}\\n' gnome-shell 2>/dev/null || true",
+            Desktop::Kde => "rpm -q --qf 'VERSION=%{VERSION}\\n' plasma-workspace 2>/dev/null || true",
+            Desktop::Omarchy => "sed 's/^/VERSION=/;q' /usr/share/omarchy/version 2>/dev/null || true",
         }
     }
     /// How the desktop's Mac window is found (`title_matches`). GNOME: our patched viewer names it after the machine.
-    /// KDE: our library names KWin's (guest/kde/window-title.c).
+    /// KDE and Omarchy: our library names KWin's and Hyprland's (guest/kde/window-title.c, guest/omarchy/window.c).
     pub fn window_rule(self, machine: &str) -> String {
         match self {
             Desktop::Gnome => format!("{}{machine}", crate::app::WINDOW_TITLE),
             Desktop::Kde => format!("{KDE_TITLE}{machine}"),
+            Desktop::Omarchy => format!("{OMARCHY_TITLE}{machine}"),
         }
     }
     /// The script that applies the app's preferences.
@@ -148,13 +178,15 @@ impl Desktop {
         match self {
             Desktop::Gnome => "prefs.sh",
             Desktop::Kde => "kde/prefs.sh",
+            Desktop::Omarchy => "omarchy/prefs.sh",
         }
     }
-    /// What a tap of Option opens.
-    pub fn launcher(self) -> &'static str {
+    /// What a tap of Option opens, if anything.
+    pub fn launcher(self) -> Option<&'static str> {
         match self {
-            Desktop::Gnome => "overview",
-            Desktop::Kde => "launcher",
+            Desktop::Gnome => Some("overview"),
+            Desktop::Kde => Some("launcher"),
+            Desktop::Omarchy => None,
         }
     }
     /// The step that makes the machine one that can be opened.
@@ -162,6 +194,7 @@ impl Desktop {
         match self {
             Desktop::Gnome => "session",
             Desktop::Kde => "kdesession",
+            Desktop::Omarchy => "omasession",
         }
     }
     /// GNOME's window is our patched viewer, built for one mutter version.
@@ -169,17 +202,18 @@ impl Desktop {
         self == Desktop::Gnome
     }
     /// Immersive Mode: should the desktop's own window fill the screen when it opens? `trusted`: Gnomac may switch it to
-    /// real macOS full screen. KWin's own full screen leaves a see-through title strip: only without that.
+    /// real macOS full screen. KWin's and Hyprland's own full screen leaves a see-through title strip: only without that.
     pub fn fills_screen_itself(self, trusted: bool) -> bool {
         self == Desktop::Gnome || !trusted
     }
-    /// GNOME's viewer shares the Mac's clipboard itself; nested KWin has no path to it (src/clip.rs).
+    /// GNOME's viewer shares the Mac's clipboard itself; nested KWin and Hyprland have no path to it (src/clip.rs).
     pub fn needs_clipboard_bridge(self) -> bool {
-        self == Desktop::Kde
+        self != Desktop::Gnome
     }
 }
 
 const KDE_TITLE: &str = "KDE Plasma — ";
+const OMARCHY_TITLE: &str = "Omarchy — ";
 /// In KWin's own title, "KDE Wayland Compositor WL-0 — Press right control...", all but this is translated to Plasma's
 /// language. A Plasma opened by Gnomac 0.2.1 or older has it.
 pub const KWIN_OUTPUT: &str = "WL-0";
@@ -198,22 +232,28 @@ pub struct Step {
     pub deps: &'static [&'static str],
     /// Optional extra, only run when the user picked it.
     pub extra: bool,
-    /// Only for this desktop's machines (None: every desktop).
-    pub desktop: Option<Desktop>,
+    /// Only for these desktops' machines.
+    pub desktops: &'static [Desktop],
 }
 
 const fn step(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
-    Step { id, title, version: 1, deps, extra: false, desktop: None }
+    Step { id, title, version: 1, deps, extra: false, desktops: &DESKTOPS }
+}
+const fn fedora(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
+    Step { desktops: FEDORA, ..step(id, title, deps) }
 }
 const fn gnome(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
-    Step { desktop: Some(Desktop::Gnome), ..step(id, title, deps) }
+    Step { desktops: &[Desktop::Gnome], ..step(id, title, deps) }
 }
 const fn kde(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
-    Step { desktop: Some(Desktop::Kde), ..step(id, title, deps) }
+    Step { desktops: &[Desktop::Kde], ..step(id, title, deps) }
+}
+const fn omarchy(id: &'static str, title: &'static str, deps: &'static [&'static str]) -> Step {
+    Step { desktops: &[Desktop::Omarchy], ..step(id, title, deps) }
 }
 
 const fn extra(id: &'static str, title: &'static str) -> Step {
-    Step { extra: true, ..step(id, title, &[]) }
+    Step { extra: true, ..fedora(id, title, &[]) }
 }
 
 pub const STEPS: &[Step] = &[
@@ -221,7 +261,8 @@ pub const STEPS: &[Step] = &[
     gnome("buildtools", "Installing build tools", &[]),
     kde("kdedesktop", "Installing KDE Plasma desktop packages", &[]),
     step("assets", "Copying setup files into the machine", &[]),
-    step("fonts", "Installing fonts for every language", &["99-gnomac-fonts.conf"]),
+    omarchy("omadesktop", "Installing Omarchy", &["omarchy/omarchy.asc"]),
+    fedora("fonts", "Installing fonts for every language", &["99-gnomac-fonts.conf"]),
     step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
     gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
     kde(
@@ -238,17 +279,23 @@ pub const STEPS: &[Step] = &[
             "kde/gnomac-kde-keys.desktop",
         ],
     ),
+    omarchy(
+        "omawindow",
+        "Building the window and key helpers (Retina, Cmd as Super)",
+        &["omarchy/window.c", "omarchy/keys.c", "omarchy/virtual-keyboard.xml", "omarchy/build.sh"],
+    ),
     step("media", "Building the camera and microphone helper", &["mac-media.c"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
-    step("spare", "Removing what nobody uses from Fedora's image", &[]),
-    step("flatpak", "Setting up Flathub: GPU drivers, your Mac's languages", &["flatpak-venus.sh"]),
+    fedora("spare", "Removing what nobody uses from Fedora's image", &[]),
+    fedora("flatpak", "Setting up Flathub: GPU drivers, your Mac's languages", &["flatpak-venus.sh"]),
     Step { version: 5, ..gnome("gnome", "GNOME settings: Option key, extension, never locks or sleeps", &["gnome-ext/", "dconf/", "gnomac-settings.desktop"]) },
     kde(
         "kde",
         "Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine",
         &["kde/kscreenlockerrc", "kde/kwinrc", "kde/powerdevilrc", "kde/org.kde.Shutdown.service", "kde/shutdown.py", "gnomac-settings.desktop"],
     ),
+    omarchy("oma", "Omarchy settings: never locks", &["gnomac-settings.desktop"]),
     gnome("gnomewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/gnome-"]),
     kde("kdewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/kde-"]),
     step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
@@ -288,7 +335,26 @@ pub const STEPS: &[Step] = &[
             "kde/kwin.conf",
             "kde/portal.conf",
             "kde/stop.conf",
-            "kde/portal-name.py",
+            "portal-name.py",
+        ],
+    ),
+    omarchy(
+        "omasession",
+        "Installing the Omarchy autostart unit",
+        &[
+            "units/mac-",
+            "gnomac.sudoers",
+            "key-sink.py",
+            "chrome-camera.py",
+            "passkey-",
+            "sinkauth.py",
+            "clip-sink.py",
+            "omarchy/session.sh",
+            "omarchy/gnomac-session.service",
+            "omarchy/hyprland.conf",
+            "omarchy/portal.conf",
+            "omarchy/mac-clip.service",
+            "portal-name.py",
         ],
     ),
 ];
@@ -342,7 +408,7 @@ fn uses(s: &Step, path: &str) -> bool {
 
 /// The files a machine of this desktop gets: what its steps use.
 pub fn assets_for(desktop: Desktop) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
-    ASSETS.iter().filter(move |(p, _)| STEPS.iter().any(|s| s.desktop.is_none_or(|d| d == desktop) && uses(s, p)))
+    ASSETS.iter().filter(move |(p, _)| STEPS.iter().any(|s| s.desktops.contains(&desktop) && uses(s, p)))
 }
 
 fn hash_assets<'a>(assets: impl Iterator<Item = &'a (&'static str, &'static str)>) -> u64 {
@@ -413,7 +479,7 @@ pub fn step_version(s: &Step, desktop: Desktop) -> String {
 }
 
 pub fn selected<'a>(desktop: Desktop, extras: &[String]) -> Vec<&'a Step> {
-    STEPS.iter().filter(|s| s.desktop.is_none_or(|d| d == desktop) && (!s.extra || extras.iter().any(|e| e == s.id || needs(e, s.id)))).collect()
+    STEPS.iter().filter(|s| s.desktops.contains(&desktop) && (!s.extra || extras.iter().any(|e| e == s.id || needs(e, s.id)))).collect()
 }
 
 /// Parse STATE_FILE: "<id> <version>" per line; later lines win.
@@ -526,6 +592,7 @@ fn desktop_of(text: &str) -> Option<Desktop> {
     let marker = text.lines().find_map(|l| Desktop::parse(l.strip_prefix("DESKTOP=")?.trim()));
     let state = parse_state(text);
     let first = |ids: [(&str, Desktop); 4]| ids.into_iter().find(|(id, _)| state.contains_key(*id)).map(|(_, d)| d);
+    // Omarchy's machines have had the marker from the start
     marker.or_else(|| first([("session", Desktop::Gnome), ("kdesession", Desktop::Kde), ("desktop", Desktop::Gnome), ("kdedesktop", Desktop::Kde)]))
 }
 
@@ -625,6 +692,9 @@ pub fn set_extras(
     on: &mut dyn FnMut(Event),
 ) -> Result<Vec<Outcome>, String> {
     refuse_other_desktop(orb, machine, desktop)?;
+    if !desktop.on_fedora() {
+        return Err(format!("{} has an installer of its own for apps: use that", desktop.name()));
+    }
     if install {
         refresh_files(orb, machine, desktop)?; // set up by an older Gnomac, it lacks what a newer step uses
     }
@@ -673,7 +743,7 @@ pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, chose: &[
     // A machine without a finished session is new: an empty record has every preference applied (guest/pref.sh)
     let mark = format!(
         "mkdir -p ~/.config/gnomac ~/.local/state/gnomac && echo {} > ~/.config/gnomac/desktop
-grep -qE '^(kde)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnomac/prefs\n{LOOK}\n{}",
+grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/gnomac/prefs\n{LOOK}\n{}",
         desktop.id(),
         look_for_extras()
     );
@@ -773,7 +843,7 @@ impl Recorded {
 /// `chose`: the extras for a machine that was never set up.
 pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, chose: &[String], limit: Duration) -> Result<Recorded, String> {
     let stale = if desktop.has_viewer() { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
-    let look = format!("{LOOK}; rpm -q --qf 'VERSION=%{{VERSION}}\\n' {} 2>/dev/null || true; {stale}\n{}", desktop.version_pkg(), look_for_extras());
+    let look = format!("{LOOK}; {}; {stale}\n{}", desktop.look_for_version(), look_for_extras());
     Ok(parse_recorded(&orb.peek(machine, &look, limit)?, desktop, chose))
 }
 
@@ -890,7 +960,7 @@ mod tests {
         assert!(!ids(&[]).contains(&"chrome"));
         assert!(ids(&["chrome"]).contains(&"chrome") && !ids(&["chrome"]).contains(&"t3code"));
         assert!(ids(&["whatsapp"]).contains(&"chrome"), "WhatsApp runs in Chrome");
-        assert_eq!(ids(&EXTRAS.iter().map(|e| e.0).collect::<Vec<_>>()).len(), STEPS.iter().filter(|s| s.desktop != Some(Desktop::Kde)).count());
+        assert_eq!(ids(&EXTRAS.iter().map(|e| e.0).collect::<Vec<_>>()).len(), STEPS.iter().filter(|s| s.desktops.contains(&Desktop::Gnome)).count());
         // per desktop: each gets its own packages, settings and session; shared steps (layer, audio, ...) in both
         let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
         let gn = ids(&[]);
@@ -901,6 +971,12 @@ mod tests {
             assert!(gn.contains(&id) && !kde.contains(&id), "{id}");
         }
         assert!(!gn.contains(&"kde") && !gn.contains(&"kdesession"));
+        // Omarchy is not on Fedora: nothing of that, and no extras even when chosen for another desktop
+        let oma: Vec<_> = selected(Desktop::Omarchy, &["chrome".into(), "claude".into()]).iter().map(|s| s.id).collect();
+        assert_eq!(oma, ["assets", "omadesktop", "layer", "omawindow", "media", "trust", "network", "oma", "audio", "files", "omasession"]);
+        assert!(oma.iter().all(|id| *id == "assets" || !step_code(id).unwrap().lines().any(|l| l.contains("dnf") || l.contains("rpm "))));
+        assert!(title_matches(&Desktop::Omarchy.window_rule("m"), "Omarchy — m") && !title_matches(&Desktop::Omarchy.window_rule("m"), "Omarchy — m2"));
+        assert!(asset("omarchy/window.c").contains(&format!("\"{OMARCHY_TITLE}%s\"")));
         let kde = Desktop::Kde.window_rule("m");
         assert!(title_matches(&kde, "KDE Wayland Compositor WL-0 — Press right control key to grab pointer"));
         assert!(title_matches(&kde, "KDE-Wayland-Compositor WL-0 — Drücken sie die rechte Strg-Taste, um den Mauszeiger einzufangen"));
@@ -1043,7 +1119,8 @@ mod tests {
         assert!(step_version(get("gnome"), Desktop::Gnome).starts_with("5."));
         // a KDE-only file changes nothing for GNOME machines
         let paths = |d| assets_for(d).map(|a| a.0).collect::<Vec<_>>();
-        assert!(!paths(Desktop::Gnome).iter().any(|p| p.starts_with("kde/") || *p == "clip-sink.py"));
+        assert!(!paths(Desktop::Gnome).iter().any(|p| p.starts_with("kde/") || p.starts_with("omarchy/") || ["clip-sink.py", "portal-name.py"].contains(p)));
+        assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("omarchy/")) && !paths(Desktop::Omarchy).iter().any(|p| p.starts_with("kde/")));
         assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("mdk/") || p.starts_with("gnome-ext/") || *p == "units/gnomac-session.service"));
         assert!(paths(Desktop::Kde).contains(&"units/mac-keys.service") && paths(Desktop::Gnome).contains(&"units/mac-keys.service"));
         assert_ne!(step_version(get("assets"), Desktop::Gnome), step_version(get("assets"), Desktop::Kde));
@@ -1103,7 +1180,7 @@ mod tests {
         let err = run(&orb, "m", Desktop::Gnome, "/Users/me", &[], &mut |_| {}).unwrap_err();
         assert!(err.contains("no source") && err.contains("Everything else is set up"), "{err}");
         let seen = std::fs::read_to_string(&log).unwrap();
-        let after: Vec<_> = STEPS.iter().filter(|s| !s.extra && s.desktop != Some(Desktop::Kde)).skip_while(|s| s.id != "viewer").skip(1).collect();
+        let after: Vec<_> = STEPS.iter().filter(|s| !s.extra && s.desktops.contains(&Desktop::Gnome)).skip_while(|s| s.id != "viewer").skip(1).collect();
         assert!(after.len() > 3);
         for s in after {
             assert!(seen.contains(&format!("apply_{}\n", s.id)) && seen.contains(&format!("echo '{} ", s.id)), "{}: {seen}", s.id);

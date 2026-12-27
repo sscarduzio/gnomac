@@ -14,7 +14,7 @@ pub struct Config {
     /// GNOME or KDE Plasma: each has its own machine
     pub desktop: Desktop,
     /// each desktop's machine, in the order of provision::DESKTOPS (`machine()` is the current one's)
-    pub machines: [String; 2],
+    pub machines: [String; provision::DESKTOPS.len()],
     /// the optional apps for machines not set up yet (a set-up machine's own record says what it has)
     pub extras: Vec<String>,
     /// The desktop opens full screen (macOS full screen of OrbStack's window)
@@ -458,21 +458,14 @@ fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> 
     }
     match o.machine(machine)? {
         None => {
-            image::new_machine(o, machine, &mut |l| on(provision::Event::Line(l)))?;
+            image::new_machine(o, machine, cfg.desktop, &mut |l| on(provision::Event::Line(l)))?;
         }
-        Some(m) if m.distro != "fedora" => return Err(format!("machine '{}' exists but is {} {}, not Fedora", m.name, m.distro, m.version)),
-        Some(m) if !image::TESTED.contains(&m.version.as_str()) => {
-            return Err(format!(
-                "machine '{}' runs Fedora {}, which Gnomac hasn't been tested on yet (tested: {})",
-                m.name,
-                m.version,
-                image::TESTED.join(", ")
-            ));
+        Some(m) => {
+            image::refuse(&m, cfg.desktop)?;
+            if !m.running() {
+                o.run(&["start", machine])?;
+            }
         }
-        Some(m) if !m.running() => {
-            o.run(&["start", machine])?;
-        }
-        Some(_) => {}
     }
     let done = provision::run(o, machine, cfg.desktop, &mac_home(), &cfg.extras, on)?;
     apply_prefs(o, cfg, "")?;
@@ -590,8 +583,9 @@ pub fn open_window(o: &Orb, cfg: &Config) -> Result<String, String> {
         }
         if Instant::now() > deadline {
             return Err(format!(
-                "{} did not open a window within 90 s. If Fedora updated it, click Set up / Repair. Log in the machine: /run/user/<uid>/gnomac-session.log",
-                cfg.desktop.name()
+                "{} did not open a window within 90 s. If {} updated it, click Set up / Repair. Log in the machine: /run/user/<uid>/gnomac-session.log",
+                cfg.desktop.name(),
+                cfg.desktop.system()
             ));
         }
         std::thread::sleep(Duration::from_millis(500));
@@ -618,6 +612,14 @@ flatpak update -y --noninteractive || echo GNOMAC_FLATPAK_FAILED
 [ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
 "#;
 
+/// Omarchy's own: packages, its migrations. Nobody is there to answer questions.
+const OMARCHY_UPDATE: &str = r#"set -euo pipefail
+pk() { pacman -Q hyprland aquamarine quickshell omarchy-dev mesa vulkan-virtio 2>/dev/null || true; }
+B=$(pk)
+bash -lc 'omarchy-update -y' </dev/null
+[ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
+"#;
+
 /// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to the next Fedora), after a
 /// `pre-update-*` snapshot, then rerun setup so the viewer and Flatpak's GPU driver follow. Once that worked, only
 /// the last 2 of those snapshots are kept. Returns what the user should know.
@@ -639,7 +641,7 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
     if cfg.desktop.has_viewer() {
         provision::refresh_files(o, machine, cfg.desktop)?;
     }
-    let out = o.script(machine, UPDATE_SCRIPT, &mut |l| on(provision::Event::Line(l))).map_err(hint)?;
+    let out = o.script(machine, if cfg.desktop.on_fedora() { UPDATE_SCRIPT } else { OMARCHY_UPDATE }, &mut |l| on(provision::Event::Line(l))).map_err(hint)?;
     let done = setup_locked(o, cfg, on).map_err(hint)?;
     for n in old_updates(o.snapshots(machine).unwrap_or_default().into_iter().map(|s| s.name).collect()) {
         if let Err(e) = o.run(&["snapshot", "delete", machine, &n]) {
@@ -825,7 +827,7 @@ mod tests {
         assert_eq!(
             c,
             Config {
-                machines: ["desk-2".into(), "gnomac-kde".into()],
+                machines: ["desk-2".into(), "gnomac-kde".into(), "gnomac-omarchy".into()],
                 extras: vec!["chrome".into(), "t3code".into()],
                 immersive: true,
                 keyboard_match: false,

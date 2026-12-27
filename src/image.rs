@@ -2,9 +2,10 @@
 //! catalog. Everything that depends on OrbStack's machine format lives here: the base pieces a machine needs to boot
 //! (systemd, networkd on eth0, the default user with passwordless sudo, OrbStack's DNS and profile hooks), the
 //! undocumented export layout (`_orbstack/v1/config.json` + `rootfs/`), `orbctl import`, and a self-check.
-//! Existing machines are never rebuilt or upgraded here.
+//! Existing machines are never rebuilt or upgraded here. Omarchy's are Arch Linux ARM from OrbStack's catalog, which has no releases.
 
 use crate::orb::Orb;
+use crate::provision::Desktop;
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
@@ -39,9 +40,9 @@ echo "$U ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/orbstack && chmod 440 /etc/sud
 const FIXUP: &str = "ln -sf /run/orbstack/resolv.conf /etc/resolv.conf";
 
 const CHECK: &str = r#"set -e
-. /etc/os-release; echo "release $VERSION_ID"
+. /etc/os-release; echo "release ${VERSION_ID:-}"
 sudo -n true && echo "sudo ok"
-getent hosts dl.fedoraproject.org >/dev/null && echo "dns ok"
+getent hosts "$HOST" >/dev/null && echo "dns ok"
 systemctl is-active -q systemd-networkd && echo "network ok"
 "#;
 
@@ -98,14 +99,31 @@ pub fn source(o: &Orb) -> Source {
     }
 }
 
+/// Can Gnomac set this machine up for `desktop`? If not, why.
+pub fn refuse(m: &crate::orb::Machine, desktop: Desktop) -> Result<(), String> {
+    let (want, system) = (if desktop.on_fedora() { "fedora" } else { "archlinux" }, desktop.system());
+    if m.distro != want {
+        return Err(format!("machine '{}' exists but is {} {}, not {system}", m.name, m.distro, m.version));
+    }
+    if desktop.on_fedora() && !TESTED.contains(&m.version.as_str()) {
+        return Err(format!("machine '{}' runs Fedora {}, which Gnomac hasn't been tested on yet (tested: {})", m.name, m.version, TESTED.join(", ")));
+    }
+    Ok(())
+}
+
 /// Create machine `name` on `FEDORA`: from OrbStack's catalog when it has that release, otherwise from Fedora's
 /// official image (catalogs lag behind Fedora releases). Either way the machine must pass the self-check.
-pub fn new_machine(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+pub fn new_machine(o: &Orb, name: &str, desktop: Desktop, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    if !desktop.on_fedora() {
+        log("Creating Arch Linux from OrbStack's catalog");
+        o.run(&["create", "arch", name])?;
+        return self_check(o, name, "", "pkgs.omarchy.org", log);
+    }
     match source(o) {
         Source::Catalog => {
             log(&format!("Creating Fedora {FEDORA} from OrbStack's catalog"));
             o.run(&["create", &format!("fedora:{FEDORA}"), name])?;
-            self_check(o, name, log)
+            self_check(o, name, &format!("release {FEDORA}"), FEDORA_HOST, log)
         }
         Source::OfficialImage => {
             log(&format!("OrbStack's catalog has no Fedora {FEDORA} yet: building it from Fedora's official image"));
@@ -114,18 +132,21 @@ pub fn new_machine(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(),
     }
 }
 
-fn self_check(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+const FEDORA_HOST: &str = "dl.fedoraproject.org";
+
+/// `release`: what CHECK is to say of it; `host`: where its packages are.
+fn self_check(o: &Orb, name: &str, release: &str, host: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> {
     // networkd needs a few seconds after the first boot
     let mut got = String::new();
     for _ in 0..30 {
-        got = o.script(name, CHECK, &mut |_| {}).unwrap_or_default();
+        got = o.script(name, &format!("HOST={host}\n{CHECK}"), &mut |_| {}).unwrap_or_default();
         if got.contains("network ok") && got.contains("dns ok") {
             break;
         }
         std::thread::sleep(std::time::Duration::from_secs(1));
     }
     log(&format!("Self-check: {}", got.lines().collect::<Vec<_>>().join(", ")));
-    if ["sudo ok", "dns ok", "network ok"].iter().all(|w| got.contains(w)) && got.contains(&format!("release {FEDORA}")) {
+    if ["sudo ok", "dns ok", "network ok"].iter().all(|w| got.contains(w)) && got.contains(release) {
         Ok(())
     } else {
         Err(format!(
@@ -211,7 +232,7 @@ fn create(o: &Orb, name: &str, log: &mut dyn FnMut(&str)) -> Result<(), String> 
         sh(Command::new(&o.bin).args(["import", "-n", name]).arg(&zst), "orbctl import")?;
         o.run(&["start", name])?;
         sh(Command::new(&o.bin).args(["run", "-m", name, "-u", "root", "sh", "-c", FIXUP]), "post-import fix")?;
-        self_check(o, name, log)
+        self_check(o, name, &format!("release {FEDORA}"), FEDORA_HOST, log)
     })();
     cleanup();
     r
@@ -235,6 +256,15 @@ mod tests {
         assert_eq!(v["record"]["config"]["default_username"], "me");
         assert_eq!(v["record"]["id"].as_str().unwrap().len(), 26);
         assert!(super::TESTED.contains(&super::FEDORA));
+    }
+
+    #[test]
+    fn machines_of_another_system_are_refused() {
+        use crate::provision::Desktop;
+        let m = |distro: &str, version: &str| crate::orb::Machine { distro: distro.into(), version: version.into(), ..Default::default() };
+        let ok = |distro, version, d| super::refuse(&m(distro, version), d).is_ok();
+        assert!(ok("fedora", "45", Desktop::Gnome) && ok("fedora", "44", Desktop::Kde) && ok("archlinux", "current", Desktop::Omarchy));
+        assert!(!ok("fedora", "46", Desktop::Gnome) && !ok("archlinux", "current", Desktop::Kde) && !ok("fedora", "45", Desktop::Omarchy));
     }
 
     #[test]

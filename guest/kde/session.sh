@@ -17,7 +17,7 @@ if [ ! -f "/etc/vulkan/implicit_layer.d/orb_uint8_layer.json" ]; then
   export LIBGL_ALWAYS_SOFTWARE=1
 fi
 # Plasma's desktop portal needs the bus name OrbStack's helper holds; wait until that is settled (portal-name.py)
-exec 3< <(exec python3 /opt/gnomac/kde/portal-name.py)
+exec 3< <(exec python3 /opt/gnomac/portal-name.py)
 read -r -t 15 _ <&3 || true
 exec 3<&-
 python3 /opt/gnomac/chrome-camera.py

@@ -1,10 +1,10 @@
 #!/bin/bash
-# Clipboard between the Mac and Plasma, both ways, with the open KDE machine given. Uses a private pasteboard: the
+# Clipboard between the Mac and Plasma (or Omarchy), both ways, with the open machine given. Uses a private pasteboard: the
 # user's clipboard is neither read nor changed. Called by e2e.sh. Usage: scripts/e2e-clip.sh <machine>
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh; M=$1
-export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=kde GNOMAC_PASTEBOARD=gnomac-e2e-$$
+export GNOMAC_MACHINE=$M GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-kde} GNOMAC_PASTEBOARD=gnomac-e2e-$$
 T=$(mktemp -d); trap 'kill $PID 2>/dev/null; $T/pb clear; rm -rf "$T"' EXIT
 cat > "$T/pb.swift" <<'S'
 import AppKit

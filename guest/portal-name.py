@@ -1,10 +1,10 @@
 #!/usr/bin/python3
-# Frees org.freedesktop.portal.Desktop for Plasma, before Plasma starts (run by session.sh in the background).
+# Frees org.freedesktop.portal.Desktop for Plasma or Omarchy, before it starts (run by its session.sh in the background).
 # OrbStack's settings-portal (it only answers "is the Mac dark?") holds the name on the user bus and refuses to be
-# replaced: Plasma would have no portal (file dialogs, camera and screen sharing for Flatpaks, dark style for GTK).
+# replaced: they would have no portal (file dialogs, camera and screen sharing for Flatpaks, dark style for GTK).
 # So: end it and take the name, replaceably, until xdg-desktop-portal --replace (portal.conf) takes it over. OrbStack
 # restarts its helper at once, which also points the user manager's WAYLAND_DISPLAY at OrbStack's display: "ready"
-# is printed only after that, so Plasma's own value is the last one set. (GNOME isn't affected: private bus.)
+# is printed only after that, so the desktop's own value is the last one set. (GNOME isn't affected: private bus.)
 import subprocess, sys, time
 from gi.repository import Gio, GLib
 

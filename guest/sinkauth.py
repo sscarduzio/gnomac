@@ -32,7 +32,7 @@ def token():
 
 
 def desktop():
-    """'gnome' or 'kde': the machine's marker, written by setup."""
+    """'gnome', 'kde' or 'omarchy': the machine's marker, written by setup."""
     try:
         with open(os.path.expanduser('~/.config/gnomac/desktop')) as f:
             return f.read().strip() or 'gnome'
@@ -47,7 +47,7 @@ def pid_of(name):
 
 
 def desktop_bus():
-    """The open desktop's session bus: gnome-shell --devkit runs on one of its own, Plasma on the user's."""
+    """The open desktop's session bus: gnome-shell --devkit runs on one of its own, the others on the user's."""
     from gi.repository import Gio
     address = f'unix:path=/run/user/{os.getuid()}/bus'
     if desktop() == 'gnome':
@@ -57,13 +57,13 @@ def desktop_bus():
         address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 
 
-def plasma_env():
-    """Environment for a Wayland client of the running Plasma session (its startup puts the socket's name in the user
-    manager's environment)."""
+def wayland_env():
+    """Environment for a Wayland client of the running Plasma or Omarchy session (their startup puts the socket's name in
+    the user manager's environment)."""
     out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True).stdout
     m = re.search(r'^WAYLAND_DISPLAY=(\S+)$', out, re.M)
-    if not m or not pid_of('plasmashell'):
-        raise RuntimeError('Plasma is not running')
+    if not m or not pid_of('Hyprland' if desktop() == 'omarchy' else 'plasmashell'):
+        raise RuntimeError('the desktop is not running')
     return dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
 
 

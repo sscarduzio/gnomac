@@ -368,6 +368,63 @@ apply_kdesession() {
   systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
 }
 
+# ---------- Omarchy machines: OrbStack's Arch Linux ARM, with Omarchy's packages on top ----------
+OMA=/usr/share/omarchy
+OMA_KEY=40DFB630FF42BCFFB047046CF0134EE680CAC571
+OMA_PKGS="omarchy-dev omarchy-settings-dev vulkan-virtio vulkan-icd-loader vulkan-headers base-devel python-gobject pipewire-pulse
+  pipewire-jack gst-plugin-pipewire rtkit wl-clipboard jq xdg-user-dirs google-chrome"
+# Omarchy's own list of apps, without what drives hardware, boots, prints or guards a computer (the Mac does all that), and
+# bluez, whose place the phone passkeys take. plocate would index the Mac's disk; a vi is there already
+OMA_NOT="asdcontrol|bluez.*|bolt|cups.*|ddcutil|docker.*|podman|crun|gvfs-.*|kernel-modules-hook|kmscon|nss-mdns|omarchy-boot-secure|omarchy-local-ai|omarchy-power-profiles-daemon|plocate|plymouth|qemu-.*|ssh-tpm-agent|system-config-printer|terminus-font|tzupdate|ufw.*|vi|wireless-regdb"
+oma_apps() { grep -vE '^(#|$)' $OMA/install/omarchy-base.packages | grep -vxE "$OMA_NOT" | sort -u | comm -12 - <(pacman -Slq | sort -u); }
+check_omadesktop() { [ -f ~/.local/state/omarchy/done/finalize-user ] && pacman -Q $OMA_PKGS >/dev/null; }
+apply_omadesktop() {
+  # Omarchy's key, which signs its packages, and its servers (Arch Linux ARM's packages as Omarchy tested them)
+  sudo -n pacman-key --add $D/omarchy/omarchy.asc && sudo -n pacman-key --lsign-key $OMA_KEY
+  grep -q '^\[omarchy\]' /etc/pacman.conf ||
+    sudo -n sed -i '0,/^\[core\]/s//[omarchy]\nServer = https:\/\/pkgs.omarchy.org\/edge\/$arch\n\n[core]/' /etc/pacman.conf
+  echo 'Server = https://arm-mirror.omarchy.org/$arch/$repo' | sudo -n tee /etc/pacman.d/mirrorlist >/dev/null
+  grep -q '^en_US.UTF-8' /etc/locale.gen || { echo 'en_US.UTF-8 UTF-8' | sudo -n tee -a /etc/locale.gen >/dev/null; sudo -n locale-gen; }
+  grep -qs UTF-8 /etc/locale.conf || echo LANG=en_US.UTF-8 | sudo -n tee /etc/locale.conf >/dev/null
+  retry sudo -n pacman -Syu --noconfirm --needed $OMA_PKGS
+  [ ! -f ~/.local/state/omarchy/done/finalize-user ] || return 0  # an app removed since stays away
+  # shellcheck disable=SC2046
+  retry sudo -n pacman -S --noconfirm --needed $(oma_apps)
+  cp -RnT /etc/skel ~  # the user is older than Omarchy's files for new users
+  LANG=en_US.UTF-8 OMARCHY_PATH=$OMA omarchy-provision-user --first-install
+}
+
+# What Hyprland is run with, and Cmd as Super
+check_omawindow() { [ -u /usr/lib/libgnomac-window.so ] && [ -x $D/omarchy/keys ] && [ $D/omarchy/keys -nt $D/omarchy/keys.c ]; }
+apply_omawindow() { bash $D/omarchy/build.sh; }
+
+OMAWAKE=~/.local/state/omarchy/indicators/stay-awake
+OMALOCK=/etc/pam.d/omarchy-lock-password
+check_oma() { [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && [ -x /usr/libexec/rtkit-daemon ] && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
+apply_oma() {
+  # The Mac locks and sleeps itself. Omarchy's lock screen would ask for a Linux password, which the user doesn't have:
+  # without this file it says so, and doesn't lock
+  sudo -n rm -f $OMALOCK
+  mkdir -p ${OMAWAKE%/*}; touch $OMAWAKE  # no screensaver
+  install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
+  sudo -n systemctl mask -q --now console-getty; sudo -n systemctl reset-failed console-getty  # there is no console: it would fail for ever
+  sudo -n mkdir -p /usr/libexec; sudo -n ln -sfn ../lib/rtkit-daemon /usr/libexec/rtkit-daemon  # where rtkit-orbstack.conf has it from Fedora
+}
+
+OMA_DROPIN=$UNITS/omarchy-hyprland.service.d/gnomac.conf
+OMA_BRIDGES="$D/units/mac-keys.service $D/omarchy/mac-clip.service"
+check_omasession() {
+  same_session $D/omarchy/gnomac-session.service $OMA_BRIDGES && same $D/omarchy/hyprland.conf $OMA_DROPIN &&
+  same $D/omarchy/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
+}
+apply_omasession() {
+  userbus
+  install -D -m 644 $D/omarchy/hyprland.conf $OMA_DROPIN
+  install -D -m 644 $D/omarchy/portal.conf $PORTAL_DROPIN
+  install_session $D/omarchy/gnomac-session.service $OMA_BRIDGES
+  systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
+}
+
 # Optional extras
 # has_<app>: is it still there at all? (Someone may have removed it inside Linux; the app also asks this for its status.)
 has_chrome() { rpm -q google-chrome-stable >/dev/null; }

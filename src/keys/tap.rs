@@ -61,7 +61,10 @@ static PROBLEM: Mutex<Option<String>> = Mutex::new(None);
 pub fn status(cfg: &Config) -> String {
     let d = cfg.desktop.name();
     if !cfg.cmd_capture {
-        return format!("Off: Cmd stays with macOS (Option opens the {} in {d})", cfg.desktop.launcher());
+        return match cfg.desktop.launcher() {
+            Some(l) => format!("Off: Cmd stays with macOS (Option opens the {l} in {d})"),
+            None => format!("Off: Cmd stays with macOS, and {d}'s own shortcuts, which need it, don't work"),
+        };
     }
     if !trusted() {
         return "Waiting for you to allow Gnomac in Privacy & Security → Accessibility. Already on there? Remove it with −, then add it again".into();

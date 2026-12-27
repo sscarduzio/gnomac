@@ -362,6 +362,9 @@ impl View {
     }
     /// Does its box have a tick? Before setup the choice is saved, and setup installs it.
     fn ticked(&self, id: &str) -> bool {
+        if !self.c.desktop.on_fedora() {
+            return false; // Gnomac's apps are Fedora's
+        }
         if self.before_setup() { self.c.extras.iter().any(|e| e == id) } else { self.mark(id).unwrap_or(self.has(id)) }
     }
     /// What a click on the button removes and installs.
@@ -426,12 +429,12 @@ impl View {
             act::CLOSE | act::FULLSCREEN => act && st.open(),
             act::REPAIR => act && !st.unknown(),
             act::DOWNLOAD => self.update.is_some(),
-            act::CHROME_IMPORT => act && self.st.installed() && self.has("chrome"),
+            act::CHROME_IMPORT => act && self.st.installed() && (self.has("chrome") || !self.c.desktop.on_fedora()), // Omarchy comes with it
             act::T3_IMPORT => act && self.st.installed() && self.has("t3code"),
             act::SSH_IMPORT | act::GH_IMPORT => act && self.st.installed(),
             act::INSTALL => act && self.plan() != (vec![], vec![]) && (self.before_setup() || st.installed()),
             act::UNDO => self.idle(),
-            k if k >= act::EXTRA => self.idle() && (self.before_setup() || act && self.st.installed()),
+            k if k >= act::EXTRA => self.c.desktop.on_fedora() && self.idle() && (self.before_setup() || act && self.st.installed()),
             act::CAMERA | act::MIC | act::PASSKEY => act && st.running() && st.installed(),
             _ => act && st.machine.is_some(),
         }
@@ -455,11 +458,13 @@ impl View {
             return Some(message);
         }
         Some(match k {
+            lbl::APPS if !c.desktop.on_fedora() => format!("{} installs apps itself: Install in its menu (⌘ Space, or ⌘ ⌥ Space).", c.desktop.name()),
             lbl::APPS if st.locked && !self.known() => "Another setup, install or update of this machine is running.".into(),
             lbl::APPS if st.running() && !self.known() => "Looking at what is in Linux…".into(),
             lbl::APPS => text::apps_hint(c.desktop, self.stage(), self.plan() != (vec![], vec![])),
             lbl::AGENTS => "250 to 500 MB each. Sign in to them in Linux.".into(),
             lbl::IMPORT => text::import_hint(c.desktop, self.stage()),
+            act::T3_IMPORT if !c.desktop.on_fedora() => format!("Not in {}.", c.desktop.name()),
             act::CHROME_IMPORT | act::T3_IMPORT if st.installed() && !self.enabled(k) && self.idle() && self.ready() => {
                 format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
             }

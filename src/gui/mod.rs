@@ -477,7 +477,7 @@ define_class!(
                     "fullscreen" => self.handle(act::FULLSCREEN),
                     "update" => {
                         self.show();
-                        if confirm(MainThreadMarker::from(self), "Update the Linux system?", "Gnomac takes a snapshot, then updates Fedora and Flatpak apps.", "Update") {
+                        if confirm(MainThreadMarker::from(self), "Update the Linux system?", "Gnomac takes a snapshot, then updates the Linux system and its apps.", "Update") {
                             self.handle(act::UPDATE);
                         }
                     }

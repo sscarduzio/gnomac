@@ -48,11 +48,11 @@ pub fn status_text(st: &Status, d: Desktop) -> String {
 pub fn detail_text(st: &Status, d: Desktop, update: Option<&str>) -> String {
     let (name, orb) = (d.name(), if let Some(Detect::Ready { version, .. }) = &st.orb { version.as_str() } else { "" });
     let mut parts = match &st.machine {
-        _ if orb.is_empty() => vec![format!("{name} on Fedora, run by OrbStack")],
-        None => vec![format!("{name} on Fedora"), format!("OrbStack {orb}")],
+        _ if orb.is_empty() => vec![format!("{name} on {}, run by OrbStack", d.system())],
+        None => vec![format!("{name} on {}", d.system()), format!("OrbStack {orb}")],
         Some(m) => {
             let version = st.setup.as_ref().and_then(|r| r.desktop_version.as_ref()).map(|v| format!("{name} {v}"));
-            version.into_iter().chain([format!("Fedora {}", m.version), format!("machine '{}'", m.name), format!("OrbStack {orb}")]).collect()
+            version.into_iter().chain([m.system(), format!("machine '{}'", m.name), format!("OrbStack {orb}")]).collect()
         }
     };
     parts.extend(update.map(|v| format!("Gnomac {v} is available: Settings → Startup")));
@@ -128,7 +128,7 @@ pub fn app_text(id: &str) -> &'static str {
 pub fn machine_text(st: &Status, name: &str) -> String {
     match &st.machine {
         Some(m) => {
-            format!("{} · Fedora {} · {} on disk", if m.running() { "Running" } else { m.state.as_str() }, m.version, orb::human_bytes(m.disk_bytes))
+            format!("{} · {} · {} on disk", if m.running() { "Running" } else { m.state.as_str() }, m.system(), orb::human_bytes(m.disk_bytes))
         }
         None if st.orb.is_none() || st.unknown() => "Unknown: OrbStack hasn't answered".into(),
         None => format!("'{name}' does not exist yet"),

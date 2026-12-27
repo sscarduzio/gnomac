@@ -73,6 +73,10 @@ impl Machine {
     pub fn running(&self) -> bool {
         self.state == "running"
     }
+    /// "Fedora 45"; Arch has no releases
+    pub fn system(&self) -> String {
+        if self.distro == "archlinux" { "Arch Linux".into() } else { format!("Fedora {}", self.version) }
+    }
 }
 
 pub fn parse_machines(json: &str) -> Result<Vec<Machine>, String> {

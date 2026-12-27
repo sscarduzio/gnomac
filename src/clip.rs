@@ -215,7 +215,7 @@ pub fn tick(cfg: &app::Config, open: bool, busy: bool, front: bool, log: fn(&str
 pub fn status(cfg: &app::Config, open: bool) -> String {
     let text = "Copy and paste text and images between the Mac and Linux.";
     match PROBLEM.lock().unwrap().as_ref() {
-        _ if !cfg.desktop.needs_clipboard_bridge() => "GNOME always shares text and images with the Mac; this switch is for KDE Plasma.".into(),
+        _ if !cfg.desktop.needs_clipboard_bridge() => "GNOME always shares text and images with the Mac; this switch is for the other desktops.".into(),
         _ if !cfg.clipboard => format!("Off. {text}"),
         _ if LINK.lock().unwrap().is_some() => format!("Connected. {text}"),
         Some(e) => format!("Not connected, trying again: {e}"),

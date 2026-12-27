@@ -114,7 +114,7 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 
 Two things exist only because Plasma runs on the user bus:
-- **Portal** (`kde/portal-name.py`): OrbStack's `settings-portal` holds `org.freedesktop.portal.Desktop` there, answers
+- **Portal** (`portal-name.py`): OrbStack's `settings-portal` holds `org.freedesktop.portal.Desktop` there, answers
   only the dark-style question and can't be replaced. A placeholder takes the name before Plasma starts and hands it to
   `xdg-desktop-portal --replace`. It also waits for OrbStack to finish resetting `WAYLAND_DISPLAY`, or apps started
   by systemd would open outside Plasma.
