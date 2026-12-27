@@ -2,6 +2,11 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
+## Unreleased
+
+- **KDE: full-screen video stays smooth.** After some seconds a video at 60 pictures a second could fall to 40: Plasma sent each picture just before the Mac took
+  the next one, and every third came too late. Now none do, and each is on the screen a sixtieth of a second sooner.
+
 ## 0.3.2 - 2026-12-27
 
 - **GNOME: no more wrong patches in a fast-moving picture** after its window changed size. For a moment, a few squares could show the picture before or after.

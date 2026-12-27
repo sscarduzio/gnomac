@@ -139,6 +139,7 @@ for 120 to 240 ms a 4K picture, and all its windows wait. So KWin converts it, o
 In a window KWin 6.8 also paints its whole screen anew for every frame, unless its host takes any colour profile. `guest/kde/still.c` has it draw only
 what changed.
 `through.c` also tells KWin that raw video pictures (NV12, P010) need the driver's own colour conversion; without it they came out red.
+It also fixes the margin at which KWin starts a picture before the Mac takes it (4 ms): the one KWin works out from OrbStack's answers left it 1 ms, and every third picture of a video came too late.
 
 Frame rate: KWin follows the Mac display's rate and apps animate at it (Chrome: 48 fps on a 48 Hz display in Low Power
 Mode). `vkcube`'s strict FIFO mode gets half of that; it is not a measure of Plasma.

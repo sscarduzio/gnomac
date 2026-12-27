@@ -48,3 +48,14 @@ __attribute__((constructor)) static void hook(void) {
     egls = epoxy_eglGetProcAddress;
     epoxy_eglGetProcAddress = egl;
 }
+
+// KWin starts each picture as late as it dares: as long before the Mac takes it as the last ones took to draw, and a margin. That margin it
+// gets from OrbStack's answers whenever two of them come in the right order, and then keeps: anything from -3 to 18 ms, nearly a whole refresh.
+// A picture passed on takes no time to draw, so within half a minute it started 1 ms before the Mac looks. Every third one came too late, and a
+// video at 60 pictures a second showed 40. With 4 ms it is 7 ms ahead. KWin::RenderLoop::setPresentationSafetyMargin(std::chrono::nanoseconds)
+void _ZN4KWin10RenderLoop27setPresentationSafetyMarginENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEE(void *self, int64_t theirs) {
+    static void (*set)(void *, int64_t);
+    (void)theirs;
+    if (!set) set = (void (*)(void *, int64_t))dlsym(RTLD_NEXT, __func__);
+    set(self, 4000000);
+}
