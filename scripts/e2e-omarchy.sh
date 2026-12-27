@@ -14,6 +14,13 @@ echo "== 1. setup"; t "$BIN" setup || exit 1
 echo "== 2. setup again"; ok "second setup: every step already done" again
 echo "== 3. open, close, open"; t "$BIN" open; ok "window open" opened; sleep 5
 t "$BIN" close; ok "window gone" within 20 closed; ok "the session is gone too" guest '! pgrep -xu $(id -u) Hyprland'; t "$BIN" open; ok "window back" opened; sleep 8
+echo "== 3b. full screen without the Mac's Accessibility permission"
+if screen_locked; then skip 1 "full screen: the Mac's screen is locked"; else
+  size() { oma "hyprctl monitors" | awk 'NR==2{print $1}'; }; W=$(size); "$BIN" close; within 20 closed
+  guest 'cp ~/.config/gnomac/prefs.env /tmp/prefs.env; echo GNOMAC_FULLSCREEN=1 > ~/.config/gnomac/prefs.env; systemctl --user start gnomac-session'; within 30 opened; sleep 6
+  F=$(size); echo "  $W -> $F"; ok "it fills the screen" [ "${F%%x*}" -gt "${W%%x*}" ]
+  "$BIN" close; within 20 closed; guest 'mv /tmp/prefs.env ~/.config/gnomac/prefs.env'; "$BIN" open; within 30 opened; sleep 8
+fi
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify-omarchy.sh; } | $ORB run -m "$M" bash -s
 echo "== 5. clipboard, both ways"; bash scripts/e2e-clip.sh "$M"
 echo "== 5b. the Mac's camera and microphone in Chrome, and their services"; t "$BIN" close; camera "$M"; bridges "$M"; t "$BIN" open; sleep 5

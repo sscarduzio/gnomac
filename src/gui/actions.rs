@@ -458,7 +458,7 @@ impl View {
             return Some(message);
         }
         Some(match k {
-            lbl::APPS if !c.desktop.on_fedora() => format!("{} installs apps itself: Install in its menu (⌘ Space, or ⌘ ⌥ Space).", c.desktop.name()),
+            lbl::APPS if !c.desktop.on_fedora() => format!("{} installs apps itself: Install in its menu (⌘ Space in full screen).", c.desktop.name()),
             lbl::APPS if st.locked && !self.known() => "Another setup, install or update of this machine is running.".into(),
             lbl::APPS if st.running() && !self.known() => "Looking at what is in Linux…".into(),
             lbl::APPS => text::apps_hint(c.desktop, self.stage(), self.plan() != (vec![], vec![])),
@@ -484,6 +484,8 @@ impl View {
             lbl::DETAIL => text::detail_text(st, c.desktop, update),
             lbl::KEYBOARD => text::keyboard_text(st.mac_layout.as_deref(), c.keyboard_match),
             lbl::CMD => keys::tap::status(c),
+            lbl::DARK if c.desktop == provision::Desktop::Omarchy => "Omarchy has themes instead: Appearance, in its menu.".into(),
+            lbl::DARK => "The desktop and its apps use the dark style.".into(),
             lbl::CAMERA => text::bridge_text(Kind::Camera, c.camera, crate::bridge::last_state(Kind::Camera)),
             lbl::MIC => text::bridge_text(Kind::Mic, c.mic, crate::bridge::last_state(Kind::Mic)),
             lbl::PASSKEY => text::bridge_text(Kind::Passkey, c.passkey, crate::bridge::last_state(Kind::Passkey)),
@@ -566,6 +568,7 @@ impl Ui {
                 act::LOGIN => true,
                 act::CAMERA | act::MIC | act::PASSKEY => v.enabled(*k),
                 k if k == pref("launch_on_open") || k == pref("update_check") => true,
+                k if k == pref("dark") && v.c.desktop == provision::Desktop::Omarchy => false,
                 _ => v.idle() && v.ready(),
             });
         }

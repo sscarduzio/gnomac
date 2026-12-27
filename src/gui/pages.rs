@@ -243,10 +243,10 @@ impl Builder<'_> {
                 "rectangle.stack.fill",
                 NSColor::systemIndigoColor(),
                 "Desktop",
-                "Each has a machine of its own: switching keeps the other as it is.",
+                "Each has a machine of its own, kept when you switch.",
                 Some(view(&desktops)),
             ),
-            self.switch_row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", "The desktop and its apps use the dark style.", pref("dark")),
+            self.switch_row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", lbl::DARK, pref("dark")),
             self.button_row("cpu", NSColor::systemPinkColor(), "Resources", lbl::RESOURCES, "Configure…", act::RESOURCES),
         ];
         vec![self.hero(), section(self.mtm, "Quick Settings"), view(&card(self.mtm, &quick))]

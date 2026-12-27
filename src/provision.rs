@@ -161,7 +161,7 @@ impl Desktop {
         match self {
             Desktop::Gnome => "rpm -q --qf 'VERSION=%{VERSION}\\n' gnome-shell 2>/dev/null || true",
             Desktop::Kde => "rpm -q --qf 'VERSION=%{VERSION}\\n' plasma-workspace 2>/dev/null || true",
-            Desktop::Omarchy => "sed 's/^/VERSION=/;q' /usr/share/omarchy/version 2>/dev/null || true",
+            Desktop::Omarchy => "sed -nE 's/^VERSION_ID=\"?([0-9]+(\\.[0-9]+)*).*/VERSION=\\1/p' /etc/os-release",
         }
     }
     /// How the desktop's Mac window is found (`title_matches`). GNOME: our patched viewer names it after the machine.

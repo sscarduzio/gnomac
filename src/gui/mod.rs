@@ -324,6 +324,7 @@ mod lbl {
     pub const PASSKEY: isize = 18;
     pub const LAN: isize = 19;
     pub const AGENTS: isize = 20;
+    pub const DARK: isize = 21;
     pub const DONE: isize = 1000; // + act tag: what stands before a row's button
 }
 

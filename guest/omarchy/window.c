@@ -1,5 +1,5 @@
 // Preloaded into Hyprland (session.sh): its window on the Mac at the Retina screen's full sharpness, named "Omarchy — <machine>" as the other
-// desktops' are, and trackpad scrolling told apart from a mouse wheel's. Hyprland's display library (aquamarine) has no scale and no title to
+// desktops' are, with a title bar, and trackpad scrolling told apart from a mouse wheel's. Hyprland's display library (aquamarine) has no scale and no title to
 // set, and knows only how far something scrolled. All of it is done on the way to and from libwayland, not in aquamarine: Omarchy ships its
 // own version of that, and one built from other sources crashes Hyprland.
 //
@@ -38,21 +38,58 @@ __attribute__((constructor)) static void once(void) {
 
 static int is(struct wl_proxy *p, const char *class) { return title[0] && !strcmp(wl_proxy_get_class(p), class); }
 
+// The Mac's title bar, to move the window by: OrbStack draws one where it is asked (xdg-decoration), and Hyprland never does.
+// Not in full screen: OrbStack's own would keep a strip for it.
+static const struct wl_interface decoration;
+static const struct wl_interface *made_of[] = { &decoration, NULL };
+static const struct wl_message manager_asks[] = { { "destroy", "", made_of }, { "get_toplevel_decoration", "no", made_of } };
+static const struct wl_message decoration_asks[] = { { "destroy", "", made_of + 1 }, { "set_mode", "u", made_of + 1 }, { "unset_mode", "", made_of + 1 } };
+static const struct wl_message decoration_tells[] = { { "configure", "u", made_of + 1 } };
+static const struct wl_interface manager = { "zxdg_decoration_manager_v1", 1, 2, manager_asks, 0, NULL };
+static const struct wl_interface decoration = { "zxdg_toplevel_decoration_v1", 1, 3, decoration_asks, 1, decoration_tells };
+
+static void on_global(void *found, struct wl_registry *r, uint32_t name, const char *interface, uint32_t version) {
+    (void)version;
+    if (!strcmp(interface, manager.name)) *(struct wl_proxy **)found = wl_registry_bind(r, name, &manager, 1);
+}
+static void on_global_gone(void *found, struct wl_registry *r, uint32_t name) { (void)found; (void)r; (void)name; }
+static const struct wl_registry_listener globals = { on_global, on_global_gone };
+
+static void title_bar(struct wl_proxy *toplevel) {
+    struct wl_display *display = wl_proxy_get_display(toplevel);
+    struct wl_event_queue *queue = wl_display_create_queue(display);  // Hyprland's events stay where they are
+    struct wl_display *ours = wl_proxy_create_wrapper(display);
+    struct wl_proxy *found = NULL;
+    wl_proxy_set_queue((struct wl_proxy *)ours, queue);
+    struct wl_registry *registry = wl_display_get_registry(ours);
+    wl_proxy_wrapper_destroy(ours);
+    wl_registry_add_listener(registry, &globals, &found);
+    wl_display_roundtrip_queue(display, queue);
+    if (found) wl_proxy_marshal_flags(wl_proxy_marshal_flags(found, 1, &decoration, 1, 0, NULL, toplevel), 1, NULL, 1, 0, 2);  // set_mode: server side
+    wl_registry_destroy(registry);  // the queue lives as long as the window: the decoration's answers go there, and nobody needs them
+}
+
+static struct wl_proxy *to_fill;       // the window, until it fills the screen
+static int pictures;                   // it has shown
+
 static struct wl_proxy *ask(struct wl_proxy *p, uint32_t op, const struct wl_interface *i, uint32_t version, uint32_t flags, union wl_argument *a) {
     if (is(p, "xdg_toplevel") && op == 2) a[0].s = title;                             // set_title
     else if (is(p, "wl_surface") && op == 8) a[0].i = SCALE;                          // set_buffer_scale: the pointer's picture, which says 1
     else if (is(p, "wl_pointer") && op == 0) { a[2].i /= SCALE; a[3].i /= SCALE; }    // set_cursor: its hot spot
     // Asked now, the call may be p's last. get_xdg_surface: this surface is the window; get_toplevel
-    int opens = is(p, "xdg_wm_base") && op == 2, fills = is(p, "xdg_surface") && op == 1 && getenv("GNOMAC_FULLSCREEN");
+    int opens = is(p, "xdg_wm_base") && op == 2, fills = is(p, "xdg_surface") && op == 1, shown = is(p, "wl_surface") && op == 6;  // commit
     struct wl_proxy *made = REAL(wl_proxy_marshal_array_flags)(p, op, i, version, flags, a);
     if (opens) {
         union wl_argument scale = { .i = SCALE };
         struct wl_proxy *window = (struct wl_proxy *)a[1].o;
         REAL(wl_proxy_marshal_array_flags)(window, 8, NULL, wl_proxy_get_version(window), 0, &scale);
     }
-    if (fills && made) {
+    if (fills && made && getenv("GNOMAC_FULLSCREEN")) to_fill = made;
+    else if (fills && made) title_bar(made);
+    if (shown && to_fill && ++pictures == 10) {  // OrbStack forgets it when it is asked before the window is up
         union wl_argument screen = { .o = NULL };
-        REAL(wl_proxy_marshal_array_flags)(made, 11, NULL, wl_proxy_get_version(made), 0, &screen);  // set_fullscreen, on any screen
+        REAL(wl_proxy_marshal_array_flags)(to_fill, 11, NULL, wl_proxy_get_version(to_fill), 0, &screen);  // set_fullscreen, on any screen
+        to_fill = NULL;
     }
     return made;
 }
@@ -99,6 +136,7 @@ static void on_motion(void *d, void *p, uint32_t time, wl_fixed_t x, wl_fixed_t 
 // One frame of events: whether it was fingers may come after how far they moved
 static struct { int moved, stopped; uint32_t time; wl_fixed_t by; } axes[2];
 static int fingers, telling;           // of this frame; and while Hyprland passes on a finger's scrolling: 1, or 2 when they lifted
+static wl_fixed_t far;                 // how far they went: Hyprland takes it for a wheel's, and saves it up until it makes a whole step
 
 static void on_axis(void *d, void *p, uint32_t time, uint32_t axis, wl_fixed_t by) {
     if (axis > 1 || wl_proxy_get_version(p) < 5) { TELL(pointer, 4, uint32_t, uint32_t, wl_fixed_t)(d, p, time, axis, by); return; }  // no frames
@@ -109,6 +147,7 @@ static void on_stop(void *d, void *p, uint32_t time, uint32_t axis) { (void)d; (
 static void on_frame(void *d, void *p) {
     for (int i = 0; i < 2; i++) {
         telling = fingers;
+        far = axes[i].by;
         if (axes[i].moved) TELL(pointer, 4, uint32_t, uint32_t, wl_fixed_t)(d, p, axes[i].time, i, axes[i].by);
         telling = 2;
         if (axes[i].stopped) TELL(pointer, 4, uint32_t, uint32_t, wl_fixed_t)(d, p, axes[i].time, i, 0);
@@ -146,7 +185,7 @@ static void tell(struct wl_resource *r, uint32_t op, union wl_argument *a) {
             if (telling == 2) {  // lifted: no distance, but the end of it
                 if (wl_resource_get_version(r) < 5) return;
                 op = AXIS_STOP;
-            }
+            } else a[2].f = far;
             break;
         case AXIS_SOURCE: a[0].u = WL_POINTER_AXIS_SOURCE_FINGER; break;
         case AXIS_STOP: case AXIS_DISCRETE: case AXIS_VALUE120: return;  // a wheel's steps
