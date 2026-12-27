@@ -340,19 +340,20 @@ with MDK_PASS=0, GTK draws the picture as before.
  struct _MdkStream
  {
    GtkMediaStream parent;
-@@ -119,6 +124,11 @@
+@@ -119,6 +124,12 @@
    int64_t last_input_us;
  
    struct pw_buffer *active_buffer;
 +  struct pw_buffer *buffers[N_BUFFERS]; /* in PipeWire's order */
 +  int n_buffers;
++  struct pw_buffer *last_buffer; /* that came, with a picture or without */
 +
 +  MdkPass *pass;
 +  gboolean passing;
  
    GMainContext *main_context;
  
-@@ -494,6 +504,8 @@
+@@ -494,6 +505,8 @@
      case PW_STREAM_STATE_STREAMING:
        gdk_paintable_invalidate_size (GDK_PAINTABLE (stream));
        gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
@@ -361,7 +362,7 @@ with MDK_PASS=0, GTK draws the picture as before.
        break;
      case PW_STREAM_STATE_UNCONNECTED:
      case PW_STREAM_STATE_CONNECTING:
-@@ -542,7 +554,7 @@
+@@ -542,7 +555,7 @@
      &pod_builder.b,
      pod_offsets,
      SPA_TYPE_OBJECT_ParamBuffers, SPA_PARAM_Buffers,
@@ -370,7 +371,7 @@ with MDK_PASS=0, GTK draws the picture as before.
      SPA_PARAM_BUFFERS_dataType, SPA_POD_Int ((1 << SPA_DATA_MemFd) |
                                               (1 << SPA_DATA_DmaBuf)));
  
-@@ -837,6 +849,18 @@
+@@ -837,6 +850,18 @@
    return cairo_region_create_rectangles (cairo_rects, num_rects);
  }
  
@@ -389,7 +390,15 @@ with MDK_PASS=0, GTK draws the picture as before.
  static void
  on_stream_process (void *user_data)
  {
-@@ -886,6 +910,26 @@
+@@ -858,6 +883,7 @@
+       return;
+     }
+ 
++  stream->last_buffer = buffer;
+   spa_buffer = buffer->buffer;
+   has_buffer = spa_buffer->datas[0].chunk->size != 0;
+   spa_header = spa_buffer_find_meta_data (spa_buffer,
+@@ -886,6 +912,26 @@
            goto read_metadata;
          }
  
@@ -416,7 +425,7 @@ with MDK_PASS=0, GTK draws the picture as before.
        builder = gdk_dmabuf_texture_builder_new ();
        gdk_dmabuf_texture_builder_set_display (builder,
                                                gdk_display_get_default ());
-@@ -948,6 +992,8 @@
+@@ -948,6 +994,8 @@
        uint32_t bpp;
        size_t size;
  
@@ -425,7 +434,7 @@ with MDK_PASS=0, GTK draws the picture as before.
        if (!spa_pixel_format_to_gdk_memory_format (stream->format.info.raw.format,
                                                    &gdk_format,
                                                    &bpp))
-@@ -1022,7 +1068,7 @@
+@@ -1022,7 +1070,7 @@
        pw_stream_queue_buffer (stream->pipewire_stream, buffer);
      }
  
@@ -434,7 +443,7 @@ with MDK_PASS=0, GTK draws the picture as before.
      gdk_paintable_invalidate_contents (GDK_PAINTABLE (stream));
  
    g_clear_pointer (&damage_region, cairo_region_destroy);
-@@ -1039,13 +1085,32 @@
+@@ -1039,13 +1087,32 @@
  
  static GSourceFuncs beat_funcs = { .dispatch = on_beat };
  
@@ -468,7 +477,7 @@ with MDK_PASS=0, GTK draws the picture as before.
  /* Draw at the next of evenly spaced moments, as many a second as the screen has; after a pause at once, and count from there.
   * What answers a key or a click doesn't wait either */
  static void
-@@ -1089,6 +1154,16 @@
+@@ -1089,6 +1156,16 @@
  }
  
  static void
@@ -485,16 +494,17 @@ with MDK_PASS=0, GTK draws the picture as before.
  on_stream_remove_buffer (void             *user_data,
                           struct pw_buffer *buffer)
  {
-@@ -1096,6 +1171,8 @@
+@@ -1096,6 +1173,9 @@
  
    if (buffer == stream->active_buffer)
      stream->active_buffer = NULL;
 +  stream->n_buffers = 0;
++  stream->last_buffer = NULL;
 +  g_clear_pointer ((struct wl_buffer **) &buffer->user_data, wl_buffer_destroy);
  }
  
  static const struct pw_stream_events stream_events = {
-@@ -1104,6 +1181,7 @@
+@@ -1104,6 +1184,7 @@
    .param_changed = on_stream_param_changed,
    .process = on_stream_process,
    .command = on_stream_command,
@@ -502,7 +512,7 @@ with MDK_PASS=0, GTK draws the picture as before.
    .remove_buffer = on_stream_remove_buffer,
  };
  
-@@ -1184,6 +1262,15 @@
+@@ -1184,6 +1265,15 @@
    mdk_pipewire_pop_main_context (pipewire, stream->main_context);
  }
  
@@ -518,7 +528,7 @@ with MDK_PASS=0, GTK draws the picture as before.
  static void
  reinvalidate_paintable_cb (gpointer user_data)
  {
-@@ -1194,6 +1281,19 @@
+@@ -1194,6 +1284,19 @@
  }
  
  static void
@@ -538,7 +548,7 @@ with MDK_PASS=0, GTK draws the picture as before.
  mdk_stream_paintable_snapshot (GdkPaintable *paintable,
                                 GdkSnapshot  *snapshot,
                                 double        width,
-@@ -1201,22 +1301,12 @@
+@@ -1201,22 +1304,12 @@
  {
    MdkStream *stream = MDK_STREAM (paintable);
  
@@ -563,7 +573,7 @@ with MDK_PASS=0, GTK draws the picture as before.
  }
  
  static GdkPaintable *
-@@ -1534,6 +1624,7 @@
+@@ -1534,6 +1627,7 @@
  
    g_clear_pointer (&stream->pipewire_stream, pw_stream_destroy);
    g_clear_handle_id (&stream->reinvalidate_source_id, g_source_remove);
@@ -571,7 +581,7 @@ with MDK_PASS=0, GTK draws the picture as before.
    g_source_destroy (stream->beat);
    g_source_unref (stream->beat);
    if (stream->proxy)
-@@ -1668,6 +1759,14 @@
+@@ -1668,6 +1762,14 @@
    return stream->scale;
  }
  
@@ -586,7 +596,7 @@ with MDK_PASS=0, GTK draws the picture as before.
  void
  mdk_stream_notify_input (MdkStream *stream)
  {
-@@ -1697,6 +1796,20 @@
+@@ -1697,6 +1799,20 @@
    mdk_stream_renegotiate (stream);
  }
  
@@ -598,16 +608,16 @@ with MDK_PASS=0, GTK draws the picture as before.
 +{
 +  int i;
 +
-+  for (i = 0; i < 2 * N_BUFFERS && is_streaming (stream) && stream->n_buffers == N_BUFFERS && stream->active_buffer &&
-+       stream->active_buffer != stream->buffers[N_BUFFERS / 2 - 1] &&
-+       stream->active_buffer != stream->buffers[N_BUFFERS / 2]; i++)
++  for (i = 0; i < 2 * N_BUFFERS && is_streaming (stream) && stream->n_buffers == N_BUFFERS && stream->last_buffer &&
++       stream->last_buffer != stream->buffers[N_BUFFERS / 2 - 1] &&
++       stream->last_buffer != stream->buffers[N_BUFFERS / 2]; i++)
 +    render_compositor_frame (stream);
 +}
 +
  void
  mdk_stream_resize (MdkStream *stream,
                     int        width,
-@@ -1717,6 +1830,8 @@
+@@ -1717,6 +1833,8 @@
        stream->height == height)
      return;
  
