@@ -1,5 +1,5 @@
 # The parts of e2e-passkey.sh. In the machine:
-#   chrome <folder>  a GNOME (on a KDE machine: a KWin) without a screen, with Chrome on a page that asks for a passkey
+#   chrome <folder>  a GNOME (on a KDE machine: a KWin, on an Omarchy one: a sway) without a screen, with Chrome on a page that asks for a passkey
 #   phone <picture>  chooses "Use a phone or tablet" there, and takes a picture of the QR code
 #   others           what someone other than Chrome sees of org.bluez
 #   mac              Gnomac's part of the connection
@@ -7,6 +7,7 @@
 import hmac, os, socket, struct, subprocess, sys, time
 
 KDE = not os.path.exists('/usr/bin/gnome-shell')
+OMARCHY = os.path.exists('/usr/share/omarchy')
 PAGE = '''<title>passkey test</title><h1>passkey test</h1><script>
 const r = n => crypto.getRandomValues(new Uint8Array(n))
 navigator.credentials.create({publicKey: {challenge: r(32), rp: {name: 'e2e'}, user: {id: r(16), name: 'e2e', displayName: 'e2e'},
@@ -41,11 +42,15 @@ def chrome(folder):
 (cd /tmp; exec python3 -m http.server 8765 --bind 127.0.0.1) &
 DESKTOP &
 sleep 5
-WAYLAND_DISPLAY=e2e-passkey google-chrome --ozone-platform=wayland --user-data-dir=/tmp/e2e-passkey-profile --no-first-run --no-default-browser-check \\
+WAYLAND_DISPLAY=e2e-passkey google-chrome-stable --ozone-platform=wayland --user-data-dir=/tmp/e2e-passkey-profile --no-first-run --no-default-browser-check \\
   --password-store=basic --enable-logging=stderr --vmodule='*device_event_log*=1' http://localhost:8765/e2e-passkey.html > /tmp/e2e-passkey.log 2>&1'''
+    if OMARCHY:
+        with open('/tmp/e2e-passkey-sway', 'w') as f:
+            f.write('output HEADLESS-1 resolution 1280x900\nxwayland disable\nexec ln -sf $WAYLAND_DISPLAY $XDG_RUNTIME_DIR/e2e-passkey\n')
+        run = run.replace('DESKTOP', 'env -u WAYLAND_DISPLAY -u DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c /tmp/e2e-passkey-sway')
     if KDE:  # its buttons are pressed through accessibility
         run = run.replace('DESKTOP', 'KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 XDG_CURRENT_DESKTOP=KDE kwin_wayland --virtual --width 1280 --height 900 --no-lockscreen --socket e2e-passkey')
-        run = run.replace('sleep 5\n', 'sleep 5; /usr/libexec/at-spi2-registryd &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
+        run = run.replace('sleep 5\n', 'sleep 5; $(ls /usr/lib*/at-spi2-registryd) &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
         run = run.replace('--no-first-run', '--force-renderer-accessibility --no-first-run')
     else:
         run = run.replace('DESKTOP', 'gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --wayland-display e2e-passkey')
@@ -84,7 +89,7 @@ def phone(picture):
         press('phone')
         time.sleep(3)
         env.update(WAYLAND_DISPLAY='e2e-passkey', QT_QPA_PLATFORM='wayland')
-        subprocess.run(['spectacle', '-b', '-n', '-f', '-o', picture], env=env, capture_output=True, timeout=30)
+        subprocess.run(['grim', picture] if OMARCHY else ['spectacle', '-b', '-n', '-f', '-o', picture], env=env, capture_output=True, timeout=30)
         return
     shell = lambda *a: subprocess.run(['gdbus', 'call', '--session', *a], env=env, capture_output=True, text=True).stdout
     js = lambda code: shell('--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method', 'org.gnome.Shell.Eval', code)

@@ -16,6 +16,7 @@ echo "== 3. open, close, open"; t "$BIN" open; ok "window open" opened; sleep 5
 t "$BIN" close; ok "window gone" within 20 closed; ok "the session is gone too" guest '! pgrep -xu $(id -u) Hyprland'; t "$BIN" open; ok "window back" opened; sleep 8
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify-omarchy.sh; } | $ORB run -m "$M" bash -s
 echo "== 5. clipboard, both ways"; bash scripts/e2e-clip.sh "$M"
+echo "== 5b. the Mac's camera and microphone in Chrome, and their services"; t "$BIN" close; camera "$M"; bridges "$M"; t "$BIN" open; sleep 5
 echo "== 6. Omarchy's own menu: Restart, Log Out, Shut Down"
 B=$(boot_id); oma "omarchy-system reboot"; ok "Restart: rebooted" within 60 rebooted_since "$B"; ok "Restart: window back by itself" within 120 opened; sleep 8
 oma "omarchy-system logout"; ok "Log Out: window gone" within 40 closed; sleep 5; ok "Log Out: stays closed, machine still runs" closed; t "$BIN" open; ok "Log Out: opens again" opened; sleep 8
@@ -27,4 +28,4 @@ O=$(GNOMAC_DESKTOP=gnome "$BIN" setup 2>&1); ok "GNOME's setup refuses this mach
 O=$("$BIN" install telegram 2>&1); ok "Gnomac's apps are refused" grep -q 'installer of its own' <<<"$O"
 echo "== last. status"; "$BIN" status
 } 2>&1 | clean | tee $OUT/"$M"-run.txt
-finish "$OUT/$M-run.txt" 60
+finish "$OUT/$M-run.txt" 100

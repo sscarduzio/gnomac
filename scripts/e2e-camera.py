@@ -8,9 +8,13 @@ from fakemac import BLUE, GREEN, RED, FakeMac, frame, picture  # noqa: E402
 
 UID, HOME = os.getuid(), os.path.expanduser('~')
 RUN = f'/run/user/{UID}'
-KDE = os.path.exists('/usr/bin/kwin_wayland')
+KDE, OMARCHY = os.path.exists('/usr/bin/kwin_wayland'), os.path.exists('/usr/share/omarchy')
+GNOME = not (KDE or OMARCHY)
+SHELL = 'plasmashell' if KDE else 'quickshell' if OMARCHY else 'gnome-shell'
 APPS = f'{HOME}/.local/share/applications'
 CHROME, WHATSAPP = f'{APPS}/google-chrome.desktop', f'{APPS}/chrome-web.whatsapp.com__-Default.desktop'
+if os.path.exists('/usr/share/omarchy'):  # its own launchers
+    CHROME, WHATSAPP = '/usr/share/applications/google-chrome.desktop', f'{APPS}/WhatsApp.desktop'
 SITE = 'http://localhost:8766'
 WISH = '/tmp/e2e-camera.wish'  # not in a shared folder: the machine sees a file the Mac removed there for a while longer
 sh = lambda c, **k: subprocess.run(c, shell=True, capture_output=True, text=True, **k).stdout.strip()
@@ -91,7 +95,19 @@ def unit(name, *cmd, env=()):
     subprocess.run(['systemd-run', '--user', '--quiet', '--collect', '--unit', name, *(f'--setenv={e}' for e in env), *cmd], check=True)
 
 
-DROPIN = f'{RUN}/systemd/user/gnomac-session.service.d'
+DROPIN = f"{RUN}/systemd/user/{'omarchy-hyprland' if OMARCHY else 'gnomac-session'}.service.d"  # who opens the desktop's window
+
+
+# Hyprland takes nothing below version 6 of xdg_wm_base, which OrbStack has and sway hasn't. Behind Gnomac's own helper (guest/omarchy/window.c)
+OLDER = '''#define _GNU_SOURCE
+#include <dlfcn.h>
+#include <string.h>
+#include <wayland-client.h>
+struct wl_proxy *wl_proxy_marshal_array_flags(struct wl_proxy *p, uint32_t op, const struct wl_interface *i, uint32_t v, uint32_t f, union wl_argument *a) {
+    if (!strcmp(wl_proxy_get_class(p), "wl_registry") && !strcmp(a[1].s, "xdg_wm_base")) v = a[2].u = 5;
+    return ((__typeof__(&wl_proxy_marshal_array_flags))dlsym(RTLD_NEXT, "wl_proxy_marshal_array_flags"))(p, op, i, v, f, a);
+}
+'''
 
 
 def screen():
@@ -111,18 +127,24 @@ def screen():
             break
     else:
         sys.exit('FAIL no compositor without a screen')
+    if OMARCHY:  # it takes the layout for Gnomac's keys from the screen's keyboard, which the Mac always has: one that types nothing for an hour
+        sh('command -v wtype || sudo -n pacman -S --noconfirm wtype')
+        unit('e2e-keyboard', 'wtype', '-s', '3600000', env=[f'WAYLAND_DISPLAY={new[0]}'])
     os.makedirs(DROPIN, exist_ok=True)
     with open(f'{RUN}/e2e-session.env', 'w') as f:
         f.write(f'WAYLAND_DISPLAY={new[0]}\n')
+        if OMARCHY:
+            subprocess.run(['cc', '-shared', '-fPIC', '-xc', '-', '-o', f'{RUN}/e2e-older.so'], input=OLDER, text=True, check=True)
+            f.write(f'LD_PRELOAD="libgnomac-window.so {RUN}/e2e-older.so"\n')
     with open(f'{DROPIN}/e2e.conf', 'w') as f:  # after the other files: the last one counts
         f.write(f'[Service]\nEnvironmentFile={RUN}/e2e-session.env\n')
     sh('systemctl --user daemon-reload; systemctl --user start gnomac-session')
     for _ in range(60):
         time.sleep(1)
-        if sh(f"pgrep -xu {UID} {'plasmashell' if KDE else 'gnome-shell'}"):
+        if sh(f"pgrep -xu {UID} {SHELL}"):
             break
     time.sleep(10)
-    if not KDE:  # it opens in its overview, where no app is in front
+    if GNOME:  # it opens in its overview, where no app is in front
         ov = lambda how, *a: subprocess.run(['gdbus', 'call', '--session', '--dest', 'org.gnome.Shell', '--object-path', '/org/gnome/Shell', '--method',
                                              'org.freedesktop.DBus.Properties.' + how, 'org.gnome.Shell', 'OverviewActive', *a], env=desk(), capture_output=True, text=True).stdout
         for _ in range(20):  # while it still starts, it comes back
@@ -137,8 +159,8 @@ def screen():
 
 def screen_off():
     quit_chrome()
-    sh('systemctl --user stop gnomac-session e2e-screen mac-camera mac-mic')
-    for f in f'{DROPIN}/e2e.conf', f'{RUN}/e2e-session.env', f'{RUN}/e2e-sway':
+    sh('systemctl --user stop gnomac-session e2e-keyboard e2e-screen mac-camera mac-mic')
+    for f in f'{DROPIN}/e2e.conf', f'{RUN}/e2e-session.env', f'{RUN}/e2e-sway', f'{RUN}/e2e-older.so':
         if os.path.exists(f):
             os.remove(f)
     sh('systemctl --user daemon-reload')
@@ -158,9 +180,8 @@ def gnomac(what):
 
 
 def desk():
-    name = 'plasmashell' if KDE else 'gnome-shell'
-    e = dict(v.split('=', 1) for v in open(f"/proc/{sh(f'pgrep -xu {UID} {name}').split()[0]}/environ").read().split('\0') if '=' in v)
-    if not KDE:
+    e = dict(v.split('=', 1) for v in open(f"/proc/{sh(f'pgrep -xu {UID} {SHELL}').split()[0]}/environ").read().split('\0') if '=' in v)
+    if GNOME:
         e['WAYLAND_DISPLAY'] = 'gnome-wl'
     # all of it and nothing of ours: an `orb` shell's variables lead to OrbStack's sound, and so to the Mac's real microphone
     e.pop('DISPLAY', None)

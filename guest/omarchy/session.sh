@@ -10,6 +10,8 @@ exec 3<&-
 # Hyprland gets the Mac's display from hyprland.conf. Not from here: Omarchy takes the first WAYLAND_DISPLAY it sees for Hyprland's own.
 unset WAYLAND_DISPLAY DISPLAY XAUTHORITY SDL_VIDEODRIVER HYPRLAND_INSTANCE_SIGNATURE ORB_FIX_UINT8_DISABLE
 systemctl --user unset-environment WAYLAND_DISPLAY DISPLAY HYPRLAND_INSTANCE_SIGNATURE
+# Set at setup: the user manager may have started before that
+set -a; . /etc/locale.conf; set +a
 # GLib >= 2.90 asks systemd-resolved (not running in OrbStack machines) and reports "local only"
 export GIO_USE_NETWORK_MONITOR=netlink
 # OrbStack's GPU drops 8-bit index draws (orbstack/orbstack#2851)

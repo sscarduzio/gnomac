@@ -225,8 +225,7 @@ def sound(mac):
 
 def since_shell(opening):
     """Seconds from the desktop's start until both devices are there (None: not within 11)."""
-    shell = 'plasmashell' if cam.KDE else 'gnome-shell'
-    while not sh(f'pgrep -xu {UID} {shell}'):
+    while not sh(f'pgrep -xu {UID} {cam.SHELL}'):
         time.sleep(.1)
     opening.append(both(11))
 

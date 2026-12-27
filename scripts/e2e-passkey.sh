@@ -1,6 +1,6 @@
 #!/bin/bash
-# Phone passkeys with a made-up phone, on a machine that is set up (GNOMAC_DESKTOP=kde: a KDE one). No Bluetooth, no phone, no window on the Mac:
-# Linux Chrome runs in a GNOME or KWin without a screen, inside the machine; a stand-in for Gnomac "hears" the advertisement.
+# Phone passkeys with a made-up phone, on a machine that is set up (GNOMAC_DESKTOP=kde or omarchy: one of those). No Bluetooth, no phone, no window on the Mac:
+# Linux Chrome runs in a GNOME, KWin or sway without a screen, inside the machine; a stand-in for Gnomac "hears" the advertisement.
 #   scripts/e2e-passkey.sh <machine>
 # Not covered: the Mac's Bluetooth itself (macOS asks for it, and it takes a phone).
 set -uo pipefail
@@ -20,6 +20,7 @@ inside() { $ORB run -m "$M" python3 "$PWD/scripts/e2e-phone.py" "$@" 2>&1; }
 chromelog() { guest "sed -n 's/.*\\] \\(FIDO\\|Bluetooth\\): //p' /tmp/e2e-passkey.log"; }
 {
 about "phone passkeys: '$M'"
+[ "$GNOMAC_DESKTOP" != omarchy ] || guest 'command -v sway grim >/dev/null || sudo -n pacman -S --noconfirm sway grim >/dev/null 2>&1'
 guest 'systemctl --user disable --now mac-passkey' >/dev/null 2>&1
 is "off: nobody stands in for BlueZ" "" "$(guest 'busctl --system --no-legend list --acquired | grep -w org.bluez')"
 inside chrome "$W"
