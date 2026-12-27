@@ -2,7 +2,7 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
-## 0.3.2 - unreleased
+## 0.3.2 - 2026-12-27
 
 - **GNOME: no more wrong patches in a fast-moving picture** after its window changed size. For a moment, a few squares could show the picture before or after.
 
