@@ -159,7 +159,8 @@ def screen():
 
 def screen_off():
     quit_chrome()
-    sh('systemctl --user stop gnomac-session e2e-keyboard e2e-screen mac-camera mac-mic')
+    for u in 'gnomac-session', 'e2e-keyboard', 'e2e-screen', 'mac-camera', 'mac-mic':  # one by one: one that isn't there would keep the others running
+        sh(f'systemctl --user stop {u}')
     for f in f'{DROPIN}/e2e.conf', f'{RUN}/e2e-session.env', f'{RUN}/e2e-sway', f'{RUN}/e2e-older.so':
         if os.path.exists(f):
             os.remove(f)
