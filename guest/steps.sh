@@ -383,7 +383,8 @@ apply_omadesktop() {
   sudo -n pacman-key --add $D/omarchy/omarchy.asc && sudo -n pacman-key --lsign-key $OMA_KEY
   grep -q '^\[omarchy\]' /etc/pacman.conf ||
     sudo -n sed -i '0,/^\[core\]/s//[omarchy]\nServer = https:\/\/pkgs.omarchy.org\/edge\/$arch\n\n[core]/' /etc/pacman.conf
-  echo 'Server = https://arm-mirror.omarchy.org/$arch/$repo' | sudo -n tee /etc/pacman.d/mirrorlist >/dev/null
+  # and Arch Linux ARM's own server (http only: the packages are signed), for a file Omarchy's lists but doesn't have yet
+  printf 'Server = %s/$arch/$repo\n' https://arm-mirror.omarchy.org http://mirror.archlinuxarm.org | sudo -n tee /etc/pacman.d/mirrorlist >/dev/null
   grep -q '^en_US.UTF-8' /etc/locale.gen || { echo 'en_US.UTF-8 UTF-8' | sudo -n tee -a /etc/locale.gen >/dev/null; sudo -n locale-gen; }
   grep -qs UTF-8 /etc/locale.conf || echo LANG=en_US.UTF-8 | sudo -n tee /etc/locale.conf >/dev/null
   retry sudo -n pacman -Syu --noconfirm --needed $OMA_PKGS
