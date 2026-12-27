@@ -194,6 +194,17 @@ Machines you already have (for example a Fedora 44 one) are used as they are: Gn
 Setup refuses a Fedora release it hasn't been tested on (today 44 and 45), so a future Fedora 46 machine isn't set
 up blind.
 
+### Omarchy (experimental)
+**Desktop** also offers [Omarchy](https://omarchy.org), a tiling desktop on Arch Linux (`gnomac setup --desktop omarchy`; its machine is `gnomac-omarchy`).
+It is Omarchy itself, from its own packages, unchanged. Cmd as Super, the shared clipboard, camera and mic, phone passkeys, Mac folders, sound, full
+screen, snapshots, updates (Omarchy's own), and its menu's Restart, Log Out and Shut Down work.
+
+Different from the other two:
+- Omarchy has its own installer (its menu → Install), so Gnomac's Apps page installs nothing there. Themes, dark style and text size are Omarchy's too.
+- It never locks: Omarchy's lock screen and screensaver are off, as the Mac locks itself.
+- Its menu is Cmd+Space in full screen. In a window that is the Mac's Spotlight: click the menu at the left end of Omarchy's bar.
+- Wi-Fi, Bluetooth and battery are the Mac's: Omarchy's own panels for them have nothing to show.
+
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:
 - GNOME Shell in `--devkit` mode, shown on the Mac by OrbStack as one window; a systemd user unit with linger
@@ -273,6 +284,7 @@ Gnomac is glue around these open-source projects:
 - [GNOME Shell and mutter](https://gitlab.gnome.org/GNOME/mutter): the desktop itself; Gnomac patches mutter's devkit viewer
 - [Mesa](https://www.mesa3d.org): zink (OpenGL on Vulkan) and the Venus virtio-gpu Vulkan driver
 - [Fedora](https://fedoraproject.org): the Linux distribution in the machine
+- [Omarchy](https://omarchy.org), [Hyprland](https://hypr.land) and [Arch Linux ARM](https://archlinuxarm.org): the experimental third desktop
 - [PipeWire](https://pipewire.org): sound, and the Mac camera and mic as Linux devices
 - [GStreamer](https://gstreamer.freedesktop.org): decodes the camera frames
 - [Flatpak and Flathub](https://flathub.org): apps

@@ -113,9 +113,16 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 | Clipboard | forwarded by mutter's viewer (patch 0004: it offered types it couldn't serve, so some copies emptied the Mac's clipboard) | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 
-Two things exist only because Plasma runs on the user bus:
+**Omarchy** (`guest/omarchy/`, experimental) is OrbStack's Arch Linux with Omarchy's package source, its signing key pinned (`omarchy.asc`). Its session is its own
+`omarchy-hyprland.service`; ours starts and stops it. Hyprland and its window library aquamarine stay the packaged ones: `window.c`, preloaded, changes what they say
+to OrbStack (scale 2, the title "Omarchy — machine", full screen, trackpad scrolling in small steps). The library is set-user-id so that the loader
+still takes it should Hyprland's file ever get a capability; it runs nothing as root. Keys: `keys.c`, a client of Hyprland's virtual-keyboard protocol, with the layout of the first keyboard.
+No lock: without `/etc/pam.d/omarchy-lock-password` Omarchy refuses to lock. Clipboard, portal, camera, microphone and passkeys go KDE's ways. Fedora-only
+steps (fonts, spare, flatpak, the apps) don't exist there: `Step.desktops`.
+
+Two things exist only because Plasma and Omarchy run on the user bus (the second: Plasma only):
 - **Portal** (`portal-name.py`): OrbStack's `settings-portal` holds `org.freedesktop.portal.Desktop` there, answers
-  only the dark-style question and can't be replaced. A placeholder takes the name before Plasma starts and hands it to
+  only the dark-style question and can't be replaced. A placeholder takes the name before the desktop starts and hands it to
   `xdg-desktop-portal --replace`. It also waits for OrbStack to finish resetting `WAYLAND_DISPLAY`, or apps started
   by systemd would open outside Plasma.
 - **Stop time** (`kde/stop.conf`): plasmashell doesn't quit while the Mac's screen sleeps; it gets 3 s, not 40.

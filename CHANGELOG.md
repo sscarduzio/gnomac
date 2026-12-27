@@ -6,6 +6,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 
 - **KDE: full-screen video stays smooth.** After some seconds a video at 60 pictures a second could fall to 40: Plasma sent each picture just before the Mac took
   the next one, and every third came too late. Now none do, and each is on the screen a sixtieth of a second sooner.
+- **Omarchy, experimental:** a third desktop to choose next to GNOME and KDE Plasma, straight from Omarchy's own packages, in a machine of its own.
 
 ## 0.3.2 - 2026-12-27
 
