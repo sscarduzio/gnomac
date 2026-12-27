@@ -117,6 +117,9 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 `omarchy-hyprland.service`; ours starts and stops it. Hyprland and its window library aquamarine stay the packaged ones: `window.c`, preloaded, changes what they say
 to OrbStack (scale 2, the title "Omarchy — machine", full screen, trackpad scrolling in small steps). The library is set-user-id so that the loader
 still takes it should Hyprland's file ever get a capability; it runs nothing as root. Keys: `keys.c`, a client of Hyprland's virtual-keyboard protocol, with the layout of the first keyboard.
+It also makes the picture come out right: Hyprland draws a third of a refresh after the Mac asks (at once, every other picture was never seen), the window is declared solid
+(or macOS blends each picture with what is behind it), and a full-screen app's own picture goes to the Mac undrawn (`render:direct_scanout`). For that the library corrects the
+opaque area Hyprland compares in the wrong unit, and gives the app its buffers back only when the Mac is done with them. An app too slow for that is drawn for as before.
 No lock: without `/etc/pam.d/omarchy-lock-password` Omarchy refuses to lock. Clipboard, portal, camera, microphone and passkeys go KDE's ways. Fedora-only
 steps (fonts, spare, flatpak, the apps) don't exist there: `Step.desktops`.
 

@@ -396,8 +396,13 @@ apply_omadesktop() {
 }
 
 # What Hyprland is run with, and Cmd as Super
-check_omawindow() { [ -u /usr/lib/libgnomac-window.so ] && [ -x $D/omarchy/keys ] && [ $D/omarchy/keys -nt $D/omarchy/keys.c ]; }
-apply_omawindow() { bash $D/omarchy/build.sh; }
+OMAHYPR=~/.local/state/omarchy/toggles/hypr/gnomac.lua  # Omarchy reads what is there last, and never writes over it
+check_omawindow() { [ -s $OMAHYPR ] && [ -u /usr/lib/libgnomac-window.so ] && [ -x $D/omarchy/keys ] && [ $D/omarchy/keys -nt $D/omarchy/keys.c ]; }
+apply_omawindow() {
+  bash $D/omarchy/build.sh
+  mkdir -p ${OMAHYPR%/*}
+  echo 'hl.config({ render = { direct_scanout = 1 } }) -- Gnomac: a full-screen app draws straight on the Mac, a third less memory traffic for video' > $OMAHYPR
+}
 
 OMAWAKE=~/.local/state/omarchy/indicators/stay-awake
 OMALOCK=/etc/pam.d/omarchy-lock-password
