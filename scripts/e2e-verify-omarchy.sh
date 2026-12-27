@@ -12,6 +12,7 @@ H=$(pgrep -xu "$(id -u)" Hyprland | head -1); Q=$(pgrep -xu "$(id -u)" quickshel
 
 r "setup marked the machine's desktop" "[ \"\$(cat ~/.config/gnomac/desktop)\" = omarchy ]" "omarchy"
 r "session: Hyprland runs under gnomac-session, with Omarchy's own units" "systemctl --user is-active -q gnomac-session omarchy-hyprland omarchy-session.target graphical-session.target" "$(systemctl --user is-active gnomac-session omarchy-hyprland omarchy-session.target graphical-session.target | xargs)"
+r "full screen: an app's picture goes to the Mac undrawn (window.c)" "hyprctl getoption render:direct_scanout | grep -q 'int: 1' && ! hyprctl configerrors | grep -q gnomac" "render:direct_scanout = 1"
 r "session: apps started by systemd or D-Bus open inside Omarchy" "[ -n '$WAYLAND_DISPLAY' ] && [ '$WAYLAND_DISPLAY' != wayland-0 ] && hyprctl version" "WAYLAND_DISPLAY=$WAYLAND_DISPLAY"
 M=$(hyprctl monitors -j | jq -r '.[0] | "\(.width)x\(.height) scale \(.scale)"')
 r "screen: Retina, scale 2" "grep -q 'scale 2$' <<<'$M'" "$M"

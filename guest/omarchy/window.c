@@ -351,7 +351,7 @@ void wl_resource_post_event(struct wl_resource *r, uint32_t op, ...) {
 
 // An app that draws for long needs more buffers than the Mac leaves it, and would wait for each: a page heavy on graphics came to 22 pictures
 // a second instead of 56. So one that can't keep up with the display is painted for, a second long: if that makes it faster, until it is next
-// in full screen. If not, it wants no more (a film), and is handed over again.
+// in full screen, or keeps up again (it only stumbled), and that ever more rarely. If not, it wants no more (a film), and is handed over again.
 static const fn *surfaces;             // wl_surface: destroy, attach, ...
 static enum { HANDING, SETTLING, TRYING, PAINTING } state;
 
@@ -368,7 +368,7 @@ static void hand_over(int on) {
 }
 
 static void on_picture(void) {
-    static double since, handed, known, tried;
+    static double since, handed, known, tried, rest = 30000;
     static int n;
     double now = ms_now(), rate;
     if (now - since > 2000) { since = now; n = 0; }  // it stood still
@@ -389,11 +389,14 @@ static void on_picture(void) {
         case SETTLING: state = TRYING; break;
         case TRYING:
             state = rate > handed * 1.12 ? PAINTING : HANDING;
-            if (state == PAINTING) break;
+            if (state == PAINTING) { tried = now; break; }
             known = handed;
             hand_over(1);
             break;
-        case PAINTING: break;
+        case PAINTING:
+            if (rate < 950 / beat) tried = now;
+            else if (now - tried > rest) { rest *= 2; tried = now - 9000; state = HANDING; hand_over(1); }  // judged a second later
+            break;
     }
 }
 static void on_attach(struct wl_client *c, struct wl_resource *r, struct wl_resource *b, int32_t x, int32_t y) {
