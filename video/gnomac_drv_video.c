@@ -20,12 +20,15 @@
 enum { HELLO, DECODE, CLOSE };
 enum { CONFIG = 1, SURFACE, CONTEXT, BUFFER, IMAGE };
 #define VP9 0x76703039 // 'vp09'
+#define H264 0x61766331 // 'avc1'
+#define HEAD 48
 #define MAGIC 0x44564d47 // "GMVD"
 #define PAGE 16384 // the Mac's
 #define BIGGEST 8192
 
 typedef struct {
     int kind;
+    VAProfile profile; // CONFIG, CONTEXT
     // SURFACE
     unsigned w, h, stride, chroma, size, bo, res, number;
     unsigned char *at;
@@ -33,6 +36,11 @@ typedef struct {
     VASurfaceID target;
     unsigned char *data;
     unsigned len, room;
+    VAPictureParameterBufferH264 pic;
+    VAIQMatrixBufferH264 scaling;
+    VASliceParameterBufferH264 slice[256];
+    unsigned slices, pps, refs[2];
+    int scaled, bad;
     // BUFFER; one of an image that was derived shows the surface's memory
     VABufferType type;
     unsigned bytes, elements;
@@ -92,8 +100,8 @@ static int submit(Driver *d, const void *p, unsigned n) {
     do r = ioctl(d->fd, DRM_IOCTL_VIRTGPU_EXECBUFFER, &e); while (r && errno == EINTR);
     return r;
 }
-static void header(unsigned *h, unsigned op, unsigned decoder, const Obj *s) {
-    unsigned v[10] = {MAGIC, op, decoder, VP9};
+static void header(unsigned *h, unsigned op, unsigned decoder, unsigned codec, const Obj *s, unsigned config) {
+    unsigned v[HEAD / 4] = {MAGIC, op, decoder, codec, [10] = config};
     if (s) v[4] = s->res, v[5] = s->number, v[6] = s->w, v[7] = s->h, v[8] = s->stride, v[9] = s->chroma;
     memcpy(h, v, sizeof v);
 }
@@ -138,15 +146,20 @@ static VAStatus Terminate(VADriverContextP c) {
     c->pDriverData = 0;
     return OK;
 }
-static VAStatus Profiles(VADriverContextP c, VAProfile *p, int *n) { *p = VAProfileVP9Profile0; *n = 1; return OK; }
+static const VAProfile profiles[] = {VAProfileVP9Profile0, VAProfileH264ConstrainedBaseline, VAProfileH264Main, VAProfileH264High};
+static int known(VAProfile p) {
+    for (int i = 0; i < 4; i++) if (profiles[i] == p) return 1;
+    return 0;
+}
+static VAStatus Profiles(VADriverContextP c, VAProfile *p, int *n) { memcpy(p, profiles, sizeof profiles); *n = 4; return OK; }
 static VAStatus Entrypoints(VADriverContextP c, VAProfile p, VAEntrypoint *e, int *n) {
     *n = 0;
-    if (p != VAProfileVP9Profile0) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
+    if (!known(p)) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
     *e = VAEntrypointVLD; *n = 1;
     return OK;
 }
 static VAStatus Attributes(VADriverContextP c, VAProfile p, VAEntrypoint e, VAConfigAttrib *a, int n) {
-    if (p != VAProfileVP9Profile0) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
+    if (!known(p)) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
     if (e != VAEntrypointVLD) return VA_STATUS_ERROR_UNSUPPORTED_ENTRYPOINT;
     for (int i = 0; i < n; i++)
         a[i].value = a[i].type == VAConfigAttribRTFormat ? VA_RT_FORMAT_YUV420
@@ -155,11 +168,14 @@ static VAStatus Attributes(VADriverContextP c, VAProfile p, VAEntrypoint e, VACo
     return OK;
 }
 static VAStatus CreateConfig(VADriverContextP c, VAProfile p, VAEntrypoint e, VAConfigAttrib *a, int n, VAConfigID *id) {
-    if (p != VAProfileVP9Profile0) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
+    if (!known(p)) return VA_STATUS_ERROR_UNSUPPORTED_PROFILE;
     if (e != VAEntrypointVLD) return VA_STATUS_ERROR_UNSUPPORTED_ENTRYPOINT;
     for (int i = 0; i < n; i++)
         if (a[i].type == VAConfigAttribRTFormat && !(a[i].value & VA_RT_FORMAT_YUV420)) return VA_STATUS_ERROR_UNSUPPORTED_RT_FORMAT;
-    return add(D, CONFIG, id) ? OK : VA_STATUS_ERROR_ALLOCATION_FAILED;
+    Obj *o = add(D, CONFIG, id);
+    if (!o) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    o->profile = p;
+    return OK;
 }
 static VAStatus DestroyConfig(VADriverContextP c, VAConfigID id) {
     GET(o, id, CONFIG, VA_STATUS_ERROR_INVALID_CONFIG); (void)o;
@@ -167,8 +183,8 @@ static VAStatus DestroyConfig(VADriverContextP c, VAConfigID id) {
     return OK;
 }
 static VAStatus ConfigAttributes(VADriverContextP c, VAConfigID id, VAProfile *p, VAEntrypoint *e, VAConfigAttrib *a, int *n) {
-    GET(o, id, CONFIG, VA_STATUS_ERROR_INVALID_CONFIG); (void)o;
-    *p = VAProfileVP9Profile0; *e = VAEntrypointVLD;
+    GET(o, id, CONFIG, VA_STATUS_ERROR_INVALID_CONFIG);
+    *p = o->profile; *e = VAEntrypointVLD;
     a[0] = (VAConfigAttrib){VAConfigAttribRTFormat, VA_RT_FORMAT_YUV420}; *n = 1;
     return OK;
 }
@@ -214,13 +230,16 @@ static VAStatus CreateSurfaces(VADriverContextP c, int w, int h, int format, int
 }
 
 static VAStatus CreateContext(VADriverContextP c, VAConfigID config, int w, int h, int flag, VASurfaceID *t, int n, VAContextID *id) {
-    GET(o, config, CONFIG, VA_STATUS_ERROR_INVALID_CONFIG); (void)o;
-    return add(D, CONTEXT, id) ? OK : VA_STATUS_ERROR_ALLOCATION_FAILED;
+    GET(o, config, CONFIG, VA_STATUS_ERROR_INVALID_CONFIG);
+    Obj *x = add(D, CONTEXT, id);
+    if (!x) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+    x->profile = o->profile;
+    return OK;
 }
 static VAStatus DestroyContext(VADriverContextP c, VAContextID id) {
     GET(o, id, CONTEXT, VA_STATUS_ERROR_INVALID_CONTEXT); (void)o;
-    unsigned h[10];
-    header(h, CLOSE, id, 0);
+    unsigned h[HEAD / 4];
+    header(h, CLOSE, id, 0, 0, 0);
     submit(D, h, sizeof h);
     drop(D, id);
     return OK;
@@ -254,35 +273,202 @@ static VAStatus DestroyBuffer(VADriverContextP c, VABufferID id) {
     return OK;
 }
 
+// Bits of a NAL unit, written with and read without its "emulation prevention" bytes.
+typedef struct { unsigned char *at; unsigned n, bits, zeros, max; } Bits;
+static void byte(Bits *b, unsigned v) {
+    if (b->zeros >= 2 && v <= 3) { if (b->n < b->max) b->at[b->n++] = 3; b->zeros = 0; }
+    if (b->n < b->max) b->at[b->n++] = v;
+    b->zeros = v ? 0 : b->zeros + 1;
+}
+static void put(Bits *b, unsigned v, int n) {
+    while (n--) {
+        b->bits = b->bits << 1 | (v >> n & 1);
+        if (b->bits & 256) { byte(b, b->bits & 255); b->bits = 1; }
+    }
+}
+static void ue(Bits *b, unsigned v) {
+    int n = 31 - __builtin_clz(v + 1);
+    put(b, 0, n); put(b, v + 1, n + 1);
+}
+static void se(Bits *b, int v) { ue(b, v > 0 ? 2 * v - 1 : -2 * v); }
+static void end_nal(Bits *b) { put(b, 1, 1); while (b->bits != 1) put(b, 0, 1); }
+
+typedef struct { const unsigned char *at; unsigned n, i, bit, zeros; } Reader;
+static unsigned take(Reader *r, int n) {
+    unsigned v = 0;
+    while (n--) {
+        if (!r->bit) {
+            if (r->i < r->n && r->zeros >= 2 && r->at[r->i] == 3) r->i++, r->zeros = 0;
+            r->zeros = r->i < r->n && !r->at[r->i] ? r->zeros + 1 : 0;
+        }
+        v = v << 1 | (r->i < r->n ? r->at[r->i] >> (7 - r->bit) & 1 : 1);
+        if (++r->bit == 8) r->bit = 0, r->i++;
+    }
+    return v;
+}
+static unsigned take_ue(Reader *r) {
+    int n = 0;
+    while (n < 32 && !take(r, 1)) n++;
+    return n < 32 ? (1ull << n) - 1 + take(r, n) : 0;
+}
+
+// The interface passes H.264's settings in pieces; what it leaves out is in the slice's own header: the number of
+// its picture settings, and, where the slice doesn't override them, the default reference counts.
+static void look(Obj *x, const unsigned char *nal, unsigned n, const VASliceParameterBufferH264 *s) {
+    const VAPictureParameterBufferH264 *p = &x->pic;
+    Reader r = {nal, n};
+    int idr = (take(&r, 8) & 31) == 5;
+    take_ue(&r);
+    unsigned type = take_ue(&r) % 5;
+    x->pps = take_ue(&r);
+    take(&r, p->seq_fields.bits.log2_max_frame_num_minus4 + 4);
+    if (!p->seq_fields.bits.frame_mbs_only_flag) { x->bad = 1; return; } // the Mac's chip refuses interlaced video
+    if (idr) take_ue(&r);
+    if (p->seq_fields.bits.pic_order_cnt_type == 1) x->bad = 1; // its offsets aren't passed on
+    if (p->seq_fields.bits.pic_order_cnt_type == 0) {
+        take(&r, p->seq_fields.bits.log2_max_pic_order_cnt_lsb_minus4 + 4);
+        if (p->pic_fields.bits.pic_order_present_flag) take_ue(&r);
+    }
+    if (p->pic_fields.bits.redundant_pic_cnt_present_flag) take_ue(&r);
+    if (type == 1) take(&r, 1);
+    if (type == 2 || type == 4 || take(&r, 1)) return;
+    x->refs[0] = s->num_ref_idx_l0_active_minus1;
+    if (type == 1) x->refs[1] = s->num_ref_idx_l1_active_minus1;
+}
+
+static void list(Bits *b, const unsigned char *v, int n) {
+    static const unsigned char z4[16] = {0, 1, 4, 8, 5, 2, 3, 6, 9, 12, 13, 10, 7, 11, 14, 15};
+    static const unsigned char z8[64] = {0, 1, 8, 16, 9, 2, 3, 10, 17, 24, 32, 25, 18, 11, 4, 5, 12, 19, 26, 33, 40, 48, 41, 34, 27, 20, 13, 6, 7, 14, 21, 28,
+        35, 42, 49, 56, 57, 50, 43, 36, 29, 22, 15, 23, 30, 37, 44, 51, 58, 59, 52, 45, 38, 31, 39, 46, 53, 60, 61, 54, 47, 55, 62, 63};
+    put(b, 1, 1);
+    for (int i = 0, last = 8; i < n; i++) {
+        int now = v[n == 16 ? z4[i] : z8[i]];
+        se(b, (signed char)(now - last));
+        last = now;
+    }
+}
+// writes an avcC (the settings as MP4 files keep them) and returns its length
+static unsigned avcc(const Obj *x, unsigned char *out, unsigned max) {
+    const VAPictureParameterBufferH264 *p = &x->pic;
+    int high = x->profile == VAProfileH264High, mbs = p->seq_fields.bits.frame_mbs_only_flag;
+    int idc = high ? 100 : x->profile == VAProfileH264Main ? 77 : 66;
+    const unsigned char head[] = {1, idc, 0, 52, 255, 0xe1, 0, 0};
+    memcpy(out, head, 8);
+    Bits b = {out + 8, .bits = 1, .max = max - 16};
+    put(&b, 0x67, 8); put(&b, idc, 8); put(&b, 0, 8); put(&b, 52, 8); ue(&b, 0);
+    if (high) { ue(&b, 1); ue(&b, 0); ue(&b, 0); put(&b, 0, 2); }
+    ue(&b, p->seq_fields.bits.log2_max_frame_num_minus4);
+    ue(&b, p->seq_fields.bits.pic_order_cnt_type);
+    if (!p->seq_fields.bits.pic_order_cnt_type) ue(&b, p->seq_fields.bits.log2_max_pic_order_cnt_lsb_minus4);
+    ue(&b, p->num_ref_frames);
+    put(&b, p->seq_fields.bits.gaps_in_frame_num_value_allowed_flag, 1);
+    ue(&b, p->picture_width_in_mbs_minus1);
+    ue(&b, (p->picture_height_in_mbs_minus1 + 1) / (2 - mbs) - 1);
+    put(&b, mbs, 1);
+    if (!mbs) put(&b, p->seq_fields.bits.mb_adaptive_frame_field_flag, 1);
+    put(&b, p->seq_fields.bits.direct_8x8_inference_flag, 1);
+    put(&b, 0, 2); // no cropping, no display hints
+    end_nal(&b);
+    out[6] = b.n >> 8, out[7] = b.n;
+    unsigned char *q = b.at + b.n;
+    b = (Bits){q + 3, .bits = 1, .max = max - (q - out) - 8};
+    put(&b, 0x68, 8); ue(&b, x->pps); ue(&b, 0);
+    put(&b, p->pic_fields.bits.entropy_coding_mode_flag, 1);
+    put(&b, p->pic_fields.bits.pic_order_present_flag, 1);
+    ue(&b, 0); ue(&b, x->refs[0]); ue(&b, x->refs[1]);
+    put(&b, p->pic_fields.bits.weighted_pred_flag, 1);
+    put(&b, p->pic_fields.bits.weighted_bipred_idc, 2);
+    se(&b, p->pic_init_qp_minus26); se(&b, p->pic_init_qs_minus26); se(&b, p->chroma_qp_index_offset);
+    put(&b, p->pic_fields.bits.deblocking_filter_control_present_flag, 1);
+    put(&b, p->pic_fields.bits.constrained_intra_pred_flag, 1);
+    put(&b, p->pic_fields.bits.redundant_pic_cnt_present_flag, 1);
+    if (high) {
+        int big = p->pic_fields.bits.transform_8x8_mode_flag;
+        put(&b, big, 1);
+        put(&b, x->scaled, 1);
+        if (x->scaled) {
+            for (int i = 0; i < 6; i++) list(&b, x->scaling.ScalingList4x4[i], 16);
+            for (int i = 0; i < 2 * big; i++) list(&b, x->scaling.ScalingList8x8[i], 64);
+        }
+        se(&b, p->second_chroma_qp_index_offset);
+    }
+    end_nal(&b);
+    q[0] = 1, q[1] = b.n >> 8, q[2] = b.n;
+    q = b.at + b.n;
+    if (high) { memcpy(q, (unsigned char[]){0xfd, 0xf8, 0xf8, 0}, 4); q += 4; }
+    return q - out;
+}
+
+static unsigned char *room(Obj *x, unsigned n) {
+    unsigned need;
+    if (__builtin_add_overflow(x->len, n, &need) || need > 1u << 30) return 0;
+    if (need > x->room) {
+        void *p = realloc(x->data, need * 2);
+        if (!p) return 0;
+        x->data = p, x->room = need * 2;
+    }
+    x->len = need;
+    return x->data + need - n;
+}
+
 static VAStatus Begin(VADriverContextP c, VAContextID ctx, VASurfaceID target) {
     GET(x, ctx, CONTEXT, VA_STATUS_ERROR_INVALID_CONTEXT);
     GET(s, target, SURFACE, VA_STATUS_ERROR_INVALID_SURFACE); (void)s;
-    x->target = target, x->len = 40;
+    x->target = target, x->len = HEAD, x->slices = 0, x->bad = 0;
     return OK;
 }
 static VAStatus Render(VADriverContextP c, VAContextID ctx, VABufferID *ids, int n) {
     GET(x, ctx, CONTEXT, VA_STATUS_ERROR_INVALID_CONTEXT);
+    int vp9 = x->profile == VAProfileVP9Profile0;
     for (int i = 0; i < n; i++) {
         GET(b, ids[i], BUFFER, VA_STATUS_ERROR_INVALID_BUFFER);
-        if (b->type != VASliceDataBufferType) continue; // the chip reads the frame's own header
-        unsigned need;
-        if (__builtin_add_overflow(x->len, b->bytes, &need)) return VA_STATUS_ERROR_INVALID_BUFFER;
-        if (need > x->room) {
-            void *p = realloc(x->data, need * 2ul);
-            if (!p) return VA_STATUS_ERROR_ALLOCATION_FAILED;
-            x->data = p, x->room = need * 2ul > ~0u ? ~0u : need * 2;
+        if (b->type == VASliceDataBufferType && vp9) { // the chip reads the frame's own header
+            unsigned char *to = room(x, b->bytes);
+            if (!to) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+            memcpy(to, b->mem, b->bytes);
+        } else if (b->type == VASliceDataBufferType) {
+            for (unsigned j = 0; j < x->slices; j++) {
+                unsigned at = x->slice[j].slice_data_offset, size = x->slice[j].slice_data_size;
+                if (!size || at > b->bytes || size > b->bytes - at) return VA_STATUS_ERROR_INVALID_BUFFER;
+                look(x, (unsigned char *)b->mem + at, size, &x->slice[j]);
+                unsigned char *to = room(x, size + 4);
+                if (!to) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+                memcpy(to, &(unsigned){__builtin_bswap32(size)}, 4);
+                memcpy(to + 4, (char *)b->mem + at, size);
+            }
+            x->slices = 0;
+        } else if (vp9) {
+            continue;
+        } else if (b->type == VAPictureParameterBufferType && b->bytes >= sizeof x->pic) {
+            memcpy(&x->pic, b->mem, sizeof x->pic);
+            x->scaled = 0;
+        } else if (b->type == VAIQMatrixBufferType && b->bytes >= sizeof x->scaling) {
+            memcpy(&x->scaling, b->mem, sizeof x->scaling);
+            const unsigned char *v = (void *)&x->scaling;
+            for (unsigned j = 0; j < 6 * 16 + 2 * 64; j++) x->scaled |= v[j] != 16;
+            for (unsigned j = 0; j < 6 * 16 + 2 * 64; j++) if (!v[j]) x->scaled = 0; // never filled in
+        } else if (b->type == VASliceParameterBufferType) {
+            unsigned step = b->bytes / b->elements;
+            if (step < sizeof *x->slice || x->slices + b->elements > 256) return VA_STATUS_ERROR_INVALID_BUFFER;
+            for (unsigned j = 0; j < b->elements; j++) memcpy(&x->slice[x->slices++], (char *)b->mem + j * step, sizeof *x->slice);
         }
-        memcpy(x->data + x->len, b->mem, b->bytes);
-        x->len = need;
     }
     return OK;
 }
 static VAStatus End(VADriverContextP c, VAContextID ctx) {
     GET(x, ctx, CONTEXT, VA_STATUS_ERROR_INVALID_CONTEXT);
     GET(s, x->target, SURFACE, VA_STATUS_ERROR_INVALID_SURFACE);
-    if (x->len <= 40) return VA_STATUS_ERROR_INVALID_PARAMETER;
+    if (x->len <= HEAD) return VA_STATUS_ERROR_INVALID_PARAMETER;
+    if (x->bad) return VA_STATUS_ERROR_DECODING_ERROR;
+    unsigned config = 0, codec = VP9;
+    if (x->profile != VAProfileVP9Profile0) { // the settings go last: the slices had to be seen first
+        unsigned char *to = room(x, 1024);
+        if (!to) return VA_STATUS_ERROR_ALLOCATION_FAILED;
+        config = avcc(x, to, 1024), codec = H264;
+        x->len -= 1024 - config;
+    }
     do s->number = atomic_fetch_add(&D->number, 1) + 1; while (!s->number);
-    header((unsigned *)x->data, DECODE, ctx, s);
+    header((unsigned *)x->data, DECODE, ctx, codec, s, config);
     return submit(D, x->data, x->len) ? VA_STATUS_ERROR_DECODING_ERROR : OK;
 }
 
@@ -377,11 +563,11 @@ __attribute__((visibility("default"))) VAStatus __vaDriverInit_1_0(VADriverConte
     struct drm_virtgpu_context_set_param p[] = {{VIRTGPU_CONTEXT_PARAM_CAPSET_ID, 4}};
     struct drm_virtgpu_context_init init = {.num_params = 1, .ctx_set_params = (uintptr_t)p};
     Obj hello = {.kind = SURFACE};
-    unsigned h[10];
+    unsigned h[HEAD / 4];
     int ok = d->fd >= 0 && !ioctl(d->fd, DRM_IOCTL_VIRTGPU_CONTEXT_INIT, &init) && !blob(d, &hello, 16, 16);
     if (ok) {
         hello.number = 1;
-        header(h, HELLO, 0, &hello);
+        header(h, HELLO, 0, VP9, &hello, 0);
         ok = !submit(d, h, sizeof h) && !wait_for(&hello, 1000000000);
         munmap(hello.at, hello.size);
         ioctl(d->fd, DRM_IOCTL_GEM_CLOSE, &(struct drm_gem_close){.handle = hello.bo});
@@ -393,7 +579,7 @@ __attribute__((visibility("default"))) VAStatus __vaDriverInit_1_0(VADriverConte
     }
     c->pDriverData = d;
     c->version_major = VA_MAJOR_VERSION, c->version_minor = 0;
-    c->max_profiles = c->max_entrypoints = c->max_attributes = c->max_image_formats = c->max_subpic_formats = c->max_display_attributes = 1;
+    c->max_profiles = 4, c->max_entrypoints = c->max_attributes = c->max_image_formats = c->max_subpic_formats = c->max_display_attributes = 1;
     c->str_vendor = "Gnomac: the Mac's video chip";
     struct VADriverVTable *t = c->vtable;
     #define NO(f) t->f = (void *)no
