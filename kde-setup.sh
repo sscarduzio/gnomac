@@ -1,5 +1,7 @@
 # (in Linux, once) KDE Plasma on the machine's screen, started by systemd as user t
 set -e
+# sound: the cloud kernel comes without it
+sudo dnf install -yq kernel-modules-$(uname -r) pipewire-pulseaudio
 sudo dnf install -yq --setopt=install_weak_deps=False plasma-desktop plasma-workspace plasma-workspace-wallpapers kwin-wayland konsole dolphin plasma-breeze breeze-icon-theme breeze-cursor-theme xorg-x11-server-Xwayland \
     firefox google-noto-sans-vf-fonts dejavu-sans-mono-fonts pipewire wireplumber kscreen kde-cli-tools 2>&1 | grep -iE "error|nothing|conflict" || true
 # the versions are claimed: only transform feedback is missing (KosmicKrisp has none), and without them Firefox paints in software

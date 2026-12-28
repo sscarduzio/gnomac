@@ -174,6 +174,7 @@ static void machine(char **av) {
     uint8_t mac[] = {0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}; KrunNetDevice net;
     TRY(net = krun_net_device_new_unixgram_path(KRUN_STR("net0"), KRUN_PATH(av[3]), mac, 1 | 2 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14, KRUN_NET_FLAGS_VFKIT, &e)); krun_mmio_device_manager_add(m, net);
     KrunRngDevice r; TRY(r = krun_rng_device_new(&e)); krun_mmio_device_manager_add(m, r);
+    if (has("snd")) { KrunSndDevice a; TRY(a = krun_snd_device_new(&e)); krun_mmio_device_manager_add(m, a); }
     if (has("gpu")) { KrunGpuDevice g; TRY(g = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &e)); krun_gpu_device_set_shm_size(g, 8ull << 30);
     krun_gpu_device_set_display_backend(g, krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &back_v, NULL)); krun_mmio_device_manager_add(m, g); }
     if (has("input")) { krun_mmio_device_manager_add(m, input(&kbd, false)); krun_mmio_device_manager_add(m, input(&mouse, true)); }
