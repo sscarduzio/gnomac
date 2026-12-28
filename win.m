@@ -21,7 +21,12 @@ static KrunPushStrVtable tell_v = KRUN_VTABLE(KrunPushStrVtable, .drop = NULL, .
     krun_error_message(e, &h); fputc('\n', stderr); exit(1); } } while (0)
 
 // --- the screen
+static _Atomic int early, late, checked, colours; // TEAR=1: with one colour a picture, those with two colours when they arrive (not drawn yet) and after they were shown (drawn over too soon)
+static bool torn(id<MTLTexture> t, uint32_t *c) { const uint32_t *p = (void *)((char *)t.buffer.contents + t.bufferOffset); size_t r = t.bufferBytesPerRow / 4; *c = p[r * 20 + 960];
+    for (int y = 20; y < t.height; y += 40) for (int x = 40; x < t.width; x += 300) if (p[r * y + x] != *c) return true; return false; }
 static void put(id<MTLTexture> t) { // the newest picture wins; one waits at most
+    static int tear = -1; if (tear < 0) tear = getenv("TEAR") != NULL;
+    if (tear && t.buffer) { static uint32_t last; uint32_t c; checked++; early += torn(t, &c); colours += c != last; last = c; }
     @synchronized (layer) { front = t; }
     flips++;
     if (atomic_exchange(&waiting, 1)) return;
@@ -33,6 +38,7 @@ static void put(id<MTLTexture> t) { // the newest picture wins; one waits at mos
         p.colorAttachments[0].texture = d.texture; p.colorAttachments[0].loadAction = MTLLoadActionDontCare; p.colorAttachments[0].storeAction = MTLStoreActionStore;
         id<MTLCommandBuffer> c = [queue commandBuffer]; id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:p];
         [e setRenderPipelineState:pipe_]; [e setFragmentTexture:t atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
+        if (tear && t.buffer) [c addCompletedHandler:^(id<MTLCommandBuffer> x) { uint32_t k; late += torn(t, &k); }];
         [c presentDrawable:d]; [c commit]; shown++;
     } });
 }
@@ -126,6 +132,22 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]" (points from the top left; Mac key codes)
+static void control(NSWindow *w) {
+    mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
+    while (f && fgets(l, sizeof l, f)) {
+        double a = 0, b = 0; char c[10] = ""; sscanf(l, "%9s %lf %lf", c, &a, &b); NSString *cmd = @(c);
+        dispatch_sync(dispatch_get_main_queue(), ^{ static NSPoint at;
+            NSEvent *(^m)(NSEventType) = ^(NSEventType t) { return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]; };
+            if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
+            if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
+            if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
+            if ([cmd isEqual:@"key"]) for (int d = 1; d >= 0; d--)
+                [w.contentView performSelector:d ? @selector(keyDown:) : @selector(keyUp:) withObject:[NSEvent keyEventWithType:d ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint modifierFlags:(NSUInteger)b
+                    timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a]];
+        });
+    }
+}
 static void machine(char **av) {
     TRY(krun_init_log(2, getenv("DEBUG") ? KRUN_LOG_LEVEL_DEBUG : KRUN_LOG_LEVEL_WARN, KRUN_LOG_STYLE_AUTO, 0, &e));
     KrunMmioDeviceManager m = krun_mmio_device_manager_new();
@@ -160,7 +182,8 @@ int main(int ac, char **av) { @autoreleasepool {
     w.title = @"Linux (libkrun)"; w.contentAspectRatio = rc.size; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
     view.layer = layer; view.wantsLayer = YES; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil];
-    [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown\n", f / 5., s / 5.); }];
-    [NSThread detachNewThreadWithBlock:^{ machine(av); }];
+    [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown\n", f / 5., s / 5.);
+        if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
+    [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }];
     [app run];
 } }
