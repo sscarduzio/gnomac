@@ -26,5 +26,4 @@ Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbSta
 
 Missing: HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
 
-`patches/*/BASE` names each library's repository and commit; the patches go on top, in `dep/`. `go.sh` builds and starts.
-There is no script yet that makes the Linux disk (`vm/`, a Fedora 45 cloud image) or sets up `dep/` from scratch.
+`setup.sh` makes everything from a fresh clone: the libraries (`patches/*/BASE` names each repository and commit, the patches go on top, in `dep/`) and the Linux disk (`vm/`, Fedora 45 with KDE). `go.sh` builds what changed and starts it, `stop.sh` stops it.

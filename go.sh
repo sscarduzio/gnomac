@@ -1,7 +1,7 @@
 #!/bin/bash
 # go.sh: rebuilds what changed, restarts Linux in the window (left running), starts KDE (WESTON=1: weston), says what happened
 cd "$(dirname "$0")" || exit 1; W=$PWD
-export PATH=$HOME/src/wl-iosurface/venv/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm/bin:$PATH
+export PATH=$W/dep/venv/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm/bin:$PATH
 for d in mesa virglrenderer; do ninja -C dep/$d/build install >/tmp/gk-$d.log 2>&1 || { grep -A5 -E "FAILED|error" /tmp/gk-$d.log | head -30; exit 1; }; done
 make >/tmp/gk-win.log 2>&1 || { grep -A7 -E "error|Undefined" /tmp/gk-win.log | head -40; exit 1; }
 if pgrep -f '^./win vm/' >/dev/null; then ./stop.sh || pkill -f '^./win vm/'; sleep 0.5; fi
