@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1; W=$PWD
 export PATH=$HOME/src/wl-iosurface/venv/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/bin:/opt/homebrew/opt/llvm/bin:$PATH
 for d in mesa virglrenderer; do ninja -C dep/$d/build install >/tmp/gk-$d.log 2>&1 || { grep -A5 -E "FAILED|error" /tmp/gk-$d.log | head -30; exit 1; }; done
-make >/tmp/gk-win.log 2>&1 || { grep -A7 -E "error" /tmp/gk-win.log | head -40; exit 1; }
+make >/tmp/gk-win.log 2>&1 || { grep -A7 -E "error|Undefined" /tmp/gk-win.log | head -40; exit 1; }
 if pgrep -f '^./win vm/' >/dev/null; then ./stop.sh || pkill -f '^./win vm/'; sleep 0.5; fi
 nohup ./run.sh "$@" >/dev/null 2>&1 &
 for i in $(seq 30); do ./ssh.sh true && break; sleep 0.5; done

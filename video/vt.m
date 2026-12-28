@@ -8,6 +8,14 @@ static char what[32];
 static void out(void *c, void *f, OSStatus st, VTDecodeInfoFlags fl, CVImageBufferRef b, CMTime a, CMTime d) {
     if (st || !b) { printf("%s none status %d flags %u\n", what, (int)st, (unsigned)fl); return; }
     got = 1;
+    if (getenv("COPY")) { // what a driver does: one copy of the picture
+        static char *to; if (!to) to = malloc(W * H * 3 / 2);
+        CVPixelBufferLockBaseAddress(b, 1);
+        for (int p = 0; p < 2; p++) for (int y = 0; y < (p ? H / 2 : H); y++)
+            memcpy(to + W * (p * H + y), (char *)CVPixelBufferGetBaseAddressOfPlane(b, p) + y * CVPixelBufferGetBytesPerRowOfPlane(b, p), W);
+        CVPixelBufferUnlockBaseAddress(b, 1);
+        return;
+    }
     CC_MD5_CTX m; CC_MD5_Init(&m); unsigned char h[16];
     CVPixelBufferLockBaseAddress(b, 1);
     for (int p = 0; p < 2; p++) for (int y = 0; y < (p ? H / 2 : H); y++)
