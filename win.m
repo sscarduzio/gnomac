@@ -1,0 +1,166 @@
+// Starts a Linux machine with libkrun and shows its whole screen in one Mac window. Linux's pictures are never copied on the way:
+// the memory Linux's GPU work drew into is the texture that is put on the window.
+// win DISK SEED NET-SOCKET WIDTH HEIGHT
+#import <AppKit/AppKit.h>
+#import <Metal/Metal.h>
+#import <QuartzCore/CAMetalLayer.h>
+#include <libkrun.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <fcntl.h>
+#include <stdatomic.h>
+
+static int W, H;
+static id<MTLDevice> gpu; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe_; static CAMetalLayer *layer;
+static NSMutableDictionary<NSNumber *, id<MTLTexture>> *shared; static uint32_t next_id = 1;
+static id<MTLTexture> front, plain; static uint8_t *cpu; static dispatch_queue_t draw; static _Atomic int waiting, flips, shown;
+
+static bool tell(void *u, KrunStr s) { fwrite(s.data, 1, s.len, stderr); return true; }
+static KrunPushStrVtable tell_v = KRUN_VTABLE(KrunPushStrVtable, .drop = NULL, .push = tell);
+#define TRY(x) do { KrunError e = NULL; x; if (e) { fprintf(stderr, "%s: ", #x); KrunVtableHandle h = KRUN_TEMP_OBJ(KRUN_PUSH_STR_TYPE_TAG, &tell_v, NULL); \
+    krun_error_message(e, &h); fputc('\n', stderr); exit(1); } } while (0)
+
+// --- the screen
+static void put(id<MTLTexture> t) { // the newest picture wins; one waits at most
+    @synchronized (layer) { front = t; }
+    flips++;
+    if (atomic_exchange(&waiting, 1)) return;
+    dispatch_async(draw, ^{ @autoreleasepool {
+        id<CAMetalDrawable> d = [layer nextDrawable]; waiting = 0;
+        id<MTLTexture> t; @synchronized (layer) { t = front; }
+        if (!d || !t) return;
+        MTLRenderPassDescriptor *p = [MTLRenderPassDescriptor new];
+        p.colorAttachments[0].texture = d.texture; p.colorAttachments[0].loadAction = MTLLoadActionDontCare; p.colorAttachments[0].storeAction = MTLStoreActionStore;
+        id<MTLCommandBuffer> c = [queue commandBuffer]; id<MTLRenderCommandEncoder> e = [c renderCommandEncoderWithDescriptor:p];
+        [e setRenderPipelineState:pipe_]; [e setFragmentTexture:t atIndex:0]; [e drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:3]; [e endEncoding];
+        [c presentDrawable:d]; [c commit]; shown++;
+    } });
+}
+static KrunResult info(void *u, uint32_t i, KrunDisplayInfoWriter w, KrunError *e) {
+    krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, 60); krun_display_info_writer_dpi(w, 220); krun_display_info_writer_destroy(w); return 0; }
+static KrunResult conf(void *u, uint32_t s, uint32_t w, uint32_t h, uint32_t f, KrunError *e) {
+    fprintf(stderr, "screen by copy, %ux%u format %u\n", w, h, f); free(cpu); cpu = calloc(w * h, 4);
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f == 1 || f == 2 ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
+    plain = [gpu newTextureWithDescriptor:d]; return 0; }
+static KrunResult off(void *u, uint32_t s, KrunError *e) { fprintf(stderr, "screen off\n"); return 0; }
+static KrunResult al(void *u, uint32_t s, uint32_t *r, KrunError *e) { *r = 0; return 0; }
+static KrunResult fb(void *u, uint32_t f, KrunBytesMut *r, KrunError *e) { r->data = cpu; r->len = plain.width * plain.height * 4; return 0; }
+static KrunResult pf(void *u, uint32_t s, uint32_t f, const KrunRect *r, KrunError *e) {
+    [plain replaceRegion:MTLRegionMake2D(0, 0, plain.width, plain.height) mipmapLevel:0 withBytes:cpu bytesPerRow:plain.width * 4]; put(plain); return 0; }
+static KrunResult imp(void *u, const int fd[4], KrunDmabufInfo i, uint32_t *r, KrunError *e) {
+    struct stat st; fstat(fd[0], &st); size_t n = st.st_size; void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd[0], 0); close(fd[0]);
+    if (p == MAP_FAILED) return KRUN_ERROR_DISPLAY_BACKEND_UNSPECIFIED_ERROR;
+    id<MTLBuffer> b = [gpu newBufferWithBytesNoCopy:p length:n options:MTLResourceStorageModeShared deallocator:^(void *q, NSUInteger l) { munmap(q, l); }];
+    MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:(i.fourcc & 0xff) == 'A' && (i.fourcc >> 8 & 0xff) == 'B' ? MTLPixelFormatRGBA8Unorm : MTLPixelFormatBGRA8Unorm width:i.width height:i.height mipmapped:NO];
+    d.storageMode = MTLStorageModeShared; d.usage = MTLTextureUsageShaderRead;
+    id<MTLTexture> t = [b newTextureWithDescriptor:d offset:i.planes[0].offset bytesPerRow:i.planes[0].stride];
+    fprintf(stderr, "picture %u: %ux%u %.4s row %u, %zu bytes, texture %s\n", next_id, i.width, i.height, (char *)&i.fourcc, i.planes[0].stride, n, t ? "ok" : "FAILED");
+    if (!t) return KRUN_ERROR_DISPLAY_BACKEND_UNSPECIFIED_ERROR;
+    *r = next_id++; shared[@(*r)] = t; return 0; }
+static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectForKey:@(i)]; return 0; }
+static id<MTLTexture> on;
+static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; return 0; }
+static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { put(on); return 0; }
+static KrunDisplayContextVtable ctx_v = KRUN_VTABLE(KrunDisplayContextVtable, .display_info = info, .configure_scanout_frame = conf, .disable_scanout = off, .alloc_frame = al, .frame_buffer = fb,
+    .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd);
+static uint32_t one(void *u) { return 1; }
+static uint64_t feat(void *u) { return 3; }
+static KrunDisplayContext mk(void *u, KrunError *e) { return krun_vtable_handle_new(KRUN_DISPLAY_CONTEXT_TYPE_TAG, &ctx_v, NULL); }
+static KrunDisplayBackendVtable back_v = KRUN_VTABLE(KrunDisplayBackendVtable, .max_displays = one, .features = feat, .create_context = mk);
+
+// --- keyboard and mouse
+typedef struct { int fd[2]; bool mouse; } In; static In kbd, mouse;
+static void ev(In *i, int type, int code, int value) { KrunInputEvent e = {type, code, value}; write(i->fd[1], &e, sizeof e); }
+static void syn(In *i) { ev(i, 0, 0, 0); }
+static KrunResult txt(KrunBytesMut b, uint8_t *r, const char *s) { size_t n = MIN(strlen(s), b.len); memcpy(b.data, s, n); *r = n; return 0; }
+static KrunResult nam(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { return txt(b, r, ((In *)u)->mouse ? "Gnomac mouse" : "Gnomac keyboard"); }
+static KrunResult ser(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { return txt(b, r, "gnomac"); }
+static KrunResult ids(void *u, KrunInputDeviceIds *i, KrunError *e) { *i = (KrunInputDeviceIds){6, 0x4852, ((In *)u)->mouse ? 2 : 1, 1}; return 0; }
+static KrunResult cap(void *u, uint8_t t, KrunBytesMut b, uint8_t *r, KrunError *e) {
+    int top = 0;
+#define BIT(n) do { int x = n; if (x / 8 < b.len) { b.data[x / 8] |= 1 << x % 8; top = MAX(top, x / 8 + 1); } } while (0)
+    memset(b.data, 0, b.len);
+    if (((In *)u)->mouse) { if (t == 1) for (int c = 0x110; c < 0x115; c++) BIT(c); if (t == 2) { BIT(6); BIT(8); BIT(11); BIT(12); } if (t == 3) { BIT(0); BIT(1); } }
+    else if (t == 1) for (int c = 1; c < 249; c++) BIT(c);
+    *r = top; return 0; }
+static KrunResult absi(void *u, uint8_t a, KrunInputAbsInfo *i, KrunError *e) { *i = (KrunInputAbsInfo){0, 32767, 0, 0, 0}; return 0; }
+static KrunResult prop(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { *r = 0; return 0; }
+static KrunEventRx note(void *u, KrunError *e) { return krun_event_rx_from_fd(((In *)u)->fd[0], 0, 0); }
+static KrunResult nex(void *u, bool *some, KrunInputEvent *r, KrunError *e) { *some = read(((In *)u)->fd[0], r, sizeof *r) == sizeof *r; return 0; }
+static KrunInputEventSourceVtable src_v = KRUN_VTABLE(KrunInputEventSourceVtable, .notification_event = note, .next_event = nex);
+static KrunInputEventSource src(void *u, KrunError *e) { return krun_vtable_handle_new(KRUN_INPUT_EVENT_SOURCE_TYPE_TAG, &src_v, u); }
+static KrunInputBackendVtable in_v = KRUN_VTABLE(KrunInputBackendVtable, .device_name = nam, .serial_number = ser, .device_ids = ids, .event_capabilities = cap, .abs_info = absi, .properties = prop, .create_event_source = src);
+static KrunInputDevice input(In *i, bool m) { i->mouse = m; pipe(i->fd); fcntl(i->fd[0], F_SETFL, O_NONBLOCK); fcntl(i->fd[1], F_SETFL, O_NONBLOCK); return krun_input_device_new(krun_vtable_handle_new(KRUN_INPUT_BACKEND_TYPE_TAG, &in_v, i)); }
+
+static const uint8_t keys[128] = { // Mac key code -> Linux key code
+    30, 31, 32, 33, 35, 34, 44, 45, 46, 47, 86, 48, 16, 17, 18, 19, 21, 20, 2, 3, 4, 5, 7, 6, 13, 10, 8, 12, 9, 11, 27, 24, 22, 26, 23, 25, 28, 38, 36, 40, 37, 39, 43, 51, 53, 49, 50, 52,
+    15, 57, 41, 14, 0, 1, 126, 125, 42, 58, 56, 29, 54, 100, 97, 0, 187, 83, 0, 55, 0, 78, 0, 69, 0, 0, 0, 98, 96, 0, 74, 188, 189, 117, 82, 79, 80, 81, 75, 76, 77, 71, 190, 72, 73, 0, 0, 0,
+    63, 64, 65, 61, 66, 67, 0, 87, 0, 183, 186, 184, 0, 68, 0, 88, 0, 185, 110, 102, 104, 111, 62, 107, 60, 109, 59, 105, 106, 108, 103, 0};
+
+@interface View : NSView @end
+@implementation View
+- (BOOL)acceptsFirstResponder { return YES; }
+- (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
+- (void)key:(NSEvent *)e down:(int)d { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (k) { ev(&kbd, 1, k, d); syn(&kbd); } }
+- (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self key:e down:1]; }
+- (void)keyUp:(NSEvent *)e { [self key:e down:0]; }
+- (BOOL)performKeyEquivalent:(NSEvent *)e { if (e.type == NSEventTypeKeyDown && !(e.modifierFlags & NSEventModifierFlagControl && e.modifierFlags & NSEventModifierFlagCommand)) { [self keyDown:e]; return YES; } return NO; }
+- (void)flagsChanged:(NSEvent *)e {
+    static const int bit[][2] = {{55, 8}, {54, 16}, {56, 2}, {60, 4}, {58, 32}, {61, 64}, {59, 1}, {62, 0x2000}};
+    for (int i = 0; i < 8; i++) if (e.keyCode == bit[i][0]) [self key:e down:(e.modifierFlags & bit[i][1]) != 0]; }
+- (void)move:(NSEvent *)e { NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; NSSize s = self.bounds.size;
+    ev(&mouse, 3, 0, MAX(0, MIN(32767, p.x / s.width * 32767))); ev(&mouse, 3, 1, MAX(0, MIN(32767, (1 - p.y / s.height) * 32767))); syn(&mouse); }
+- (void)mouseMoved:(NSEvent *)e { [self move:e]; }
+- (void)mouseDragged:(NSEvent *)e { [self move:e]; }
+- (void)rightMouseDragged:(NSEvent *)e { [self move:e]; }
+- (void)button:(int)b down:(int)d at:(NSEvent *)e { [self move:e]; ev(&mouse, 1, b, d); syn(&mouse); }
+- (void)mouseDown:(NSEvent *)e { [self button:0x110 down:1 at:e]; }
+- (void)mouseUp:(NSEvent *)e { [self button:0x110 down:0 at:e]; }
+- (void)rightMouseDown:(NSEvent *)e { [self button:0x111 down:1 at:e]; }
+- (void)rightMouseUp:(NSEvent *)e { [self button:0x111 down:0 at:e]; }
+- (void)scrollWheel:(NSEvent *)e { static double y, x; double k = e.hasPreciseScrollingDeltas ? 6 : 120;
+    y += e.scrollingDeltaY * k; x -= e.scrollingDeltaX * k; int a = y, b = x; y -= a; x -= b;
+    if (a) ev(&mouse, 2, 11, a); if (b) ev(&mouse, 2, 12, b); if (a || b) syn(&mouse); }
+- (void)updateTrackingAreas { for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a];
+    [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil]]; }
+@end
+
+static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
+static void machine(char **av) {
+    TRY(krun_init_log(2, getenv("DEBUG") ? KRUN_LOG_LEVEL_DEBUG : KRUN_LOG_LEVEL_WARN, KRUN_LOG_STYLE_AUTO, 0, &e));
+    KrunMmioDeviceManager m = krun_mmio_device_manager_new();
+    KrunConsoleBuilder cb = krun_console_device_builder(); int none[2]; pipe(none); int n = none[0], log = open(getenv("SERIAL") ?: "serial.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
+    TRY(krun_console_builder_add_default_console(cb, n, log, log, &e)); KrunConsoleDevice c; TRY(c = krun_console_builder_build(cb, &e)); krun_mmio_device_manager_add(m, c);
+    KrunBlockDevice b; TRY(b = krun_block_device_new(KRUN_STR("root"), KRUN_PATH(av[1]), KRUN_DISK_FORMAT_QCOW2, &e)); krun_mmio_device_manager_add(m, b);
+    KrunBlockDevice s; TRY(s = krun_block_device_new(KRUN_STR("seed"), KRUN_PATH(av[2]), KRUN_DISK_FORMAT_RAW, &e)); krun_block_device_set_read_only(s, true); krun_mmio_device_manager_add(m, s);
+    uint8_t mac[] = {0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}; KrunNetDevice net;
+    TRY(net = krun_net_device_new_unixgram_path(KRUN_STR("net0"), KRUN_PATH(av[3]), mac, 1 | 2 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14, KRUN_NET_FLAGS_VFKIT, &e)); krun_mmio_device_manager_add(m, net);
+    KrunRngDevice r; TRY(r = krun_rng_device_new(&e)); krun_mmio_device_manager_add(m, r);
+    if (has("gpu")) { KrunGpuDevice g; TRY(g = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &e)); krun_gpu_device_set_shm_size(g, 8ull << 30);
+    krun_gpu_device_set_display_backend(g, krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &back_v, NULL)); krun_mmio_device_manager_add(m, g); }
+    if (has("input")) { krun_mmio_device_manager_add(m, input(&kbd, false)); krun_mmio_device_manager_add(m, input(&mouse, true)); }
+    KrunPayload p; TRY(p = krun_payload_load_firmware(KRUN_PATH("/opt/homebrew/share/krunkit/KRUN_EFI.silent.fd"), KRUN_STR(""), &e));
+    KrunVmmBuilder v = krun_vmm_builder_new(); TRY(krun_vmm_builder_vcpus(v, getenv("CPUS") ? atoi(getenv("CPUS")) : 6, &e)); TRY(krun_vmm_builder_ram_mib(v, getenv("RAM") ? atoi(getenv("RAM")) : 8192, &e)); krun_vmm_builder_payload(v, p); krun_vmm_builder_devices(v, m);
+    TRY(krun_vmm_builder_add_serial_console(v, n, log, &e)); // the firmware waits for a serial port for ever
+    KrunVmm vm; TRY(vm = krun_vmm_builder_build(v, &e)); TRY(krun_vmm_run_and_exit(vm, &e));
+}
+
+int main(int ac, char **av) { @autoreleasepool {
+    if (ac < 6) { fprintf(stderr, "win DISK SEED NET-SOCKET WIDTH HEIGHT\n"); return 1; }
+    W = atoi(av[4]); H = atoi(av[5]);
+    gpu = MTLCreateSystemDefaultDevice(); queue = [gpu newCommandQueue]; shared = [NSMutableDictionary new]; draw = dispatch_queue_create("draw", DISPATCH_QUEUE_SERIAL);
+    NSError *err; id<MTLLibrary> l = [gpu newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal; struct V { float4 p [[position]]; float2 t; };\n"
+        "vertex V v(uint i [[vertex_id]]) { float2 q = float2(i << 1 & 2, i & 2); return {float4(q * float2(2, -2) + float2(-1, 1), 0, 1), q}; }\n"
+        "fragment float4 f(V i [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear); return float4(t.sample(s, i.t).rgb, 1); }" options:nil error:&err];
+    MTLRenderPipelineDescriptor *pd_ = [MTLRenderPipelineDescriptor new]; pd_.vertexFunction = [l newFunctionWithName:@"v"]; pd_.fragmentFunction = [l newFunctionWithName:@"f"]; pd_.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
+    pipe_ = [gpu newRenderPipelineStateWithDescriptor:pd_ error:&err]; if (!pipe_) { NSLog(@"%@", err); return 1; }
+    NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyRegular;
+    CGFloat k = NSScreen.mainScreen.backingScaleFactor; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
+    NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
+    w.title = @"Linux (libkrun)"; w.contentAspectRatio = rc.size; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
+    View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
+    view.layer = layer; view.wantsLayer = YES; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil];
+    [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown\n", f / 5., s / 5.); }];
+    [NSThread detachNewThreadWithBlock:^{ machine(av); }];
+    [app run];
+} }

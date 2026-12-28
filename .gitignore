@@ -1,0 +1,5 @@
+dep/
+vm/
+win
+*.log
+toy/share.dylib
