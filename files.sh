@@ -1,6 +1,6 @@
 #!/bin/bash
 # Needs a machine started with SHARE. A Mac folder in Linux (start with SHARE=that folder): both sides see each other's files, names, sizes, owners; and how fast.
-cd "$(dirname "$0")"; S=${1:?the shared folder}; mkdir -p "$S"; rm -rf "$S/fs-check"; mkdir "$S/fs-check"; cd "$S/fs-check"
+cd "$(dirname "$0")"; S=${1:?the shared folder}; case $S in /*) ;; *) echo "a full path, please"; exit 1;; esac; mkdir -p "$S"; rm -rf "$S/fs-check"; mkdir "$S/fs-check" && cd "$S/fs-check" || exit 1
 printf 'from the Mac\n' > 'già caffè.txt'; printf '#!/bin/sh\necho runs\n' > run.sh; chmod 755 run.sh; ln -s run.sh link
 K=$OLDPWD/ssh.sh
 $K 'sudo mkdir -p /mnt/mac; mountpoint -q /mnt/mac || sudo mount -t virtiofs -o nosuid,nodev mac /mnt/mac
