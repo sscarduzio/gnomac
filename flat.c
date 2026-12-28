@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // flat.c: flat-coloured triangles whose index buffers change between draws in every way GL has; prints a checksum per case.
 // flat.sh compares the Mac's GPU with Mesa's software renderer.
 #define GL_GLEXT_PROTOTYPES

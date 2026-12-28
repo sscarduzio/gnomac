@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // What the window shows while there is no desktop: our hills with the gnome, one line on what we are waiting for.
 // Linux's own text is there for debugging: View > Show Boot Messages, remembered.
 #import <AppKit/AppKit.h>
@@ -59,11 +60,13 @@ static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to 
     else if (last && now - last < 30) [self still];
     else { last = now; ssh(@"gnomac-quit", ^(bool ok) { if (!ok) [self still]; }); }
     return NSTerminateCancel; }
+- (void)licences:(id)s { [NSWorkspace.sharedWorkspace openURL:[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"licences"]]; }
 - (void)boot:(NSMenuItem *)i { NSUserDefaults *d = NSUserDefaults.standardUserDefaults; bool on = ![d boolForKey:PREF]; [d setBool:on forKey:PREF]; over.hidden = on; }
-- (BOOL)validateMenuItem:(NSMenuItem *)i { i.state = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; return YES; }
+- (BOOL)validateMenuItem:(NSMenuItem *)i { if (i.action == @selector(boot:)) i.state = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; return YES; }
 @end
 void splash_toggle(void) { static Menu *m; if (!m) m = [Menu new]; [m boot:nil]; }
 void splash_menu(void) { NSWindow.allowsAutomaticWindowTabbing = NO; static Menu *m; m = [Menu new]; NSMenu *bar = [NSMenu new], *app = [NSMenu new], *view = [[NSMenu alloc] initWithTitle:@"View"]; // no shortcuts: the keys are Linux's
+    [app addItemWithTitle:@"About Gnomac Next" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""]; [app addItemWithTitle:@"Licences" action:@selector(licences:) keyEquivalent:@""].target = m; [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@""]; [app addItem:NSMenuItem.separatorItem]; [app addItemWithTitle:@"Shut Down Linux and Quit" action:@selector(terminate:) keyEquivalent:@""]; NSApp.delegate = m;
     [view addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@""]; [view addItem:NSMenuItem.separatorItem];
     [view addItemWithTitle:@"Show Boot Messages" action:@selector(boot:) keyEquivalent:@""].target = m;

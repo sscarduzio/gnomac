@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // The Mac's and Linux's clipboards are one. Linux's half is Gnomac's guest/clip-sink.py, unchanged; its port is reached through ssh, so nothing listens on the Mac.
 // As in Gnomac: the Mac's clipboard is read only when it changed and our window is in front; secrets never leave; contents are never logged.
 #import <AppKit/AppKit.h>

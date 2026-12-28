@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Runs in KWin when the Mac window is closed: every window is asked to close, and Linux shuts down once none is left.
 // KDE's own log-out is not enough: it goes on 2 minutes after "Cancel" and the text is gone; and it takes 5 s longer.
 const left = () => workspace.windowList().filter(w => w.normalWindow && !w.skipTaskbar);

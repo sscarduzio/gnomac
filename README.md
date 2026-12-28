@@ -32,3 +32,7 @@ Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbSta
 Missing: HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
 
 `setup.sh` makes everything from a fresh clone: the libraries (`patches/*/BASE` names each repository and commit, the patches go on top, in `dep/`) and the Linux disk (`vm/`, Fedora 45 with KDE). `go.sh` builds what changed and starts it, `stop.sh` stops it.
+
+## Licence
+
+GNU GPL, version 2 or later ([LICENSE](LICENSE)), as Gnomac itself. The app also holds libkrun (Apache-2.0, changed: `patches/libkrun`), virglrenderer and Mesa's KosmicKrisp (MIT, changed: `patches/`), gvproxy, SPIRV-Tools and the Vulkan loader (Apache-2.0), libepoxy (MIT) and the EDK2 firmware (BSD-2-Clause-Patent). Because of the Apache-2.0 parts the app as a whole is passed on under GPL version 3, which "or later" allows. What is in `patches/` stays under each project's own licence. All texts are in `licences/` (made by `licences.sh`) and in the app's menu.

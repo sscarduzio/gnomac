@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
 // Loaded into KWin (LD_PRELOAD). The virtual screen says "shown" on a timer of its own, before macOS has let go of the
 // picture before; drawn into again at once it could tear. So that one goes back only HOLD ms after the next has come.
 // The clean fix is a fence on the flush in Linux's virtio-gpu driver, for host blobs too.
