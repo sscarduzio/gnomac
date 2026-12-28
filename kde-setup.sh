@@ -25,3 +25,5 @@ X
 sudo systemctl daemon-reload; sudo gpasswd -a t video >/dev/null; rpm -q kwin plasma-desktop firefox; df -h / | tail -1
 # KDE's splash helper (plasma_waitforname) ignores the request to stop, and shutting down waited 45 s for it
 sudo mkdir -p /etc/systemd/user.conf.d; printf '[Manager]\nDefaultTimeoutStopSec=3s\n' | sudo tee /etc/systemd/user.conf.d/gnomac.conf >/dev/null
+# the Mac window has a splash of its own
+printf '[KSplash]\nEngine=none\nTheme=None\n' > ~/.config/ksplashrc
