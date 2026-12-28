@@ -14,6 +14,7 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | A Mac folder in Linux | `SHARE=folder ./go.sh`, `files.sh` |
 | Camera and microphone path, with made-up data | `media/` |
 | The Mac's sleep: Linux carries on, its clock is set right | `clip.m`, `sleep.sh` |
+| Flat-shaded drawing, compared with Mesa's software renderer | Mesa patches, `flat.sh` |
 | Timers on time (0.1 ms) | libkrun patch, `timers.c` |
 
 Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbStack (5 pairs, backlight left out, 95 % interval):
