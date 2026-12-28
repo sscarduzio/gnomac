@@ -16,13 +16,13 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | The Mac's sleep: Linux carries on, its clock is set right | `clip.m`, `sleep.sh` |
 | Timers on time (0.1 ms) | libkrun patch, `timers.c` |
 
-Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbStack (6 pairs, backlight left out, 95 % interval):
+Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbStack (5 pairs, backlight left out, 95 % interval):
 
 | | OrbStack | Open base | Difference |
 |---|---|---|---|
-| Still screen | 6.4 W | 6.9 W | +0.5 ± 0.8 W, undecided |
-| Whole screen repainted at 60/s | 12.8 W | 14.2 W | +1.5 ± 0.5 W |
-| 4K60 VP9 in Firefox | 18.1 W | 14.9 W | -3.3 ± 1.0 W |
+| Still screen | 6.6 W | 7.0 W | +0.4 ± 0.7 W, undecided |
+| Whole screen repainted at 60/s | 12.8 W | 13.6 W | +0.8 ± 0.7 W |
+| 4K60 VP9 in Firefox | 18.2 W | 15.0 W | -3.2 ± 1.1 W |
 
 Missing: HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
 
