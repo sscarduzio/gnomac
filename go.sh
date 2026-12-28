@@ -8,6 +8,7 @@ if pgrep -f '^./win vm/' >/dev/null; then ./stop.sh || pkill -f '^./win vm/'; sl
 export GNOMAC_PASTEBOARD=${GNOMAC_PASTEBOARD-gnomac-krun-test} # tests leave the real clipboard alone; GNOMAC_PASTEBOARD= ./go.sh uses it
 nohup ./run.sh "$@" >/dev/null 2>&1 &
 for i in $(seq 30); do ./ssh.sh true && break; sleep 0.5; done
+./ssh.sh "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||')" # the Mac's time zone
 if [ -n "$WESTON" ]; then ./ssh.sh 'cat > desk.sh; bash desk.sh 2>&1' < desk.sh >/tmp/gk-desk.log; else ./ssh.sh 'sudo systemctl start desk'; for i in $(seq 40); do ./ssh.sh 'pgrep -x plasmashell >/dev/null' && break; sleep 0.5; done; sleep 4; fi
 sleep 2; sed '/by copy/d;/init_or/d' vm/win.log | tail -12 | cut -c1-180
 [ -n "$WESTON" ] || grep -q "^picture 1:" vm/win.log || echo "WARNING: Linux draws in software, not on the Mac's GPU"
