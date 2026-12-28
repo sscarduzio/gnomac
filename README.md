@@ -13,6 +13,7 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | Clipboard, text and pictures | `clip.m`, `clip.sh` |
 | A Mac folder in Linux | `SHARE=folder ./go.sh`, `files.sh` |
 | Camera and microphone path, with made-up data | `media/` |
+| The Mac's sleep: Linux carries on, its clock is set right | `clip.m`, `sleep.sh` |
 | Timers on time (0.1 ms) | libkrun patch, `timers.c` |
 
 Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbStack (6 pairs, backlight left out, 95 % interval):
@@ -23,7 +24,7 @@ Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbSta
 | Whole screen repainted at 60/s | 12.8 W | 14.2 W | +1.5 ± 0.5 W |
 | 4K60 VP9 in Firefox | 18.1 W | 14.9 W | -3.3 ± 1.0 W |
 
-Missing: sleep and wake, HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
+Missing: HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
 
 `patches/*/BASE` names each library's repository and commit; the patches go on top, in `dep/`. `go.sh` builds and starts.
 There is no script yet that makes the Linux disk (`vm/`, a Fedora 45 cloud image) or sets up `dep/` from scratch.

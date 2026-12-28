@@ -1,6 +1,7 @@
 // The Mac's and Linux's clipboards are one. Linux's half is Gnomac's guest/clip-sink.py, unchanged; its port is reached through ssh, so nothing listens on the Mac.
 // As in Gnomac: the Mac's clipboard is read only when it changed and our window is in front; secrets never leave; contents are never logged.
 #import <AppKit/AppKit.h>
+#import <QuartzCore/QuartzCore.h>
 #define MAX_CLIP (10u << 20) // as in clip-sink.py
 static NSPasteboard *board; static bool private_; static NSFileHandle *out; static dispatch_queue_t sending;
 static NSInteger now = -1, done = -1; static NSDate *at; // the pasteboard's change count, the one Linux needs nothing of, when `now` was noticed (nil: before we looked)
@@ -36,16 +37,19 @@ static void link_(void) {
     }
     dispatch_sync(dispatch_get_main_queue(), ^{ out = nil; }); [t terminate];
 }
-// The Mac slept and Linux's clock stood still meanwhile. ponytail: right within the 0.2 s ssh takes; Linux's own time service does the rest
-void woke(void) {
+// Linux's clock stands still while the Mac sleeps. macOS announces only a wake with the screen on, not one in the background, so look for the jump
+// between the time of day and the clock that stops. ponytail: right within the 0.2 s ssh takes; Linux's own time service does the rest
+static double gap;
+void woke(void) { gap -= 3600; } // tests
+static void clock_(void) {
+    double g = NSDate.date.timeIntervalSince1970 - CACurrentMediaTime(), was = gap; gap = g; if (!was || fabs(g - was) < 1) return;
     NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"ssh.sh"]; t.standardError = NSFileHandle.fileHandleWithNullDevice; t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
-    t.arguments = @[[NSString stringWithFormat:@"sudo date -s @%.3f", NSDate.date.timeIntervalSince1970 + 0.1]]; [t launchAndReturnError:nil];
+    t.arguments = @[[NSString stringWithFormat:@"sudo date -s @%.3f", NSDate.date.timeIntervalSince1970 + 0.1]]; if (![t launchAndReturnError:nil]) gap = was;
 }
 void clip_start(void) {
-    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *n) { woke(); }];
     signal(SIGPIPE, SIG_IGN); const char *p = getenv("GNOMAC_PASTEBOARD"); private_ = p && *p; board = private_ ? [NSPasteboard pasteboardWithName:@(p)] : NSPasteboard.generalPasteboard;
     sending = dispatch_queue_create("clip", DISPATCH_QUEUE_SERIAL); notice();
-    NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { tick(); }]; t.tolerance = 0.2;
+    NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { clock_(); tick(); }]; t.tolerance = 0.2;
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { tick(); }];
     [NSThread detachNewThreadWithBlock:^{ for (;;) { @autoreleasepool { link_(); } sleep(2); } }];
 }
