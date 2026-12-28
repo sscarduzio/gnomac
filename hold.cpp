@@ -29,3 +29,20 @@ extern "C" void shown(void *self, const void *data, KWin::GraphicsBuffer *b, voi
     }
     real(self, data, b, fence);
 }
+// Apps' pictures say "with transparency" (AR24) though a full-screen one has none; the virtual screen lists only XR24, the same bytes without.
+// So KWin drew each full-screen app's picture once more instead of passing it on. The clean fix: AR24 in virtio-gpu's virtio_gpu_formats[].
+enum : uint32_t { XR24 = 0x34325258, AR24 = 0x34325241, BIGGEST_POINTER = 512 }; // the mouse pointer's own plane does want AR24
+constexpr uint64_t ROWS = 0, UNKNOWN = 0x00ffffffffffffff; // plain rows, which is what this screen means by a layout it doesn't name
+namespace KWin {
+class FormatModifierMap { public: bool containsFormat(uint32_t format, uint64_t layout) const; };
+bool FormatModifierMap::containsFormat(uint32_t format, uint64_t layout) const
+{
+    static const auto real = reinterpret_cast<bool (*)(const FormatModifierMap *, uint32_t, uint64_t)>(dlsym(RTLD_NEXT, "_ZNK4KWin17FormatModifierMap14containsFormatEjm"));
+    return real(this, format, layout) || (layout == ROWS && (format == AR24 || format == XR24) && real(this, XR24, UNKNOWN));
+}
+}
+extern "C" int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, const uint32_t bo[4], const uint32_t pitch[4], const uint32_t offset[4], uint32_t *id, uint32_t flags)
+{
+    static const auto real = reinterpret_cast<decltype(&drmModeAddFB2)>(dlsym(RTLD_NEXT, __func__));
+    return real(fd, w, h, format == AR24 && w > BIGGEST_POINTER ? XR24 : format, bo, pitch, offset, id, flags);
+}
