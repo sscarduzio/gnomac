@@ -1,0 +1,95 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 13:42:47 +0100
+Subject: [PATCH] kk: let GL's images be compressed
+
+Two flags kept every image zink makes from Apple's lossless compression: the attachment feedback loop usage it adds
+wherever the extension exists, and pixel format views for what are only sRGB twins.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/kosmickrisp/vulkan/kk_image.c           | 28 +++++++++++++++++++++
+ src/kosmickrisp/vulkan/kk_physical_device.c |  8 +++---
+ 2 files changed, 32 insertions(+), 4 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index 1df92d9..9de0700 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -567,6 +567,25 @@ kk_GetPhysicalDeviceSparseImageFormatProperties2(
+    return;
+ }
+ 
++static bool
++kk_only_srgb_views(const VkImageCreateInfo *info)
++{
++   const VkImageFormatListCreateInfo *views =
++      vk_find_struct_const(info->pNext, IMAGE_FORMAT_LIST_CREATE_INFO);
++   if (!views || !views->viewFormatCount ||
++       vk_format_get_plane_count(info->format) != 1)
++      return false;
++
++   const enum pipe_format own =
++      util_format_linear(vk_format_to_pipe_format(info->format));
++   for (uint32_t i = 0; i < views->viewFormatCount; i++) {
++      if (util_format_linear(
++             vk_format_to_pipe_format(views->pViewFormats[i])) != own)
++         return false;
++   }
++   return true;
++}
++
+ static VkResult
+ kk_image_init(struct kk_device *dev, struct kk_image *image,
+               const VkImageCreateInfo *pCreateInfo)
+@@ -596,6 +615,14 @@ kk_image_init(struct kk_device *dev, struct kk_image *image,
+    image->disjoint = image->plane_count > 1 &&
+                      (pCreateInfo->flags & VK_IMAGE_CREATE_DISJOINT_BIT);
+ 
++   /* The layout, its size included, depends on whether the image may be viewed
++    * in other formats: before Apple8, such a texture is never compressed. Metal
++    * does not count a format's sRGB twin, and that is all GL ever declares.
++    */
++   const VkImageCreateFlags create_flags = image->vk.create_flags;
++   if (kk_only_srgb_views(pCreateInfo))
++      image->vk.create_flags &= ~VK_IMAGE_CREATE_MUTABLE_FORMAT_BIT;
++
+    const struct vk_format_ycbcr_info *ycbcr_info =
+       vk_format_get_ycbcr_info(pCreateInfo->format);
+    for (uint8_t plane = 0; plane < image->plane_count; plane++) {
+@@ -609,6 +636,7 @@ kk_image_init(struct kk_device *dev, struct kk_image *image,
+                            width_scale, height_scale,
+                            &image->planes[plane].layout);
+    }
++   image->vk.create_flags = create_flags;
+ 
+    /* Memory from elsewhere comes with its own row length. We don't have the
+     * extension, but Venus' emulation of it passes the struct on.
+diff --git a/src/kosmickrisp/vulkan/kk_physical_device.c b/src/kosmickrisp/vulkan/kk_physical_device.c
+index a6e4a1c..9bdede7 100644
+--- a/src/kosmickrisp/vulkan/kk_physical_device.c
++++ b/src/kosmickrisp/vulkan/kk_physical_device.c
+@@ -168,8 +168,8 @@ kk_get_device_extensions(const struct kk_instance *instance,
+       .KHR_unified_image_layouts = true,
+       .KHR_workgroup_memory_explicit_layout = true,
+ 
+-      .EXT_attachment_feedback_loop_layout = true,
+-      .EXT_attachment_feedback_loop_dynamic_state = true,
++      .EXT_attachment_feedback_loop_layout = false,
++      .EXT_attachment_feedback_loop_dynamic_state = false,
+       .EXT_blend_operation_advanced = true,
+       .EXT_border_color_swizzle = KK_EXPERIMENTAL(CUSTOM_BORDER),
+       .EXT_calibrated_timestamps = true,
+@@ -431,10 +431,10 @@ kk_get_device_features(
+       .formatA4B4G4R4 = true,
+ 
+       /* VK_EXT_attachment_feedback_loop_layout */
+-      .attachmentFeedbackLoopLayout = true,
++      .attachmentFeedbackLoopLayout = false,
+ 
+       /* VK_EXT_attachment_feedback_loop_dynamic_state */
+-      .attachmentFeedbackLoopDynamicState = true,
++      .attachmentFeedbackLoopDynamicState = false,
+ 
+       /* VK_EXT_blend_operation_advanced */
+       .advancedBlendCoherentOperations = true,
