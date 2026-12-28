@@ -7,11 +7,11 @@ int main(int c, char **v) { @autoreleasepool { NSPasteboard *b = [NSPasteboard p
     [b clearContents]; if (c > 3) [b setString:@"" forType:@(v[3])]; [b setData:[i readDataToEndOfFile] forType:t]; } }
 M
 S=public.utf8-plain-text; bad=0; L="export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1;"
-is() { cmp -s $T/a $T/b && echo "$1: ok" || { echo "$1: WRONG ($(wc -c <$T/a) and $(wc -c <$T/b) bytes)"; bad=1; }; }
+is() { [ -s $T/a ] && cmp -s $T/a $T/b && echo "$1: ok" || { echo "$1: WRONG ($(wc -c <$T/a) and $(wc -c <$T/b) bytes)"; bad=1; }; }
 printf 'Grüße, 안녕 🎄 %s\nline 2' $RANDOM > $T/a; vm/pb s $S < $T/a; sleep 1.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "text to Linux"
 printf 'Olé 日本 %s' $RANDOM > $T/a; ./ssh.sh "$L wl-copy >/dev/null 2>&1" < $T/a; sleep 1; vm/pb g $S > $T/b; is "text to the Mac"
 vm/pb s $S org.nspasteboard.ConcealedType <<< secret; sleep 1.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "a password stays on the Mac"
 head -c 5000000 /dev/urandom | base64 | head -c 5000000 > $T/a; vm/pb s $S < $T/a; sleep 2.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "5 MB of text"
-screencapture -x -R0,0,300,200 $T/a; vm/pb s public.png < $T/a; sleep 1.5; ./ssh.sh "$L wl-paste -n -t image/png" > $T/b; is "picture to Linux"
+sips -s format png -Z 300 "$(ls /System/Library/CoreServices/CoreTypes.bundle/Contents/Resources/*.icns | head -1)" --out $T/a >/dev/null; vm/pb s public.png < $T/a; sleep 1.5; ./ssh.sh "$L wl-paste -n -t image/png" > $T/b; is "picture to Linux"
 echo x | vm/pb s $S; sleep 1.2; ./ssh.sh "$L wl-copy -t image/png >/dev/null 2>&1" < $T/a; sleep 1; vm/pb g public.png > $T/b; is "picture to the Mac"
 exit $bad
