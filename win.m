@@ -160,7 +160,7 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "size W H", "full" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "size W H", "full", "shot" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -171,6 +171,9 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
             if ([cmd isEqual:@"size"]) [w setContentSize:NSMakeSize(a, b)];
             if ([cmd isEqual:@"wake"]) woke();
+            if ([cmd isEqual:@"shot"] && direct.contents) { IOSurfaceRef f = (__bridge IOSurfaceRef)direct.contents; int x = (int)IOSurfaceGetWidth(f), y = (int)IOSurfaceGetHeight(f); // vm/shot.png, also while the Mac is locked
+                CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGContextRef g = CGBitmapContextCreate(IOSurfaceGetBaseAddress(f), x, y, 8, IOSurfaceGetBytesPerRow(f), rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
+                CGImageRef i = CGBitmapContextCreateImage(g); [[[[NSBitmapImageRep alloc] initWithCGImage:i] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"vm/shot.png" atomically:YES]; CGImageRelease(i); CGContextRelease(g); CGColorSpaceRelease(rgb); }
             if ([cmd isEqual:@"full"]) [w toggleFullScreen:nil];
             if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
             if ([cmd isEqual:@"key"]) for (int d = 1; d >= 0; d--)
