@@ -1,0 +1,3 @@
+const l=await (await fetch('http://127.0.0.1:9346/json')).json(); const w=new WebSocket(l.find(x=>x.type=='page').webSocketDebuggerUrl); await new Promise(r=>w.onopen=r);
+const q=()=>new Promise(r=>{w.onmessage=m=>r(JSON.parse(JSON.parse(m.data).result.result.value)); w.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{expression:"(q=>JSON.stringify([performance.now(),q.totalVideoFrames,q.droppedVideoFrames,v.videoWidth]))(v.getVideoPlaybackQuality())"}}))});
+const a=await q(); await new Promise(r=>setTimeout(r,8000)); const b=await q(), s=(b[0]-a[0])/1000; console.log(process.argv[2],b[3],'wide: video/s',((b[1]-a[1])/s).toFixed(1),'dropped/s',((b[2]-a[2])/s).toFixed(1)); process.exit()
