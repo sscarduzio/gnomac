@@ -17,7 +17,7 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | Flat-shaded drawing, compared with Mesa's software renderer | Mesa patches, `flat.sh` |
 | Timers on time (0.1 ms) | libkrun patch, `timers.c` |
 
-`app-bundle.sh` makes `Gnomac Next.app` in this folder: double-click it and KDE is there in about 11 seconds. It uses this folder's `vm/` and `dep/`, so it only works on the Mac that built it.
+`app-bundle.sh` makes `Gnomac Next.app` in this folder: double-click it and KDE is there in about 11 seconds. Everything it runs is inside (38 MB); the Linux disk is not: it looks for `vm/` in `~/Library/Application Support/Gnomac Next/` (a copy of this folder's will do) and says so when there is none. `app-check.sh` starts it without access to Homebrew or this folder. It needs the macOS version it was built on, or newer.
 
 While there is no desktop the window shows a splash (`splash.m`) with what we are waiting for. View > Show Boot Messages shows Linux's own text instead, and is remembered. Closing the window shuts Linux down first; programs there ask about unsaved work.
 

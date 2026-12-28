@@ -11,7 +11,7 @@ static Splash *over; static _Atomic bool up; static int asked; // up: the window
 
 @implementation Splash
 - (instancetype)initWithFrame:(NSRect)r { self = [super initWithFrame:r]; self.wantsLayer = YES; self.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable; self.layer.backgroundColor = NSColor.blackColor.CGColor;
-    NSImage *i = [[NSImage alloc] initWithContentsOfFile:@"art/hills.svg"]; i.size = NSMakeSize(1920, 1200); // run.sh starts us in our folder
+    NSImage *i = [[NSImage alloc] initWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"art/hills" ofType:@"svg"]]; i.size = NSMakeSize(1920, 1200); // without an app around win, the "bundle" is the folder win is in
     hills = [CALayer layer]; hills.contents = [i layerContentsForContentsScale:2]; hills.contentsGravity = kCAGravityResizeAspectFill; hills.masksToBounds = YES;
     line = [CATextLayer layer]; line.font = (__bridge CFTypeRef)[NSFont systemFontOfSize:17 weight:NSFontWeightMedium]; line.fontSize = 17; line.alignmentMode = kCAAlignmentCenter; line.contentsScale = 2; line.foregroundColor = NSColor.whiteColor.CGColor;
     [self.layer addSublayer:hills]; [self.layer addSublayer:line];
@@ -43,7 +43,7 @@ bool splash_desktop(const void *p, size_t row, int w, int h) { int lit = 0;
 
 // Quit, or closing the window: Linux's programs are asked to close (quit.js), they ask about unsaved work, and then Linux shuts down; that ends us (krun_vmm_run_and_exit).
 // The Mac's own log-out is refused meanwhile: the questions have to be answered first.
-static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = [NSTask new]; t.launchPath = @"./ssh.sh"; t.arguments = @[cmd];
+static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = [NSTask new]; t.launchPath = [NSBundle.mainBundle pathForResource:@"ssh" ofType:@"sh"]; t.arguments = @[cmd];
     t.terminationHandler = ^(NSTask *x) { bool ok = x.terminationStatus == 0; dispatch_async(dispatch_get_main_queue(), ^{ then(ok); }); }; [t launch]; }
 static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to reach it, then 60 s for it to finish
     ssh(@"sudo poweroff", ^(bool ok) { if (!ok && CACurrentMediaTime() < end) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ force(end); }); return; }

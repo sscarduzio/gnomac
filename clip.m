@@ -21,7 +21,7 @@ static void tick(void) {
 static NSData *take(NSFileHandle *h, NSUInteger n) { NSMutableData *d = [NSMutableData new];
     while (d.length < n) { NSData *x = [h readDataUpToLength:n - d.length error:nil]; if (!x.length) return nil; [d appendData:x]; } return d; }
 static void link_(void) {
-    NSTask *t = [NSTask new]; NSPipe *i = [NSPipe pipe], *o = [NSPipe pipe]; t.executableURL = [NSURL fileURLWithPath:@"ssh.sh"]; t.standardInput = i; t.standardOutput = o; t.standardError = NSFileHandle.fileHandleWithNullDevice;
+    NSTask *t = [NSTask new]; NSPipe *i = [NSPipe pipe], *o = [NSPipe pipe]; t.executableURL = [NSBundle.mainBundle URLForResource:@"ssh" withExtension:@"sh"]; t.standardInput = i; t.standardOutput = o; t.standardError = NSFileHandle.fileHandleWithNullDevice;
     t.arguments = @[@"exec 3<>/dev/tcp/127.0.0.1/5603 && echo $(cat ~/.config/gnomac/bridge.token) >&3 && { cat <&0 >&3 & cat <&3; kill $!; }"];
     if (![t launchAndReturnError:nil]) return;
     NSFileHandle *r = o.fileHandleForReading, *w = i.fileHandleForWriting; NSData *h = take(r, 3);
@@ -43,7 +43,7 @@ static double gap;
 void woke(void) { gap -= 3600; } // tests
 static void clock_(void) {
     double g = NSDate.date.timeIntervalSince1970 - CACurrentMediaTime(), was = gap; gap = g; if (!was || fabs(g - was) < 1) return;
-    NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"ssh.sh"]; t.standardError = NSFileHandle.fileHandleWithNullDevice; t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    NSTask *t = [NSTask new]; t.executableURL = [NSBundle.mainBundle URLForResource:@"ssh" withExtension:@"sh"]; t.standardError = NSFileHandle.fileHandleWithNullDevice; t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
     t.arguments = @[[NSString stringWithFormat:@"sudo date -s @%.3f", NSDate.date.timeIntervalSince1970 + 0.1]]; if (![t launchAndReturnError:nil]) gap = was;
 }
 void clip_start(void) {

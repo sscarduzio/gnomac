@@ -205,13 +205,14 @@ static void machine(char **av) {
     if (has("gpu")) { KrunGpuDevice g; TRY(g = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &e)); krun_gpu_device_set_shm_size(g, 8ull << 30);
     krun_gpu_device_set_display_backend(g, krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &back_v, NULL)); krun_mmio_device_manager_add(m, g); }
     if (has("input")) { krun_mmio_device_manager_add(m, input(&kbd, false)); krun_mmio_device_manager_add(m, input(&mouse, true)); }
-    KrunPayload p; TRY(p = krun_payload_load_firmware(KRUN_PATH("/opt/homebrew/share/krunkit/KRUN_EFI.silent.fd"), KRUN_STR(""), &e));
+    KrunPayload p; TRY(p = krun_payload_load_firmware(KRUN_PATH(getenv("EFI") ?: "/opt/homebrew/share/krunkit/KRUN_EFI.silent.fd"), KRUN_STR(""), &e));
     KrunVmmBuilder v = krun_vmm_builder_new(); TRY(krun_vmm_builder_vcpus(v, getenv("CPUS") ? atoi(getenv("CPUS")) : 6, &e)); TRY(krun_vmm_builder_ram_mib(v, getenv("RAM") ? atoi(getenv("RAM")) : 8192, &e)); krun_vmm_builder_payload(v, p); krun_vmm_builder_devices(v, m);
     TRY(krun_vmm_builder_add_serial_console(v, n, log, &e)); // the firmware waits for a serial port for ever
     KrunVmm vm; TRY(vm = krun_vmm_builder_build(v, &e)); TRY(krun_vmm_run_and_exit(vm, &e));
 }
 
 int main(int ac, char **av) { @autoreleasepool {
+    if (ac < 2) execl([NSBundle.mainBundle.resourcePath stringByAppendingString:@"/start.sh"].fileSystemRepresentation, "start.sh", NULL); // double-clicked: comes back here with arguments
     if (ac < 6) { fprintf(stderr, "win DISK SEED NET-SOCKET WIDTH HEIGHT\n"); return 1; }
     W = atoi(av[4]); H = atoi(av[5]);
     gpu = MTLCreateSystemDefaultDevice(); queue = [gpu newCommandQueue]; shared = [NSMutableDictionary new]; surfaces = [NSMutableDictionary new]; draw = dispatch_queue_create("draw", DISPATCH_QUEUE_SERIAL);
