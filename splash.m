@@ -41,15 +41,24 @@ bool splash_desktop(const void *p, size_t row, int w, int h) { int lit = 0;
     for (int i = 0; i < 64; i++) { const uint8_t *q = (const uint8_t *)p + row * (h * (2 * (i / 8) + 1) / 16) + 4 * (w * (2 * (i % 8) + 1) / 16); lit += q[0] + q[1] + q[2] > 24; }
     return lit >= 40; }
 
-// Quit, or closing the window: Linux shuts down, and that ends us (krun_vmm_run_and_exit). A Mac logging out waits for it.
+// Quit, or closing the window: Linux's programs are asked to close (quit.js), they ask about unsaved work, and then Linux shuts down; that ends us (krun_vmm_run_and_exit).
+// The Mac's own log-out is refused meanwhile: the questions have to be answered first.
+static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = [NSTask new]; t.launchPath = @"./ssh.sh"; t.arguments = @[cmd];
+    t.terminationHandler = ^(NSTask *x) { bool ok = x.terminationStatus == 0; dispatch_async(dispatch_get_main_queue(), ^{ then(ok); }); }; [t launch]; }
+static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to reach it, then 60 s for it to finish
+    ssh(@"sudo poweroff", ^(bool ok) { if (!ok && CACurrentMediaTime() < end) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ force(end); }); return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ok ? 60 * NSEC_PER_SEC : 0), dispatch_get_main_queue(), ^{ fprintf(stderr, "Linux did not %s, closing anyway\n", ok ? "finish" : "answer"); exit(1); }); }); }
 @interface Menu : NSObject <NSApplicationDelegate> @end
 @implementation Menu
-- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a { static bool going; if (going) return NSTerminateLater; going = true;
-    splash_show("Closing your desktop"); say(@"Closing your desktop");
-    [NSThread detachNewThreadWithBlock:^{ bool told = false; // Linux may still be starting: 15 s to reach it, then 60 s for it to finish
-        for (CFTimeInterval end = CACurrentMediaTime() + 15; !told && CACurrentMediaTime() < end;) { NSTask *t = [NSTask new]; t.launchPath = @"./ssh.sh"; t.arguments = @[@"sudo poweroff"]; [t launch]; [t waitUntilExit]; told = t.terminationStatus == 0; if (!told) sleep(1); }
-        if (told) sleep(60); fprintf(stderr, "Linux did not %s, closing anyway\n", told ? "finish" : "answer"); exit(1); }];
-    return NSTerminateLater; }
+- (void)force { static bool going; if (going) return; going = true; splash_show("Closing your desktop"); say(@"Closing your desktop"); force(CACurrentMediaTime() + 15); }
+- (void)still { NSWindow *w = NSApp.windows.firstObject; if (w.attachedSheet) return; NSAlert *a = [NSAlert new]; a.messageText = @"Linux is still open"; a.informativeText = @"A program there may be asking about unsaved work. Shutting down now loses it.";
+    [a addButtonWithTitle:@"Go Back"]; [a addButtonWithTitle:@"Shut Down Anyway"].hasDestructiveAction = YES;
+    [a beginSheetModalForWindow:w completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) [self force]; }]; }
+- (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a { static CFTimeInterval last; CFTimeInterval now = CACurrentMediaTime();
+    if (up) [self force]; // no desktop, nothing to save
+    else if (last && now - last < 30) [self still];
+    else { last = now; ssh(@"gnomac-quit", ^(bool ok) { if (!ok) [self still]; }); }
+    return NSTerminateCancel; }
 - (void)boot:(NSMenuItem *)i { NSUserDefaults *d = NSUserDefaults.standardUserDefaults; bool on = ![d boolForKey:PREF]; [d setBool:on forKey:PREF]; over.hidden = on; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i { i.state = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; return YES; }
 @end

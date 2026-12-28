@@ -3,7 +3,7 @@ set -e
 # sound: the cloud kernel comes without it
 sudo dnf install -yq kernel-modules-$(uname -r) pipewire-pulseaudio wl-clipboard
 # mesa-vulkan-drivers: without it everything still starts, but is drawn in software. The last line is for the tests
-sudo dnf install -yq --setopt=install_weak_deps=False plasma-desktop plasma-workspace plasma-workspace-wallpapers kwin-wayland konsole dolphin plasma-breeze breeze-icon-theme breeze-cursor-theme xorg-x11-server-Xwayland \
+sudo dnf install -yq --setopt=install_weak_deps=False plasma-desktop plasma-workspace plasma-workspace-wallpapers kwin-wayland konsole dolphin kwrite plasma-breeze breeze-icon-theme breeze-cursor-theme xorg-x11-server-Xwayland \
     mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-loader ffmpeg-free firefox google-noto-sans-vf-fonts dejavu-sans-mono-fonts pipewire wireplumber kscreen kde-cli-tools \
     pulseaudio-utils egl-utils libva-utils vulkan-tools >/tmp/dnf.log 2>&1 || { tail -20 /tmp/dnf.log; exit 1; }
 # the versions are claimed: only transform feedback is missing (KosmicKrisp has none), and without them Firefox paints in software
