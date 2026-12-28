@@ -10,3 +10,4 @@ nohup ./run.sh "$@" >/dev/null 2>&1 &
 for i in $(seq 30); do ./ssh.sh true && break; sleep 0.5; done
 if [ -n "$WESTON" ]; then ./ssh.sh 'cat > desk.sh; bash desk.sh 2>&1' < desk.sh >/tmp/gk-desk.log; else ./ssh.sh 'sudo systemctl start desk'; for i in $(seq 40); do ./ssh.sh 'pgrep -x plasmashell >/dev/null' && break; sleep 0.5; done; sleep 4; fi
 sleep 2; sed '/by copy/d;/init_or/d' vm/win.log | tail -12 | cut -c1-180
+[ -n "$WESTON" ] || grep -q "^picture 1:" vm/win.log || echo "WARNING: Linux draws in software, not on the Mac's GPU"
