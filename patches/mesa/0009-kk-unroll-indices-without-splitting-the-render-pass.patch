@@ -1,0 +1,293 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 17:03:11 +0100
+Subject: [PATCH] kk: unroll indices without splitting the render pass
+
+Flat shading with the last vertex provoking, OpenGL's default, needs the
+indices rewritten by a compute job.  That ended the render pass and
+started it again for every such draw: three passes over the whole
+picture instead of one for a canvas in Firefox.
+
+Record the job in a command buffer that runs right before this one,
+unless this one may have written the index buffer itself.
+
+Also make draws wait for the copies before them: zink leaves out the
+barrier after copying to an index buffer that stays bound.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/kosmickrisp/vulkan/kk_cmd_buffer.c | 80 ++++++++++++++++++++++++++
+ src/kosmickrisp/vulkan/kk_cmd_buffer.h | 10 ++++
+ src/kosmickrisp/vulkan/kk_cmd_draw.c   | 45 ++++++++++++++-
+ src/kosmickrisp/vulkan/kk_event.c      |  1 +
+ src/kosmickrisp/vulkan/kk_queue.c      |  5 +-
+ 5 files changed, 138 insertions(+), 3 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index ed10963..a4acfac 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -101,6 +101,16 @@ end_recording(struct kk_cmd_buffer *cmd)
+    mtl_end_command_buffer(cmd->metal.cmd_buf);
+    kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd), cmd->metal.allocator);
+    cmd->metal.allocator = NULL;
++
++   if (cmd->metal.early) {
++      mtl_end_encoding(cmd->metal.early);
++      mtl_release(cmd->metal.early);
++      cmd->metal.early = NULL;
++      mtl_end_command_buffer(cmd->metal.early_cmd_buf);
++      kk_cmd_pool_return_allocator(kk_cmd_buffer_pool(cmd),
++                                   cmd->metal.early_allocator);
++      cmd->metal.early_allocator = NULL;
++   }
+ }
+ 
+ static void
+@@ -118,6 +128,9 @@ kk_destroy_cmd_buffer(struct vk_command_buffer *vk_cmd_buffer)
+    if (cmd->metal.cmd_buf)
+       kk_cmd_pool_return_cmd_buf(pool, cmd->metal.cmd_buf);
+    cmd->metal.cmd_buf = NULL;
++   if (cmd->metal.early_cmd_buf)
++      kk_cmd_pool_return_cmd_buf(pool, cmd->metal.early_cmd_buf);
++   cmd->metal.early_cmd_buf = NULL;
+ 
+    mtl_release(cmd->argument_table);
+ 
+@@ -202,6 +215,8 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+ 
+    memset(&cmd->state, 0, sizeof(cmd->state));
+    cmd->uses_heap = false;
++   cmd->metal.has_early = false;
++   cmd->index_written = false;
+ 
+    cmd->barrier.pending.after = 0u;
+    cmd->barrier.pending.before = 0u;
+@@ -330,6 +345,13 @@ cs_start_render(struct kk_cmd_buffer *cmd)
+    uint32_t view_mask = state->render.view_mask;
+    assert(state->render_pass_descriptor);
+ 
++   /* The draws wait for the copies right before them, asked or not: zink leaves
++    * out the barrier after copying to an index buffer that stays bound. */
++   if (cmd->metal.compute) {
++      cmd->barrier.pending.after |= MTL_STAGE_DISPATCH | MTL_STAGE_BLIT;
++      cmd->barrier.pending.before |= MTL_STAGE_VERTEX;
++   }
++
+    /* Ensure no other active encoder, aka compute */
+    cs_end(cmd);
+ 
+@@ -395,6 +417,7 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+    }
+ 
+    if (cmd->metal.compute == NULL) {
++      cmd->index_written = true;
+       cmd->metal.compute = mtl_new_compute_command_encoder(cmd->metal.cmd_buf);
+       mtl_compute_set_argument_table(cmd->metal.compute, cmd->argument_table);
+       kk_encoder_update_debug(cmd, cmd->metal.compute);
+@@ -413,6 +436,37 @@ cs_get_compute(struct kk_cmd_buffer *cmd)
+    return cmd->metal.compute;
+ }
+ 
++/* The encoder of a command buffer that runs right before this one, or NULL */
++mtl_compute_encoder *
++cs_get_early(struct kk_cmd_buffer *cmd)
++{
++   struct kk_cmd_pool *pool = kk_cmd_buffer_pool(cmd);
++
++   if (cmd->metal.early)
++      return cmd->metal.early;
++
++   if (!cmd->metal.early_cmd_buf)
++      cmd->metal.early_cmd_buf = kk_cmd_pool_get_cmd_buf(pool);
++   if (!cmd->metal.early_cmd_buf)
++      return NULL;
++
++   cmd->metal.early_allocator = kk_cmd_pool_get_allocator(pool);
++   if (!cmd->metal.early_allocator)
++      return NULL;
++
++   mtl_begin_command_buffer(cmd->metal.early_cmd_buf,
++                            cmd->metal.early_allocator);
++   cmd->metal.early = mtl_new_compute_command_encoder(cmd->metal.early_cmd_buf);
++   mtl_compute_set_argument_table(cmd->metal.early, cmd->argument_table);
++   /* What earlier command buffers wrote */
++   mtl_barrier_after_queue_stages(cmd->metal.early, MTL_STAGE_ALL,
++                                  MTL_STAGE_DISPATCH,
++                                  MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++   cmd->metal.has_early = true;
++
++   return cmd->metal.early;
++}
++
+ static void
+ end_encoder(struct kk_cmd_buffer *cmd, mtl_command_encoder *encoder)
+ {
+@@ -656,6 +710,31 @@ kk_barrier_requires_encoder_split(struct kk_cmd_buffer *cmd,
+           (dst & VK_ACCESS_2_INPUT_ATTACHMENT_READ_BIT);
+ }
+ 
++/* Shaders of a render pass may have written an index buffer. Compute and copy
++ * work is tracked by itself: zink leaves out the barrier after copying to an
++ * index buffer that stays bound. */
++static bool
++kk_barrier_exposes_index_writes(const VkDependencyInfo *dep)
++{
++   const VkAccessFlags2 write_access = VK_ACCESS_2_SHADER_WRITE_BIT |
++                                       VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT |
++                                       VK_ACCESS_2_MEMORY_WRITE_BIT;
++   const VkAccessFlags2 read_access =
++      VK_ACCESS_2_INDEX_READ_BIT | VK_ACCESS_2_MEMORY_READ_BIT;
++
++   VkAccessFlags2 src = 0, dst = 0;
++   for (uint32_t i = 0; i < dep->memoryBarrierCount; i++) {
++      src |= dep->pMemoryBarriers[i].srcAccessMask;
++      dst |= dep->pMemoryBarriers[i].dstAccessMask;
++   }
++   for (uint32_t i = 0; i < dep->bufferMemoryBarrierCount; i++) {
++      src |= dep->pBufferMemoryBarriers[i].srcAccessMask;
++      dst |= dep->pBufferMemoryBarriers[i].dstAccessMask;
++   }
++
++   return (src & write_access) && (dst & read_access);
++}
++
+ VKAPI_ATTR void VKAPI_CALL
+ kk_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+                        const VkDependencyInfo *pDependencyInfo)
+@@ -667,6 +746,7 @@ kk_CmdPipelineBarrier2(VkCommandBuffer commandBuffer,
+    enum mtl_stages before_stages = 0u;
+    vk_dependency_info_to_mtl(pDependencyInfo, &after_stages, &before_stages,
+                              dev->vk.enabled_features.conditionalRendering);
++   cmd->index_written |= kk_barrier_exposes_index_writes(pDependencyInfo);
+ 
+    enum mtl_stages enabled_stages = kk_enabled_stages(dev);
+    after_stages &= enabled_stages;
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 514ed85..7b1c3e9 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -242,7 +242,16 @@ struct kk_cmd_buffer {
+       mtl_command_buffer *cmd_buf;
+       mtl_render_encoder *render;
+       mtl_compute_encoder *compute;
++
++      /* Compute work that draws need, moved ahead of cmd_buf so that it does
++       * not split a render pass. See kk_unroll_geometry_early. */
++      mtl_command_allocator *early_allocator;
++      mtl_command_buffer *early_cmd_buf;
++      mtl_compute_encoder *early;
++      bool has_early;
+    } metal;
++   /* May an index buffer have been written in cmd_buf? */
++   bool index_written;
+    /* Pending timestamp resolves (struct kk_ts_resolve), flushed at cs_end. */
+    struct util_dynarray ts_resolves;
+    /* Timestamps already sampled by the current render encoder. (struct
+@@ -325,6 +334,7 @@ void cs_start_render(struct kk_cmd_buffer *cmd);
+ mtl_render_encoder *cs_get_render(struct kk_cmd_buffer *cmd);
+ mtl_compute_encoder *cs_get_compute(struct kk_cmd_buffer *cmd);
+ void cs_end(struct kk_cmd_buffer *cmd);
++mtl_compute_encoder *cs_get_early(struct kk_cmd_buffer *cmd);
+ void kk_cmd_bind_root_to_argument_table(struct kk_cmd_buffer *cmd,
+                                         uint64_t addr);
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index 011ce25..c1917b9 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1761,6 +1761,44 @@ kk_unroll_geometry(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    return true;
+ }
+ 
++/* Unrolls ahead of the command buffer, which leaves the current render pass
++ * whole. Only for draws whose inputs the command buffer itself cannot have
++ * written. Returns false if nothing was done. */
++static bool
++kk_unroll_geometry_early(struct kk_cmd_buffer *cmd,
++                         struct kk_draw_command *data)
++{
++   if (!cmd->metal.render || data->indirect || cmd->index_written ||
++       mesa_prim_has_adjacency(data->prim))
++      return false;
++
++   /* The heap must have been emptied in the same place */
++   if (cmd->uses_heap && !cmd->metal.has_early)
++      return false;
++
++   mtl_compute_encoder *early = cs_get_early(cmd);
++   if (!early)
++      return false;
++
++   /* Whatever records compute work now records it there, and leaves the state
++    * of this command buffer alone. */
++   mtl_render_encoder *render = cmd->metal.render;
++   const __typeof__(cmd->barrier) barrier = cmd->barrier;
++   cmd->metal.render = NULL;
++   cmd->metal.compute = early;
++   cmd->barrier.pending.after = cmd->barrier.pending.before = 0u;
++
++   bool unrolled = kk_unroll_geometry(cmd, data);
++   mtl_barrier_after_stages(early, MTL_STAGE_DISPATCH,
++                            MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH,
++                            MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
++
++   cmd->metal.compute = NULL;
++   cmd->metal.render = render;
++   cmd->barrier = barrier;
++   return unrolled;
++}
++
+ /* Metal has no adjacency topologies, so draws without a GS draw the lines or
+  * triangles they rasterize instead. */
+ static bool
+@@ -2466,7 +2504,8 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+    bool geom = cmd->state.shaders[MESA_SHADER_GEOMETRY];
+    bool fs = cmd->state.shaders[MESA_SHADER_FRAGMENT];
+ 
+-   bool draw_requires_unroll = requires_unroll(cmd, data);
++   bool draw_requires_unroll =
++      requires_unroll(cmd, data) && !kk_unroll_geometry_early(cmd, data);
+    if (draw_requires_unroll || mesa_prim_has_adjacency(data->prim) || tess ||
+        geom) {
+       /* Do a barrier here because the vertex shader is now executed as a
+@@ -2480,8 +2519,10 @@ kk_draw(struct kk_cmd_buffer *cmd, struct kk_draw_command *data)
+       /* Make sure we have interrupted the render pass. */
+       struct mtl_compute_encoder *enc = cs_get_compute(cmd);
+ 
++      /* Copies and dispatches always: zink leaves out the barrier after copying
++       * to an index buffer that stays bound. */
+       enum mtl_stages stages =
+-         MTL_STAGE_VERTEX |
++         MTL_STAGE_VERTEX | MTL_STAGE_DISPATCH | MTL_STAGE_BLIT |
+          cmd->barrier.chained_stages[mtl_stage_to_index(MTL_STAGE_VERTEX)];
+       mtl_barrier_after_queue_stages(enc, stages, MTL_STAGE_DISPATCH,
+                                      MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+diff --git a/src/kosmickrisp/vulkan/kk_event.c b/src/kosmickrisp/vulkan/kk_event.c
+index 5df8a61..b93e6a7 100644
+--- a/src/kosmickrisp/vulkan/kk_event.c
++++ b/src/kosmickrisp/vulkan/kk_event.c
+@@ -142,6 +142,7 @@ kk_CmdWaitEvents2(VkCommandBuffer commandBuffer, uint32_t eventCount,
+    VK_FROM_HANDLE(kk_cmd_buffer, cmd, commandBuffer);
+    struct kk_device *dev = kk_cmd_buffer_device(cmd);
+    enum mtl_stages before_stages = 0u;
++   cmd->index_written = true; /* Not looked at more closely */
+ 
+    for (uint i = 0u; i < eventCount; i++) {
+       if (!(pDependencyInfos[i].dependencyFlags &
+diff --git a/src/kosmickrisp/vulkan/kk_queue.c b/src/kosmickrisp/vulkan/kk_queue.c
+index 5509318..726493d 100644
+--- a/src/kosmickrisp/vulkan/kk_queue.c
++++ b/src/kosmickrisp/vulkan/kk_queue.c
+@@ -98,7 +98,10 @@ kk_queue_commit(struct kk_queue *queue, struct kk_cmd_buffer *cmd,
+    mtl_commit_options *options = mtl_new_commit_options();
+    mtl_commit_options_add_feedback_handler(options, callback, user_data);
+ 
+-   mtl_command_queue_commit(queue->mtl_handle, &cmd->metal.cmd_buf, 1u,
++   mtl_command_buffer *cmd_bufs[] = {cmd->metal.early_cmd_buf,
++                                     cmd->metal.cmd_buf};
++   const uint32_t first = cmd->metal.has_early ? 0u : 1u;
++   mtl_command_queue_commit(queue->mtl_handle, &cmd_bufs[first], 2u - first,
+                             options);
+    mtl_release(options);
+ }
