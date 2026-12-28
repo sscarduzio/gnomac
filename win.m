@@ -156,6 +156,7 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 // Linux's screen is as big as the window. Asked once the size has settled; until then the old picture is stretched.
 @interface Sizer : NSObject <NSWindowDelegate> @end
 @implementation Sizer
+- (BOOL)windowShouldClose:(NSWindow *)w { [NSApp terminate:nil]; return NO; }
 - (void)windowDidResize:(NSNotification *)n { [NSObject cancelPreviousPerformRequestsWithTarget:self]; [self performSelector:@selector(tell:) withObject:n.object afterDelay:0.2]; }
 - (void)tell:(NSWindow *)w { NSSize s = [w.contentView convertSizeToBacking:w.contentView.bounds.size]; int x = (int)s.width & ~7, y = (int)s.height & ~1; // Linux's modes are multiples of 8 wide
     if (w.inLiveResize) { [self performSelector:@selector(tell:) withObject:w afterDelay:0.2]; return; }
@@ -164,7 +165,7 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "size W H", "full", "boot", "shot" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "size W H", "full", "boot", "close", "shot" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -175,6 +176,7 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
             if ([cmd isEqual:@"size"]) [w setContentSize:NSMakeSize(a, b)];
             if ([cmd isEqual:@"wake"]) woke();
+            if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
             if ([cmd isEqual:@"boot"]) splash_toggle(); // as the menu does
             if ([cmd isEqual:@"shot"] && direct.contents) { IOSurfaceRef f = (__bridge IOSurfaceRef)direct.contents; int x = (int)IOSurfaceGetWidth(f), y = (int)IOSurfaceGetHeight(f); // vm/shot.png, also while the Mac is locked
                 CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGContextRef g = CGBitmapContextCreate(IOSurfaceGetBaseAddress(f), x, y, 8, IOSurfaceGetBytesPerRow(f), rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
