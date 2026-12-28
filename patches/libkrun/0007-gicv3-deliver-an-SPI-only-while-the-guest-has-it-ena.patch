@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 17:55:16 +0100
+Subject: [PATCH] gicv3: deliver an SPI only while the guest has it enabled
+
+Writes to GICD_ISENABLER and GICD_ICENABLER were ignored, so devices
+interrupted the UEFI firmware, which polls them with their interrupts
+off. It got dozens of spurious interrupts per boot and sometimes crashed
+(3 of 40 boots). An SPI that arrives while off now stays pending until
+the guest enables it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/legacy/gicv3.rs | 82 +++++++++++++++++++++++++++++----
+ 1 file changed, 73 insertions(+), 9 deletions(-)
+
+diff --git a/src/devices/src/legacy/gicv3.rs b/src/devices/src/legacy/gicv3.rs
+index a8cd662..b26b227 100644
+--- a/src/devices/src/legacy/gicv3.rs
++++ b/src/devices/src/legacy/gicv3.rs
+@@ -1,6 +1,7 @@
+ use std::convert::TryInto;
+ use std::io;
+ use std::sync::Arc;
++use std::sync::atomic::{AtomicU32, Ordering};
+ 
+ use crate::Error as DeviceError;
+ use crate::bus::BusDevice;
+@@ -89,7 +90,6 @@ const GICV3_PIDR0_REDIST: u8 = 0x93;
+ const GICV3_BASE_SIZE: u64 = 0x0001_0000;
+ const GICV3_MAINT_IRQ: u32 = 8;
+ 
+-#[derive(Clone)]
+ pub struct GicV3 {
+     dist_addr: u64,
+     dist_size: u64,
+@@ -101,6 +101,10 @@ pub struct GicV3 {
+     vcpu_list: Arc<VcpuList>,
+     revision: u8,
+     edge_trigger: [u32; BITMAP_SZ],
++    /// SPIs the guest has switched on. One that arrives while off stays
++    /// pending and is delivered when the guest switches it on.
++    enabled: [u32; BITMAP_SZ],
++    pending: [AtomicU32; BITMAP_SZ],
+     gicr_waker: u32,
+     gicd_irouter: [u64; MAXIRQ as usize],
+ 
+@@ -150,6 +154,8 @@ impl GicV3 {
+             vcpu_list,
+             revision: 3,
+             edge_trigger: [0; BITMAP_SZ],
++            enabled: [0; BITMAP_SZ],
++            pending: [const { AtomicU32::new(0) }; BITMAP_SZ],
+             gicr_waker: GICR_WAKER_PROCESSOR_SLEEP | GICR_WAKER_CHILDREN_ASLEEP,
+             gicd_irouter: [0; MAXIRQ as usize],
+ 
+@@ -157,6 +163,12 @@ impl GicV3 {
+         }
+     }
+ 
++    fn deliver(&self, irq_line: u32) {
++        // TODO(p1-0tr): extract full MPID, but for now Aff0 will do
++        let mpid = self.gicd_irouter[irq_line as usize] & 0xff;
++        self.vcpu_list.set_irq_common(mpid, irq_line);
++    }
++
+     fn handle_dist_read32(&self, _vcpuid: u64, offset: u64, data: &mut [u8]) {
+         let mut val: u32 = 0;
+         match offset {
+@@ -173,8 +185,12 @@ impl GicV3 {
+             GICD_IIDR => val = 0x43b,
+             GICD_STATUSR => {}
+             _ if (GICD_IGROUPR..GICD_IGROUPR + 0x7f).contains(&offset) => {}
+-            _ if (GICD_ISENABLER..GICD_ISENABLER + 0x7f).contains(&offset) => {}
+-            _ if (GICD_ICENABLER..GICD_ICENABLER + 0x7f).contains(&offset) => {}
++            _ if (GICD_ISENABLER..GICD_ISENABLER + 0x7f).contains(&offset) => {
++                val = self.enabled[((offset - GICD_ISENABLER) / 4) as usize];
++            }
++            _ if (GICD_ICENABLER..GICD_ICENABLER + 0x7f).contains(&offset) => {
++                val = self.enabled[((offset - GICD_ICENABLER) / 4) as usize];
++            }
+             _ if (GICD_ISPENDR..GICD_ISPENDR + 0x7f).contains(&offset) => {}
+             _ if (GICD_ICPENDR..GICD_ICPENDR + 0x7f).contains(&offset) => {}
+             _ if (GICD_ISACTIVER..GICD_ISACTIVER + 0x7f).contains(&offset) => {}
+@@ -244,10 +260,23 @@ impl GicV3 {
+                 self.gicd_ctlr = (self.gicd_ctlr & !mask) | (val & mask);
+             }
+             _ if (GICD_IGROUPR..GICD_IGROUPR + 0x7f).contains(&offset) => {}
+-            _ if (GICD_ISENABLER..GICD_ISENABLER + 0x7f).contains(&offset) => {}
+-            _ if (GICD_ICENABLER..GICD_ICENABLER + 0x7f).contains(&offset) => {}
++            _ if (GICD_ISENABLER..GICD_ISENABLER + 0x7f).contains(&offset) => {
++                let word = ((offset - GICD_ISENABLER) / 4) as usize;
++                self.enabled[word] |= val;
++                let mut due = self.pending[word].fetch_and(!val, Ordering::Relaxed) & val;
++                while due != 0 {
++                    self.deliver(word as u32 * 32 + due.trailing_zeros());
++                    due &= due - 1;
++                }
++            }
++            _ if (GICD_ICENABLER..GICD_ICENABLER + 0x7f).contains(&offset) => {
++                self.enabled[((offset - GICD_ICENABLER) / 4) as usize] &= !val;
++            }
+             _ if (GICD_ISPENDR..GICD_ISPENDR + 0x7f).contains(&offset) => {}
+-            _ if (GICD_ICPENDR..GICD_ICPENDR + 0x7f).contains(&offset) => {}
++            _ if (GICD_ICPENDR..GICD_ICPENDR + 0x7f).contains(&offset) => {
++                let word = ((offset - GICD_ICPENDR) / 4) as usize;
++                self.pending[word].fetch_and(!val, Ordering::Relaxed);
++            }
+             _ if (GICD_ISACTIVER..GICD_ISACTIVER + 0x7f).contains(&offset) => {}
+             _ if (GICD_ICACTIVER..GICD_ICACTIVER + 0x7f).contains(&offset) => {}
+             _ if (GICD_IPRIORITYR..GICD_IPRIORITYR + 0x3ff).contains(&offset) => {}
+@@ -404,9 +433,12 @@ impl IrqChipT for GicV3 {
+     ) -> Result<(), DeviceError> {
+         if let Some(irq_line) = irq_line {
+             assert!(irq_line < MAXIRQ, "[GICv3] intid out of range");
+-            // TODO(p1-0tr): extract full MPID, but for now Aff0 will do
+-            let mpid = self.gicd_irouter[irq_line as usize] & 0xff;
+-            self.vcpu_list.set_irq_common(mpid, irq_line);
++            let (word, bit) = (irq_line as usize / 32, 1 << (irq_line % 32));
++            if self.enabled[word] & bit != 0 {
++                self.deliver(irq_line);
++            } else {
++                self.pending[word].fetch_or(bit, Ordering::Relaxed);
++            }
+             Ok(())
+         } else {
+             Err(DeviceError::FailedSignalingUsedQueue(io::Error::new(
+@@ -522,3 +554,35 @@ fn extract32(value: u32, start: u32, length: u32) -> u32 {
+     assert!(length <= 32 - start);
+     (value >> start) & ((!0u32) >> (32 - length))
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use hvf::Vcpus;
++
++    #[test]
++    fn spi_waits_until_enabled() {
++        let vcpus = Arc::new(VcpuList::new(1));
++        let (wake, _woken) = crossbeam_channel::unbounded();
++        vcpus.register(0, wake);
++        let mut gic = GicV3::new(vcpus.clone());
++        let bit = (1u32 << 2).to_le_bytes();
++
++        gic.set_irq(Some(34), None).unwrap();
++        assert!(!vcpus.has_pending_irq(0));
++        assert!(vcpus.should_wait(0));
++        gic.handle_dist_write32(0, GICD_ISENABLER + 4, &bit);
++        assert_eq!(vcpus.get_pending_irq(0), 34);
++        assert!(!vcpus.has_pending_irq(0));
++
++        assert!(vcpus.should_wait(0));
++        gic.set_irq(Some(34), None).unwrap();
++        assert_eq!(vcpus.get_pending_irq(0), 34);
++
++        gic.handle_dist_write32(0, GICD_ICENABLER + 4, &bit);
++        gic.set_irq(Some(34), None).unwrap();
++        gic.handle_dist_write32(0, GICD_ICPENDR + 4, &bit);
++        gic.handle_dist_write32(0, GICD_ISENABLER + 4, &bit);
++        assert!(!vcpus.has_pending_irq(0));
++    }
++}
