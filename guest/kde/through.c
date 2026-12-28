@@ -7,7 +7,9 @@
 #include <dlfcn.h>
 #include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <wayland-server-core.h>
+#include "../handover.h"
 
 static wl_display_global_filter_func_t kwins;
 
@@ -58,4 +60,24 @@ void _ZN4KWin10RenderLoop27setPresentationSafetyMarginENSt6chrono8durationIlSt5r
     (void)theirs;
     if (!set) set = (void (*)(void *, int64_t))dlsym(RTLD_NEXT, __func__);
     set(self, 4000000);
+}
+
+// KWin asks for a full-screen app's own picture before each of its own. Without one it paints. KWin::ItemView::scanoutCandidate() const
+extern double hidden_beat;             // hidden.c
+extern void *_ZNK4KWin11SurfaceItem6bufferEv(const void *) __attribute__((weak));
+static int painting;
+static void hand_over(int on) { painting = !on; }
+void *_ZNK4KWin8ItemView16scanoutCandidateEv(const void *self) {
+    static void *(*theirs)(const void *), *last, *was;
+    struct timespec t;
+    if (!theirs) theirs = (void *(*)(const void *))dlsym(RTLD_NEXT, __func__);
+    void *app = theirs(self), *picture = app ? _ZNK4KWin11SurfaceItem6bufferEv(app) : 0;
+    if (!picture) return app;
+    if (app != was) { was = app; state = HANDING; hand_over(1); }
+    if (picture != last) {             // not when only the mouse moved
+        last = picture;
+        clock_gettime(CLOCK_MONOTONIC, &t);
+        on_picture(t.tv_sec * 1e3 + t.tv_nsec / 1e6, hidden_beat, !painting);
+    }
+    return painting ? 0 : app;
 }

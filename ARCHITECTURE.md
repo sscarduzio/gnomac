@@ -148,6 +148,7 @@ Raw video (NV12) KWin refuses to pass on for the same reason, and that is good: 
 for 120 to 240 ms a 4K picture, and all its windows wait. So KWin converts it, on the GPU.
 In a window KWin 6.8 also paints its whole screen anew for every frame, unless its host takes any colour profile. `guest/kde/still.c` has it draw only
 what changed.
+An app handed over gets each of its few buffers back later, so one that draws for long falls behind; both desktops then paint for it (`guest/handover.h`).
 `through.c` also tells KWin that raw video pictures (NV12, P010) need the driver's own colour conversion; without it they came out red.
 It also fixes the margin at which KWin starts a picture before the Mac takes it (4 ms): the one KWin works out from OrbStack's answers left it 1 ms, and every third picture of a video came too late.
 

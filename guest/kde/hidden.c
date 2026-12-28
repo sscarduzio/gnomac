@@ -22,6 +22,7 @@ static void *output;                   // KWin's window: what both are called wi
 // KWin knowing yet
 static struct { struct wl_proxy *answer, *next; int held; } f[8];
 static int n;
+double hidden_beat = 17;               // from one of the display's pictures to the next, ms
 static int orbstack;                   // KWin is on OrbStack's display
 
 static void forget(struct wl_proxy *p) {
@@ -50,6 +51,7 @@ static int64_t shown_at(int64_t t, uint32_t every) {
     return raw ? t - (clock_ns(CLOCK_MONOTONIC_RAW) - now) : t;
 }
 static void on_presented(void *d, struct wl_proxy *p, uint32_t hi, uint32_t lo, uint32_t ns, uint32_t every, uint32_t shi, uint32_t slo, uint32_t flags) {
+    if (every) hidden_beat = every / 1e6;
     int64_t t = shown_at((int64_t)((uint64_t)hi << 32 | lo) * 1000000000 + ns, every);
     hidden_release();  // KWin takes every answer for its oldest frame's: they stay in order
     ((void (*)(void *, struct wl_proxy *, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t))feedback[1])(d, p, t / 1000000000 >> 32, t / 1000000000, t % 1000000000, every, shi, slo, flags);
