@@ -223,7 +223,7 @@ int main(int ac, char **av) { @autoreleasepool {
     NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyRegular;
     CGFloat k = NSScreen.mainScreen.backingScaleFactor; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    w.title = @"Linux (libkrun)"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
+    w.title = @"Gnomac"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
     view.layer = layer; view.wantsLayer = YES;
     direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; splash_menu(); splash_show("Getting ready"); if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }

@@ -3,3 +3,4 @@ vm/
 win
 *.log
 toy/share.dylib
+*.app/

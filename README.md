@@ -17,6 +17,8 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | Flat-shaded drawing, compared with Mesa's software renderer | Mesa patches, `flat.sh` |
 | Timers on time (0.1 ms) | libkrun patch, `timers.c` |
 
+`app-bundle.sh` makes `Gnomac Next.app` in this folder: double-click it and KDE is there in about 11 seconds. It uses this folder's `vm/` and `dep/`, so it only works on the Mac that built it.
+
 While there is no desktop the window shows a splash (`splash.m`) with what we are waiting for. View > Show Boot Messages shows Linux's own text instead, and is remembered. Closing the window shuts Linux down first (unsaved work in Linux is not asked about yet).
 
 Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbStack (6 pairs, backlight left out, 95 % interval):
