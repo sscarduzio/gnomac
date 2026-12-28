@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 11:55:33 +0100
+Subject: [PATCH] gpu: tell the guest when the display's size changes
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/gpu/device.rs     | 21 ++++++++++++++++++++-
+ src/devices/src/virtio/gpu/virtio_gpu.rs |  7 +++++--
+ 2 files changed, 25 insertions(+), 3 deletions(-)
+
+diff --git a/src/devices/src/virtio/gpu/device.rs b/src/devices/src/virtio/gpu/device.rs
+index 373fdbf..23d1f76 100644
+--- a/src/devices/src/virtio/gpu/device.rs
++++ b/src/devices/src/virtio/gpu/device.rs
+@@ -49,6 +49,20 @@ pub struct Gpu<F> {
+     blob_alignment: u32,
+ }
+ 
++// ponytail: one graphics device per process; belongs in a device handle if there are ever two
++static EVENTS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++static INTERRUPT: std::sync::Mutex<Option<InterruptTransport>> = std::sync::Mutex::new(None);
++const EVENT_DISPLAY: u32 = 1;
++
++/// The window has another size: Linux asks the display backend for it again. From any thread.
++#[unsafe(no_mangle)]
++pub extern "C" fn krun_gpu_display_changed() {
++    if let Some(i) = INTERRUPT.lock().unwrap().as_ref() {
++        EVENTS.fetch_or(EVENT_DISPLAY, std::sync::atomic::Ordering::SeqCst);
++        i.signal_config_change();
++    }
++}
++
+ impl<F: DisplayBackend + 'static> Gpu<F> {
+     pub fn new(
+         backend_config: GpuBackendConfig,
+@@ -180,7 +194,7 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+ 
+     fn read_config(&self, offset: u64, mut data: &mut [u8]) {
+         let config = virtio_gpu_config {
+-            events_read: 0,
++            events_read: EVENTS.load(std::sync::atomic::Ordering::SeqCst),
+             events_clear: 0,
+             num_scanouts: self.num_scanouts,
+             num_capsets: self.num_capsets,
+@@ -201,6 +215,10 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+     }
+ 
+     fn write_config(&mut self, offset: u64, data: &[u8]) {
++        if let (4, Ok(clear)) = (offset, <[u8; 4]>::try_from(data)) {
++            EVENTS.fetch_and(!u32::from_le_bytes(clear), std::sync::atomic::Ordering::SeqCst);
++            return;
++        }
+         warn!(
+             "gpu: guest driver attempted to write device config (offset={:x}, len={:x})",
+             offset,
+@@ -248,6 +266,7 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+         );
+         worker.run(backend_config);
+ 
++        *INTERRUPT.lock().unwrap() = Some(interrupt.clone());
+         self.device_state = DeviceState::Activated(mem, interrupt);
+ 
+         Ok(())
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index c5641fb..547632a 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -777,7 +777,8 @@ impl<B: DisplayContext> VirtioGpu<B> {
+         Ok(OkNoData)
+     }
+ 
+-    pub fn display_info(&self) -> VirtioGpuResult {
++    pub fn display_info(&mut self) -> VirtioGpuResult {
++        self.displays = query_displays(&mut self.display_context, self.displays.len() as u32);
+         let display_info = self
+             .displays
+             .iter()
+@@ -787,7 +788,9 @@ impl<B: DisplayContext> VirtioGpu<B> {
+         Ok(OkDisplayInfo(display_info))
+     }
+ 
+-    pub fn get_edid(&self, scanout_id: u32) -> VirtioGpuResult {
++    pub fn get_edid(&mut self, scanout_id: u32) -> VirtioGpuResult {
++        // Linux asks for this before the size when the window changed
++        self.displays = query_displays(&mut self.display_context, self.displays.len() as u32);
+         let display = self
+             .displays
+             .get(scanout_id as usize)

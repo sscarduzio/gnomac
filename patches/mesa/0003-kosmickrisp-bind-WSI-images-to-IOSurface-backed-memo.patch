@@ -1,0 +1,332 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Sat, 19 Dec 2026 19:08:14 +0100
+Subject: [PATCH] kosmickrisp: bind WSI images to IOSurface-backed memory
+
+Implement wsi_device::metal.create_iosurface_memory. The returned
+VkDeviceMemory has no MTLHeap and no MTLBuffer; its kk_bo only holds a
+reference to the IOSurface. Binding an image to it creates the plane's
+texture with -[MTLDevice newTextureWithDescriptor:iosurface:plane:]
+(shared storage, untracked, no GPU-optimized contents) instead of
+placing it in a heap, so rendering goes straight into the IOSurface.
+
+Such textures are outside every heap, so they are added to the device
+residency set on bind and removed when the image is destroyed. Only
+single-plane, single-level, single-layer 2D optimal images can be bound
+this way (the WSI only creates those), and the memory cannot be mapped.
+
+This mirrors kk_bind_drawable_to_vkimage() for CAMetalLayer drawables,
+but the texture exists before the image is handed to the application,
+so no intermediate image or blit is needed.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/kosmickrisp/bridge/mtl_device.h       |  4 +++
+ src/kosmickrisp/bridge/mtl_device.m       | 18 +++++++++++
+ src/kosmickrisp/bridge/stubs/mtl_device.c |  8 +++++
+ src/kosmickrisp/vulkan/kk_bo.c            |  6 ++++
+ src/kosmickrisp/vulkan/kk_bo.h            |  4 +++
+ src/kosmickrisp/vulkan/kk_device.c        | 18 +++++++++++
+ src/kosmickrisp/vulkan/kk_device.h        |  4 +++
+ src/kosmickrisp/vulkan/kk_device_memory.c |  4 +++
+ src/kosmickrisp/vulkan/kk_image.c         | 35 +++++++++++++++++++++
+ src/kosmickrisp/vulkan/kk_image.h         |  2 ++
+ src/kosmickrisp/vulkan/kk_wsi.c           | 37 +++++++++++++++++++++++
+ 11 files changed, 140 insertions(+)
+
+diff --git a/src/kosmickrisp/bridge/mtl_device.h b/src/kosmickrisp/bridge/mtl_device.h
+index 8107908..9d38c6a 100644
+--- a/src/kosmickrisp/bridge/mtl_device.h
++++ b/src/kosmickrisp/bridge/mtl_device.h
+@@ -58,6 +58,10 @@ void mtl_heap_texture_size_and_align_with_descriptor(
+    mtl_device *device, struct kk_image_layout *layout, uint64_t *size_B,
+    uint64_t *align_B);
+ 
++/* Texture aliasing plane 0 of an IOSurface (IOSurfaceRef) */
++mtl_texture *mtl_new_texture_with_descriptor_iosurface(
++   mtl_device *device, const struct kk_image_layout *layout, void *iosurface);
++
+ uint32_t mtl_sparse_tile_size_in_bytes(mtl_device *device);
+ struct mtl_size mtl_sparse_tile_size(mtl_device *device,
+                                      struct kk_image_layout *layout);
+diff --git a/src/kosmickrisp/bridge/mtl_device.m b/src/kosmickrisp/bridge/mtl_device.m
+index b02191c..5e8ff59 100644
+--- a/src/kosmickrisp/bridge/mtl_device.m
++++ b/src/kosmickrisp/bridge/mtl_device.m
+@@ -13,6 +13,7 @@
+ #include <Metal/MTL4Counters.h>
+ #include <Metal/MTLCaptureManager.h>
+ #include <Metal/MTLDevice.h>
++#include <IOSurface/IOSurfaceRef.h>
+ 
+ /* Device creation */
+ mtl_device *
+@@ -310,6 +311,23 @@ mtl_heap_texture_size_and_align_with_descriptor(mtl_device *device,
+    }
+ }
+ 
++mtl_texture *
++mtl_new_texture_with_descriptor_iosurface(mtl_device *device,
++                                          const struct kk_image_layout *layout,
++                                          void *iosurface)
++{
++   @autoreleasepool {
++      id<MTLDevice> dev = (id<MTLDevice>)device;
++      MTLTextureDescriptor *descriptor = [mtl_new_texture_descriptor(layout) autorelease];
++      descriptor.resourceOptions = KK_MTL_RESOURCE_OPTIONS;
++      /* The IOSurface layout is fixed and read by other processes */
++      descriptor.allowGPUOptimizedContents = NO;
++      return [dev newTextureWithDescriptor:descriptor
++                                 iosurface:(IOSurfaceRef)iosurface
++                                     plane:0];
++   }
++}
++
+ uint32_t
+ mtl_sparse_tile_size_in_bytes(mtl_device *device) {
+    @autoreleasepool {
+diff --git a/src/kosmickrisp/bridge/stubs/mtl_device.c b/src/kosmickrisp/bridge/stubs/mtl_device.c
+index c0c4152..92dafae 100644
+--- a/src/kosmickrisp/bridge/stubs/mtl_device.c
++++ b/src/kosmickrisp/bridge/stubs/mtl_device.c
+@@ -180,3 +180,11 @@ mtl_new_command_buffer(mtl_device *device)
+ {
+    return NULL;
+ }
++
++mtl_texture *
++mtl_new_texture_with_descriptor_iosurface(mtl_device *device,
++                                          const struct kk_image_layout *layout,
++                                          void *iosurface)
++{
++   return NULL;
++}
+diff --git a/src/kosmickrisp/vulkan/kk_bo.c b/src/kosmickrisp/vulkan/kk_bo.c
+index e12ee6b..4634230 100644
+--- a/src/kosmickrisp/vulkan/kk_bo.c
++++ b/src/kosmickrisp/vulkan/kk_bo.c
+@@ -95,6 +95,12 @@ fail_heap:
+ void
+ kk_destroy_bo(struct kk_device *dev, struct kk_bo *bo)
+ {
++   if (bo->iosurface) {
++      mtl_release(bo->iosurface);
++      FREE(bo);
++      return;
++   }
++
+    /* We may only have a mapped buffer, for example if the memory was imported
+     * from a host pointer */
+    if (bo->mtl_handle)
+diff --git a/src/kosmickrisp/vulkan/kk_bo.h b/src/kosmickrisp/vulkan/kk_bo.h
+index d1590b9..a0510be 100644
+--- a/src/kosmickrisp/vulkan/kk_bo.h
++++ b/src/kosmickrisp/vulkan/kk_bo.h
+@@ -20,6 +20,10 @@ struct vk_object_base;
+ struct kk_bo {
+    mtl_heap *mtl_handle;
+    mtl_buffer *map;
++   /* IOSurfaceRef when the memory aliases an IOSurface (WSI only). There is
++    * no heap and no buffer then; images bound to it get a texture created
++    * from the IOSurface. */
++   void *iosurface;
+    uint64_t size_B;
+    uint64_t gpu; // GPU address
+    void *cpu;    // CPU address
+diff --git a/src/kosmickrisp/vulkan/kk_device.c b/src/kosmickrisp/vulkan/kk_device.c
+index 356c748..6daa423 100644
+--- a/src/kosmickrisp/vulkan/kk_device.c
++++ b/src/kosmickrisp/vulkan/kk_device.c
+@@ -457,6 +457,24 @@ kk_device_remove_buffer_from_residency_set(struct kk_device *dev,
+    simple_mtx_unlock(&dev->residency_set.mutex);
+ }
+ 
++void
++kk_device_add_texture_to_residency_set(struct kk_device *dev,
++                                       mtl_texture *texture)
++{
++   simple_mtx_lock(&dev->residency_set.mutex);
++   mtl_residency_set_add_allocation(dev->residency_set.handle, texture);
++   simple_mtx_unlock(&dev->residency_set.mutex);
++}
++
++void
++kk_device_remove_texture_from_residency_set(struct kk_device *dev,
++                                            mtl_texture *texture)
++{
++   simple_mtx_lock(&dev->residency_set.mutex);
++   mtl_residency_set_remove_allocation(dev->residency_set.handle, texture);
++   simple_mtx_unlock(&dev->residency_set.mutex);
++}
++
+ void
+ kk_device_make_resources_resident(struct kk_device *dev)
+ {
+diff --git a/src/kosmickrisp/vulkan/kk_device.h b/src/kosmickrisp/vulkan/kk_device.h
+index 926e690..597ad34 100644
+--- a/src/kosmickrisp/vulkan/kk_device.h
++++ b/src/kosmickrisp/vulkan/kk_device.h
+@@ -127,6 +127,10 @@ void kk_device_add_buffer_to_residency_set(struct kk_device *dev,
+                                            mtl_buffer *buffer);
+ void kk_device_remove_buffer_from_residency_set(struct kk_device *dev,
+                                                 mtl_buffer *buffer);
++void kk_device_add_texture_to_residency_set(struct kk_device *dev,
++                                            mtl_texture *texture);
++void kk_device_remove_texture_from_residency_set(struct kk_device *dev,
++                                                 mtl_texture *texture);
+ void kk_device_make_resources_resident(struct kk_device *dev);
+ 
+ enum mtl_stages kk_enabled_stages(struct kk_device *dev);
+diff --git a/src/kosmickrisp/vulkan/kk_device_memory.c b/src/kosmickrisp/vulkan/kk_device_memory.c
+index 797175e..47b755d 100644
+--- a/src/kosmickrisp/vulkan/kk_device_memory.c
++++ b/src/kosmickrisp/vulkan/kk_device_memory.c
+@@ -225,6 +225,10 @@ kk_MapMemory2KHR(VkDevice device, const VkMemoryMapInfoKHR *pMemoryMapInfo,
+                        "Memory object already mapped.");
+    }
+ 
++   /* WSI-internal IOSurface memory is never host mapped */
++   if (mem->bo->iosurface)
++      return vk_error(dev, VK_ERROR_MEMORY_MAP_FAILED);
++
+    void *mapped_addr = fixed_addr;
+    result = kk_bo_map_placed(dev, mem->bo, &mapped_addr);
+    if (result != VK_SUCCESS)
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index dd4ad75..fb64983 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -632,6 +632,8 @@ kk_image_plane_finish(struct kk_device *dev, struct kk_image_plane *plane,
+                       VkImageCreateFlags create_flags,
+                       const VkAllocationCallbacks *pAllocator)
+ {
++   if (plane->iosurface_resident)
++      kk_device_remove_texture_from_residency_set(dev, plane->mtl_handle);
+    if (plane->mtl_handle != NULL)
+       mtl_release(plane->mtl_handle);
+    if (plane->mtl_handle_array != NULL)
+@@ -894,11 +896,44 @@ kk_image_plane_create_texture(struct kk_image_plane *plane,
+                                           mem_offset_B);
+ }
+ 
++static VkResult
++kk_image_plane_bind_iosurface(struct kk_device *dev, struct kk_image *image,
++                              struct kk_image_plane *plane,
++                              struct kk_device_memory *mem)
++{
++   /* Only created by the WSI for single-plane swapchain images */
++   if (image->plane_count != 1 || plane->layout.linear ||
++       plane->layout.type != MTL_TEXTURE_TYPE_2D || plane->layout.levels != 1 ||
++       plane->layout.layers != 1 || plane->layout.sample_count_sa != 1)
++      return vk_error(dev, VK_ERROR_UNKNOWN);
++
++   plane->mem = mem;
++   plane->mem_offset_B = 0u;
++   plane->mtl_handle = mtl_new_texture_with_descriptor_iosurface(
++      dev->mtl_handle, &plane->layout, mem->bo->iosurface);
++   if (plane->mtl_handle == NULL)
++      return vk_error(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY);
++
++   /* The texture is not part of any heap, so make it resident on its own. */
++   kk_device_add_texture_to_residency_set(dev, plane->mtl_handle);
++   plane->iosurface_resident = true;
++
++   if (image->vk.base.object_name)
++      mtl_resource_set_label(plane->mtl_handle, image->vk.base.object_name);
++
++   plane->addr = mtl_texture_get_gpu_resource_id(plane->mtl_handle);
++
++   return VK_SUCCESS;
++}
++
+ static VkResult
+ kk_image_plane_bind(struct kk_device *dev, struct kk_image *image,
+                     struct kk_image_plane *plane, struct kk_device_memory *mem,
+                     uint64_t *offset_B)
+ {
++   if (mem->bo->iosurface)
++      return kk_image_plane_bind_iosurface(dev, image, plane, mem);
++
+    uint64_t plane_size_B, plane_align_B;
+    kk_image_plane_size_align_B(dev, image, plane, &plane_size_B,
+                                &plane_align_B);
+diff --git a/src/kosmickrisp/vulkan/kk_image.h b/src/kosmickrisp/vulkan/kk_image.h
+index 40e75a2..86d995f 100644
+--- a/src/kosmickrisp/vulkan/kk_image.h
++++ b/src/kosmickrisp/vulkan/kk_image.h
+@@ -40,6 +40,8 @@ struct kk_image_plane {
+    /* Metal handle with 2D array type for 3D images */
+    mtl_texture *mtl_handle_array;
+    uint64_t addr;
++   /* mtl_handle is an IOSurface texture we added to the residency set */
++   bool iosurface_resident;
+ };
+ 
+ struct kk_image {
+diff --git a/src/kosmickrisp/vulkan/kk_wsi.c b/src/kosmickrisp/vulkan/kk_wsi.c
+index d863766..1edf518 100644
+--- a/src/kosmickrisp/vulkan/kk_wsi.c
++++ b/src/kosmickrisp/vulkan/kk_wsi.c
+@@ -11,11 +11,14 @@
+ #include "kk_dispatch_trampolines.h"
+ #include "kk_entrypoints.h"
+ #include "kk_image.h"
++#include "kk_device_memory.h"
+ #include "kk_instance.h"
+ #include "wsi_common.h"
+ 
+ #include "kosmickrisp/bridge/mtl_bridge.h"
+ 
++#include "util/u_memory.h"
++
+ static PFN_vkVoidFunction
+ kk_instance_get_proc_addr_unchecked(const struct vk_instance *instance,
+                                     const char *name)
+@@ -82,6 +85,39 @@ kk_wsi_cmd_blit_image(VkCommandBuffer vk_cmd, const VkBlitImageInfo2 *blit_info,
+    kk_CmdBlitImage2(vk_cmd, blit_info);
+ }
+ 
++static VkResult
++kk_wsi_create_iosurface_memory(VkDevice device, void *iosurface,
++                               uint64_t size,
++                               const VkAllocationCallbacks *alloc,
++                               VkDeviceMemory *out)
++{
++   VK_FROM_HANDLE(kk_device, dev, device);
++
++   const VkMemoryAllocateInfo info = {
++      .sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++      .allocationSize = size,
++      .memoryTypeIndex = 0,
++   };
++   struct kk_device_memory *mem =
++      vk_device_memory_create(&dev->vk, &info, alloc, sizeof(*mem));
++   if (!mem)
++      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++
++   mem->bo = CALLOC_STRUCT(kk_bo);
++   if (!mem->bo) {
++      vk_device_memory_destroy(&dev->vk, alloc, &mem->vk);
++      return vk_error(dev, VK_ERROR_OUT_OF_HOST_MEMORY);
++   }
++
++   /* Images bound to this memory get a texture aliasing the IOSurface, see
++    * kk_image_plane_bind_iosurface(). */
++   mem->bo->iosurface = mtl_retain(iosurface);
++   mem->bo->size_B = size;
++
++   *out = kk_device_memory_to_handle(mem);
++   return VK_SUCCESS;
++}
++
+ static void
+ kk_encode_drawable_present(VkCommandBuffer vk_cmd, void *drawable)
+ {
+@@ -130,6 +166,7 @@ kk_init_wsi(struct kk_physical_device *pdev)
+    wsi->metal.encode_drawable_present = kk_encode_drawable_present;
+    wsi->metal.cmd_blit_image = kk_wsi_cmd_blit_image;
+    wsi->metal.get_mtl4_command_queue = kk_get_mtl4_command_queue;
++   wsi->metal.create_iosurface_memory = kk_wsi_create_iosurface_memory;
+    wsi->get_blit_queue = kk_get_blit_queue;
+ 
+    pdev->vk.wsi_device = wsi;

@@ -1,0 +1,431 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 11:00:12 +0100
+Subject: [PATCH] virtio-gpu: decode VP9 for the guest with VideoToolbox
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/gpu/mod.rs        |   2 +
+ src/devices/src/virtio/gpu/video.rs      | 331 +++++++++++++++++++++++
+ src/devices/src/virtio/gpu/virtio_gpu.rs |  23 ++
+ 3 files changed, 356 insertions(+)
+ create mode 100644 src/devices/src/virtio/gpu/video.rs
+
+diff --git a/src/devices/src/virtio/gpu/mod.rs b/src/devices/src/virtio/gpu/mod.rs
+index c252a26..0855402 100644
+--- a/src/devices/src/virtio/gpu/mod.rs
++++ b/src/devices/src/virtio/gpu/mod.rs
+@@ -1,5 +1,7 @@
+ mod device;
+ mod protocol;
++#[cfg(target_os = "macos")]
++mod video;
+ pub(crate) mod virtio_gpu;
+ mod worker;
+ 
+diff --git a/src/devices/src/virtio/gpu/video.rs b/src/devices/src/virtio/gpu/video.rs
+new file mode 100644
+index 0000000..abe0037
+--- /dev/null
++++ b/src/devices/src/virtio/gpu/video.rs
+@@ -0,0 +1,331 @@
++// SPDX-License-Identifier: Apache-2.0
++//! Video decoding for the guest through VideoToolbox.
++//!
++//! The guest's VA-API driver sends compressed frames as command buffers that start with MAGIC instead of Venus's
++//! commands, and names a blob of its context for the picture. The picture is written there as NV12, and then the
++//! frame's number and outcome into the blob's last 16 bytes, which the guest watches.
++use std::collections::HashMap;
++use std::ffi::c_void;
++use std::os::fd::BorrowedFd;
++use std::ptr::{null, null_mut};
++use std::sync::Arc;
++use std::sync::atomic::{AtomicU32, Ordering::Release};
++use std::thread;
++
++use crossbeam_channel::{Sender, bounded};
++
++pub const MAGIC: u32 = u32::from_le_bytes(*b"GMVD");
++const HELLO: u32 = 0; // is there a decoder for this codec?
++const DECODE: u32 = 1;
++const CLOSE: u32 = 2;
++const HEADER: usize = 40;
++const VP9: u32 = u32::from_be_bytes(*b"vp09");
++const DONE: u32 = 1;
++const FAILED: u32 = 2;
++const BIGGEST: usize = 8192;
++
++/// A blob of the guest, mapped here for as long as somebody uses it.
++struct Blob {
++    at: *mut u8,
++    size: usize,
++}
++// SAFETY: shared memory that the guest writes to as well; only raw copies and atomics touch it.
++unsafe impl Send for Blob {}
++unsafe impl Sync for Blob {}
++
++impl Blob {
++    fn new(fd: BorrowedFd, size: usize) -> Option<Self> {
++        use std::os::fd::AsRawFd;
++        // a page beyond the end would crash us: check the memory rather than believe the guest's size
++        if size < 16 || nix::sys::stat::fstat(fd).ok()?.st_size < size as i64 {
++            return None;
++        }
++        // SAFETY: a new mapping of a file at least this big.
++        let at = unsafe {
++            libc::mmap(null_mut(), size, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED, fd.as_raw_fd(), 0)
++        };
++        (at != libc::MAP_FAILED).then_some(Self { at: at.cast(), size })
++    }
++
++    fn finish(&self, number: u32, ok: bool) {
++        // SAFETY: the last 16 bytes, aligned because the size is a multiple of 16 (see Videos::command).
++        unsafe {
++            let end = self.at.add(self.size - 16).cast::<AtomicU32>();
++            (*end.add(1)).store(if ok { DONE } else { FAILED }, Release);
++            (*end).store(number, Release);
++        }
++    }
++}
++
++impl Drop for Blob {
++    fn drop(&mut self) {
++        // SAFETY: mapped in `new`.
++        unsafe { libc::munmap(self.at.cast(), self.size) };
++    }
++}
++
++struct Frame {
++    blob: Arc<Blob>,
++    number: u32,
++    width: usize,
++    height: usize,
++    stride: usize,
++    chroma: usize,
++    data: Vec<u8>,
++}
++
++/// The decoders of all guest contexts, each with a thread, and the blobs they write to.
++#[derive(Default)]
++pub struct Videos {
++    decoders: HashMap<(u32, u32), Sender<Frame>>,
++    blobs: HashMap<u32, Arc<Blob>>,
++}
++
++impl Videos {
++    pub fn is_ours(command: &[u8]) -> bool {
++        command.len() >= HEADER && command[..4] == MAGIC.to_le_bytes()
++    }
++
++    /// `blob` finds a resource's memory. None: the command made no sense.
++    pub fn command(&mut self, ctx: u32, command: &[u8], blob: impl FnOnce(u32) -> Option<(std::os::fd::OwnedFd, usize)>) -> Option<()> {
++        let word = |i: usize| u32::from_le_bytes(command[4 * i..4 * i + 4].try_into().unwrap());
++        let [op, decoder, codec, resource, number, width, height, stride, chroma] = std::array::from_fn(|i| word(i + 1));
++        if op == CLOSE {
++            self.decoders.remove(&(ctx, decoder));
++            return Some(());
++        }
++        let blob = match self.blobs.get(&resource) {
++            Some(blob) => blob.clone(),
++            None => {
++                use std::os::fd::AsFd;
++                let (fd, size) = blob(resource)?;
++                let blob = Arc::new(Blob::new(fd.as_fd(), size & !15)?);
++                self.blobs.insert(resource, blob.clone());
++                blob
++            }
++        };
++        let [width, height, stride, chroma] = [width, height, stride, chroma].map(|v| v as usize);
++        match op {
++            HELLO => blob.finish(number, codec == VP9 && supported(codec)),
++            DECODE => {
++                let fits = (1..=BIGGEST).contains(&width)
++                    && (1..=BIGGEST).contains(&height)
++                    && stride >= width.next_multiple_of(2)
++                    && chroma >= stride * height
++                    && stride.checked_mul(height.div_ceil(2)).and_then(|n| n.checked_add(chroma)).is_some_and(|n| n <= blob.size - 16);
++                if !fits || codec != VP9 {
++                    blob.finish(number, false);
++                    return None;
++                }
++                let frame = Frame { blob, number, width, height, stride, chroma, data: command[HEADER..].to_vec() };
++                let to = self.decoders.entry((ctx, decoder)).or_insert_with(|| {
++                    // bounded: a guest that never waits must not fill our memory
++                    let (to, frames) = bounded::<Frame>(16);
++                    let started = thread::Builder::new().name("video decoder".into()).spawn(move || {
++                        let mut session = None;
++                        for f in frames {
++                            let ok = decode(&mut session, &f);
++                            f.blob.finish(f.number, ok);
++                        }
++                    });
++                    if let Err(e) = started {
++                        error!("video: no thread: {e}");
++                    }
++                    to
++                });
++                if let Err(e) = to.send(frame) {
++                    let f = e.into_inner();
++                    f.blob.finish(f.number, false);
++                }
++            }
++            _ => return None,
++        }
++        Some(())
++    }
++
++    pub fn context_gone(&mut self, ctx: u32) {
++        self.decoders.retain(|(c, _), _| *c != ctx);
++    }
++
++    pub fn resource_gone(&mut self, resource: u32) {
++        self.blobs.remove(&resource);
++    }
++}
++
++type Ref = *const c_void;
++#[repr(C)]
++#[derive(Clone, Copy)]
++struct Time {
++    value: i64,
++    scale: i32,
++    flags: u32,
++    epoch: i64,
++}
++const NO_TIME: Time = Time { value: 0, scale: 0, flags: 0, epoch: 0 };
++type Output = unsafe extern "C" fn(*mut c_void, *mut c_void, i32, u32, Ref, Time, Time);
++#[repr(C)]
++struct Callback {
++    output: Output,
++    context: *mut c_void,
++}
++
++#[link(name = "CoreFoundation", kind = "framework")]
++unsafe extern "C" {
++    static kCFTypeDictionaryKeyCallBacks: c_void;
++    static kCFTypeDictionaryValueCallBacks: c_void;
++    static kCFBooleanTrue: Ref;
++    static kCFAllocatorNull: Ref;
++    fn CFDictionaryCreate(a: Ref, keys: *const Ref, values: *const Ref, n: isize, k: *const c_void, v: *const c_void) -> Ref;
++    fn CFDataCreate(a: Ref, bytes: *const u8, n: isize) -> Ref;
++    fn CFNumberCreate(a: Ref, kind: isize, value: *const c_void) -> Ref;
++    fn CFStringCreateWithCString(a: Ref, s: *const std::ffi::c_char, encoding: u32) -> Ref;
++    fn CFRelease(r: Ref);
++}
++#[link(name = "CoreMedia", kind = "framework")]
++unsafe extern "C" {
++    static kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms: Ref;
++    fn CMVideoFormatDescriptionCreate(a: Ref, codec: u32, w: i32, h: i32, extensions: Ref, out: *mut Ref) -> i32;
++    fn CMBlockBufferCreateWithMemoryBlock(a: Ref, at: *const u8, n: usize, block_allocator: Ref, source: Ref, offset: usize, len: usize, flags: u32, out: *mut Ref) -> i32;
++    fn CMSampleBufferCreateReady(a: Ref, data: Ref, format: Ref, samples: isize, timings: isize, timing: Ref, sizes: isize, size: *const usize, out: *mut Ref) -> i32;
++}
++#[link(name = "CoreVideo", kind = "framework")]
++unsafe extern "C" {
++    static kCVPixelBufferPixelFormatTypeKey: Ref;
++    fn CVPixelBufferLockBaseAddress(b: Ref, flags: u64) -> i32;
++    fn CVPixelBufferUnlockBaseAddress(b: Ref, flags: u64) -> i32;
++    fn CVPixelBufferGetBaseAddressOfPlane(b: Ref, plane: usize) -> *const u8;
++    fn CVPixelBufferGetBytesPerRowOfPlane(b: Ref, plane: usize) -> usize;
++    fn CVPixelBufferGetWidth(b: Ref) -> usize;
++    fn CVPixelBufferGetHeight(b: Ref) -> usize;
++}
++#[link(name = "VideoToolbox", kind = "framework")]
++unsafe extern "C" {
++    static kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder: Ref;
++    fn VTRegisterSupplementalVideoDecoderIfAvailable(codec: u32);
++    fn VTIsHardwareDecodeSupported(codec: u32) -> u8;
++    fn VTDecompressionSessionCreate(a: Ref, format: Ref, decoder: Ref, pictures: Ref, callback: *const Callback, out: *mut Ref) -> i32;
++    fn VTDecompressionSessionDecodeFrame(session: Ref, sample: Ref, flags: u32, frame: *mut c_void, info: *mut u32) -> i32;
++    fn VTDecompressionSessionInvalidate(session: Ref);
++}
++
++fn supported(codec: u32) -> bool {
++    // SAFETY: plain calls.
++    unsafe {
++        VTRegisterSupplementalVideoDecoderIfAvailable(codec);
++        VTIsHardwareDecodeSupported(codec) != 0
++    }
++}
++
++/// A CoreFoundation object we own.
++struct Owned(Ref);
++impl Drop for Owned {
++    fn drop(&mut self) {
++        if !self.0.is_null() {
++            // SAFETY: made by a Create function.
++            unsafe { CFRelease(self.0) };
++        }
++    }
++}
++fn made(f: impl FnOnce(*mut Ref) -> i32) -> Result<Owned, i32> {
++    let mut r = null();
++    match f(&mut r) {
++        0 if !r.is_null() => Ok(Owned(r)),
++        status => Err(status),
++    }
++}
++/// # Safety
++/// `key` and `value` must be CoreFoundation objects.
++unsafe fn dictionary(key: Ref, value: Ref) -> Owned {
++    unsafe {
++        Owned(CFDictionaryCreate(null(), &key, &value, 1, &raw const kCFTypeDictionaryKeyCallBacks, &raw const kCFTypeDictionaryValueCallBacks))
++    }
++}
++
++struct Session {
++    session: Owned,
++    format: Owned,
++    size: (usize, usize),
++}
++impl Drop for Session {
++    fn drop(&mut self) {
++        // SAFETY: a live session; no frame is on its way, `decode` waits for each.
++        unsafe { VTDecompressionSessionInvalidate(self.session.0) };
++    }
++}
++
++impl Session {
++    fn new(f: &Frame) -> Result<Self, i32> {
++        let size = (f.width, f.height);
++        // version, flags, profile 0, level 5.1, 8 bits and 4:2:0, BT.709
++        let vpcc = [1u8, 0, 0, 0, 0, 51, 8 << 4 | 1 << 1, 1, 1, 1, 0, 0];
++        let nv12 = u32::from_be_bytes(*b"420v");
++        let callback = Callback { output, context: null_mut() };
++        // SAFETY: plain C calls; everything passed lives through them and is retained by whoever keeps it.
++        unsafe {
++            VTRegisterSupplementalVideoDecoderIfAvailable(VP9);
++            let name = Owned(CFStringCreateWithCString(null(), c"vpcC".as_ptr(), 0x0800_0100));
++            let atom = Owned(CFDataCreate(null(), vpcc.as_ptr(), vpcc.len() as isize));
++            let atoms = dictionary(name.0, atom.0);
++            let extensions = dictionary(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms.0);
++            let format = made(|out| CMVideoFormatDescriptionCreate(null(), VP9, size.0 as i32, size.1 as i32, extensions.0, out))?;
++            let decoder = dictionary(kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder, kCFBooleanTrue);
++            let kind = Owned(CFNumberCreate(null(), 3, (&raw const nv12).cast()));
++            let pictures = dictionary(kCVPixelBufferPixelFormatTypeKey, kind.0);
++            let session = made(|out| VTDecompressionSessionCreate(null(), format.0, decoder.0, pictures.0, &callback, out))?;
++            Ok(Self { session, format, size })
++        }
++    }
++}
++
++/// VideoToolbox's answer: copies the picture to the guest and leaves true in `done`.
++unsafe extern "C" fn output(_: *mut c_void, target: *mut c_void, status: i32, _: u32, picture: Ref, _: Time, _: Time) {
++    if status != 0 || picture.is_null() {
++        return;
++    }
++    // SAFETY: `decode` waits for this call with the target on its stack; the frame's layout was checked against
++    // the blob's size on arrival, and we copy no more than both pictures hold.
++    unsafe {
++        let (f, done) = &mut *target.cast::<(&Frame, bool)>();
++        if CVPixelBufferLockBaseAddress(picture, 1) != 0 {
++            return;
++        }
++        let (w, h) = (f.width.min(CVPixelBufferGetWidth(picture)), f.height.min(CVPixelBufferGetHeight(picture)));
++        for (plane, start, rows) in [(0, 0, h), (1, f.chroma, h.div_ceil(2))] {
++            let (from, step) = (CVPixelBufferGetBaseAddressOfPlane(picture, plane), CVPixelBufferGetBytesPerRowOfPlane(picture, plane));
++            let n = w.next_multiple_of(2).min(step);
++            for y in 0..rows {
++                std::ptr::copy_nonoverlapping(from.add(y * step), f.blob.at.add(start + y * f.stride), n);
++            }
++        }
++        CVPixelBufferUnlockBaseAddress(picture, 1);
++        *done = true;
++    }
++}
++
++fn decode(session: &mut Option<Session>, f: &Frame) -> bool {
++    let key = f.data.first().is_some_and(|b| b & 0b1100 == 0); // no repeat, a key frame
++    // a new size needs a new session, but only a key frame can start one
++    if session.as_ref().is_none_or(|s| key && s.size != (f.width, f.height)) {
++        *session = match Session::new(f) {
++            Ok(s) => Some(s),
++            Err(status) => {
++                error!("video: no decoder for {}x{}: {status}", f.width, f.height);
++                None
++            }
++        };
++    }
++    let Some(s) = session else { return false };
++    let timing = [NO_TIME; 3];
++    let mut target = (f, false);
++    // SAFETY: the data outlives the synchronous decode, and so does the target.
++    let result = unsafe {
++        let n = f.data.len();
++        made(|out| CMBlockBufferCreateWithMemoryBlock(null(), f.data.as_ptr(), n, kCFAllocatorNull, null(), 0, n, 0, out))
++            .and_then(|data| made(|out| CMSampleBufferCreateReady(null(), data.0, s.format.0, 1, 1, timing.as_ptr().cast(), 1, &n, out)))
++            .map(|sample| VTDecompressionSessionDecodeFrame(s.session.0, sample.0, 0, (&raw mut target).cast(), null_mut()))
++    };
++    if !target.1 {
++        warn!("video: frame {} failed: {result:?}", f.number);
++    }
++    target.1
++}
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index 7d0eb99..c5641fb 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -313,6 +313,8 @@ pub struct VirtioGpuScanout {
+ /// The GPU state on the worker thread, which creates the display backend `B`
+ /// and keeps it there.
+ pub struct VirtioGpu<B> {
++    #[cfg(target_os = "macos")]
++    videos: super::video::Videos,
+     rutabaga: Rutabaga,
+     resources: BTreeMap<u32, VirtioGpuResource>,
+     fence_state: Arc<Mutex<FenceState>>,
+@@ -478,6 +480,8 @@ impl<B: DisplayContext> VirtioGpu<B> {
+ 
+         Self {
+             rutabaga,
++            #[cfg(target_os = "macos")]
++            videos: Default::default(),
+             resources: Default::default(),
+             fence_state,
+             scanouts: Default::default(),
+@@ -566,6 +570,8 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             self.display_context.release_dmabuf(dmabuf_id)?;
+         }
+ 
++        #[cfg(target_os = "macos")]
++        self.videos.resource_gone(resource_id);
+         self.rutabaga.unref_resource(resource_id)?;
+         Ok(OkNoData)
+     }
+@@ -884,6 +890,8 @@ impl<B: DisplayContext> VirtioGpu<B> {
+ 
+     /// Destroys a rutabaga context.
+     pub fn destroy_context(&mut self, ctx_id: u32) -> VirtioGpuResult {
++        #[cfg(target_os = "macos")]
++        self.videos.context_gone(ctx_id);
+         self.rutabaga.destroy_context(ctx_id)?;
+         Ok(OkNoData)
+     }
+@@ -907,6 +915,19 @@ impl<B: DisplayContext> VirtioGpu<B> {
+         commands: &mut [u8],
+         fence_ids: &[u64],
+     ) -> VirtioGpuResult {
++        #[cfg(target_os = "macos")]
++        if super::video::Videos::is_ours(commands) {
++            let (rutabaga, resources) = (&mut self.rutabaga, &self.resources);
++            let done = self.videos.command(ctx_id, commands, |id| {
++                let size = resources.get(&id)?.size;
++                let export = rutabaga.export_blob(id).ok()?;
++                match &export.as_mesa_handle()?.os_handle {
++                    RutabagaDescriptor::Fd(fd) => Some((fd.try_clone().ok()?, size as usize)),
++                    _ => None,
++                }
++            });
++            return done.map(|()| OkNoData).ok_or(ErrInvalidParameter);
++        }
+         self.rutabaga.submit_command(ctx_id, commands, fence_ids)?;
+         Ok(OkNoData)
+     }
+@@ -1222,6 +1243,8 @@ mod test {
+             .set_use_shareable_ring_blob(true)
+             .build()
+             .unwrap(),
++            #[cfg(target_os = "macos")]
++            videos: Default::default(),
+             resources: Default::default(),
+             fence_state: Default::default(),
+             map_sender,

@@ -1,0 +1,94 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Sat, 19 Dec 2026 19:10:12 +0100
+Subject: [PATCH] vulkan/wsi/wayland: mark opaque IOSurface swapchains with an
+ opaque region
+
+wp_iosurface_v1 carries one format, premultiplied BGRA, so an IOSurface
+buffer cannot say "ignore alpha" the way wl_shm (XRGB8888) and dma-buf
+(XRGB/XBGR) buffers do. Applications that request
+VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR may still write any alpha (vkcube
+clears to alpha 0.2), and the compositor blended those pixels.
+
+For such swapchains, set an opaque region covering the whole surface
+(wl_compositor is bound on Darwin for wl_compositor.create_region); the
+compositor draws an opaque surface without blending. Swapchains with
+PRE_MULTIPLIED alpha leave the application's opaque region alone.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/vulkan/wsi/wsi_common_wayland.c | 33 +++++++++++++++++++++++++++++
+ 1 file changed, 33 insertions(+)
+
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index eda9063..7a1f464 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -131,6 +131,8 @@ struct wsi_wl_display {
+    struct wp_iosurface_manager_v1 *iosurface_manager;
+    char *iosurface_service_name;
+    mach_port_t iosurface_service;
++   /* Only to create opaque regions, see wsi_wl_swapchain_set_opaque(). */
++   struct wl_compositor *wl_compositor;
+ #endif
+ 
+    struct dmabuf_feedback dmabuf_feedback;
+@@ -1652,6 +1654,25 @@ wsi_wl_display_restrict_to_iosurface_formats(struct wsi_wl_display *display)
+    display->formats = formats;
+ }
+ 
++/* wp_iosurface_v1 has a single, premultiplied-alpha format, so unlike wl_shm
++ * (XRGB8888) and dma-buf (XRGB/XBGR formats) the buffer cannot say that its
++ * alpha channel is to be ignored. For VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR,
++ * mark the whole surface opaque instead; the compositor then draws it
++ * without blending, whatever the application wrote to alpha.
++ */
++static void
++wsi_wl_swapchain_set_opaque(struct wsi_wl_display *display,
++                            struct wl_surface *surface)
++{
++   if (!display->wl_compositor)
++      return;
++
++   struct wl_region *region = wl_compositor_create_region(display->wl_compositor);
++   wl_region_add(region, 0, 0, INT32_MAX, INT32_MAX);
++   wl_surface_set_opaque_region(surface, region);
++   wl_region_destroy(region);
++}
++
+ #define WSI_WL_IOSURFACE_MSG_ID 0x494f5346u /* 'IOSF' */
+ 
+ /* Sends the IOSurface and its cookie to the compositor's Mach service. The
+@@ -1728,6 +1749,9 @@ registry_handle_global(void *data, struct wl_registry *registry,
+          wl_registry_bind(registry, name, &wp_iosurface_manager_v1_interface, 1);
+       wp_iosurface_manager_v1_add_listener(display->iosurface_manager,
+                                            &iosurface_manager_listener, display);
++   } else if (strcmp(interface, wl_compositor_interface.name) == 0) {
++      display->wl_compositor =
++         wl_registry_bind(registry, name, &wl_compositor_interface, 1);
+    }
+ #endif
+ 
+@@ -1813,6 +1837,8 @@ wsi_wl_display_finish(struct wsi_wl_display *display)
+ #if DETECT_OS_APPLE
+    if (display->iosurface_manager)
+       wp_iosurface_manager_v1_destroy(display->iosurface_manager);
++   if (display->wl_compositor)
++      wl_compositor_destroy(display->wl_compositor);
+    free(display->iosurface_service_name);
+    if (display->iosurface_service != MACH_PORT_NULL)
+       mach_port_deallocate(mach_task_self(), display->iosurface_service);
+@@ -4389,6 +4415,13 @@ wsi_wl_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+       chain->images[i].busy = false;
+    }
+ 
++#if DETECT_OS_APPLE
++   /* Takes effect with the first present's commit. */
++   if (buffer_type == WSI_WL_BUFFER_IOSURFACE &&
++       pCreateInfo->compositeAlpha == VK_COMPOSITE_ALPHA_OPAQUE_BIT_KHR)
++      wsi_wl_swapchain_set_opaque(dpy, wsi_wl_surface->wayland_surface.wrapper);
++#endif
++
+    chain->present_ids.valid_refresh_nsec = false;
+    chain->present_ids.refresh_nsec = 0;
+ 

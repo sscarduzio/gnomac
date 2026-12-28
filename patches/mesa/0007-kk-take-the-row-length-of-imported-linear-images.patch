@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 11:04:13 +0100
+Subject: [PATCH] kk: take the row length of imported linear images
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/kosmickrisp/vulkan/kk_image.c | 20 ++++++++++++++++++++
+ 1 file changed, 20 insertions(+)
+
+diff --git a/src/kosmickrisp/vulkan/kk_image.c b/src/kosmickrisp/vulkan/kk_image.c
+index fd5d532..1df92d9 100644
+--- a/src/kosmickrisp/vulkan/kk_image.c
++++ b/src/kosmickrisp/vulkan/kk_image.c
+@@ -610,6 +610,26 @@ kk_image_init(struct kk_device *dev, struct kk_image *image,
+                            &image->planes[plane].layout);
+    }
+ 
++   /* Memory from elsewhere comes with its own row length. We don't have the
++    * extension, but Venus' emulation of it passes the struct on.
++    */
++   const VkImageDrmFormatModifierExplicitCreateInfoEXT *drm =
++      vk_find_struct_const(
++         pCreateInfo->pNext,
++         IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
++   if (drm && pCreateInfo->tiling == VK_IMAGE_TILING_LINEAR &&
++       image->plane_count == 1) {
++      struct kk_image_layout *layout = &image->planes[0].layout;
++      const uint64_t pitch = drm->pPlaneLayouts[0].rowPitch;
++      if (pitch < layout->linear_stride_B || pitch > UINT32_MAX ||
++          pitch % layout->align_B)
++         return vk_error(
++            dev, VK_ERROR_INVALID_DRM_FORMAT_MODIFIER_PLANE_LAYOUT_EXT);
++      layout->linear_stride_B = pitch;
++      layout->layer_stride_B = pitch * layout->height_px;
++      layout->size_B = layout->layer_stride_B;
++   }
++
+    return VK_SUCCESS;
+ }
+ 

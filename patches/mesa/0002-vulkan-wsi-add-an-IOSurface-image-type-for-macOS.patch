@@ -1,0 +1,328 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Sat, 19 Dec 2026 19:08:13 +0100
+Subject: [PATCH] vulkan/wsi: add an IOSurface image type for macOS
+
+WSI_IMAGE_TYPE_IOSURFACE backs each swapchain image with its own
+IOSurface (single plane, 'BGRA', bytes per row aligned with
+IOSurfaceAlignProperty) and lets the driver render into it directly:
+the driver implements wsi_device::metal.create_iosurface_memory, which
+returns a VkDeviceMemory aliasing the IOSurface, and binds the WSI image
+to it. No blit image, no blit command buffers. A window-system backend
+can then hand the IOSurface to a compositor without copying.
+
+Only B8G8R8A8_UNORM/SRGB are supported (wsi_iosurface_image_supported).
+
+There is no way to pass a GPU fence along with an IOSurface, so
+wsi_common_queue_present() waits for the present fence before calling
+the backend, as it already does for CPU images.
+
+Built on Darwin only (wsi_common_iosurface.c, CoreFoundation and
+IOSurface frameworks).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/vulkan/meson.build                |   7 ++
+ src/vulkan/wsi/meson.build            |   4 +
+ src/vulkan/wsi/wsi_common.c           |  19 +++-
+ src/vulkan/wsi/wsi_common.h           |  10 ++
+ src/vulkan/wsi/wsi_common_iosurface.c | 128 ++++++++++++++++++++++++++
+ src/vulkan/wsi/wsi_common_private.h   |  24 +++++
+ 6 files changed, 190 insertions(+), 2 deletions(-)
+ create mode 100644 src/vulkan/wsi/wsi_common_iosurface.c
+
+diff --git a/src/vulkan/meson.build b/src/vulkan/meson.build
+index c4945c5..80d2293 100644
+--- a/src/vulkan/meson.build
++++ b/src/vulkan/meson.build
+@@ -76,6 +76,13 @@ if with_platform_macos
+     modules : ['QuartzCore', 'Metal']
+   )
+ endif
++if host_machine.system() == 'darwin'
++  # wsi_common_iosurface.c
++  vulkan_wsi_deps += dependency(
++    'appleframeworks',
++    modules : ['CoreFoundation', 'IOSurface']
++  )
++endif
+ 
+ idep_vulkan_wsi_defines = declare_dependency(
+   compile_args : vulkan_wsi_list,
+diff --git a/src/vulkan/wsi/meson.build b/src/vulkan/wsi/meson.build
+index 403da70..2589d36 100644
+--- a/src/vulkan/wsi/meson.build
++++ b/src/vulkan/wsi/meson.build
+@@ -9,6 +9,10 @@ if dep_libdrm.found()
+   files_vulkan_wsi += files('wsi_common_drm.c')
+ endif
+ 
++if host_machine.system() == 'darwin'
++  files_vulkan_wsi += files('wsi_common_iosurface.c')
++endif
++
+ if with_platform_x11
+   files_vulkan_wsi += files('wsi_common_x11.c')
+   links_vulkan_wsi += libloader_x11
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index cb80f50..3a0a066 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -445,6 +445,10 @@ get_blit_type(const struct wsi_device *wsi,
+        * considerable. */
+       return WSI_SWAPCHAIN_IMAGE_BLIT;
+    }
++#endif
++#if DETECT_OS_APPLE
++   case WSI_IMAGE_TYPE_IOSURFACE:
++      return WSI_SWAPCHAIN_NO_BLIT;
+ #endif
+    default:
+       UNREACHABLE("Invalid image type");
+@@ -486,6 +490,10 @@ configure_image(const struct wsi_swapchain *chain,
+          container_of(params, const struct wsi_metal_image_params, base);
+       return wsi_metal_configure_image(chain, pCreateInfo, metal_params, info);
+    }
++#endif
++#if DETECT_OS_APPLE
++   case WSI_IMAGE_TYPE_IOSURFACE:
++      return wsi_configure_iosurface_image(chain, pCreateInfo, params, info);
+ #endif
+    default:
+       UNREACHABLE("Invalid image type");
+@@ -1075,6 +1083,10 @@ wsi_destroy_image(const struct wsi_swapchain *chain,
+    wsi->DestroyImage(chain->device, image->blit.image, &chain->alloc);
+    wsi->FreeMemory(chain->device, image->blit.memory, &chain->alloc);
+    wsi->DestroyBuffer(chain->device, image->blit.buffer, &chain->alloc);
++
++#if DETECT_OS_APPLE
++   wsi_iosurface_image_finish(image);
++#endif
+ }
+ 
+ VKAPI_ATTR VkResult VKAPI_CALL
+@@ -2912,8 +2924,11 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+       }
+ 
+       /* CPU images are read by the presentation engine as soon as they are
+-       * presented, so the rendering must be complete. */
+-      if (wsi->sw || swapchain->image_info.image_type == WSI_IMAGE_TYPE_CPU) {
++       * presented, so the rendering must be complete. The same holds for
++       * IOSurface images: there is no way to pass a GPU fence to the
++       * compositor with them. */
++      if (wsi->sw || swapchain->image_info.image_type == WSI_IMAGE_TYPE_CPU ||
++          swapchain->image_info.image_type == WSI_IMAGE_TYPE_IOSURFACE) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+diff --git a/src/vulkan/wsi/wsi_common.h b/src/vulkan/wsi/wsi_common.h
+index fef8aee..551616e 100644
+--- a/src/vulkan/wsi/wsi_common.h
++++ b/src/vulkan/wsi/wsi_common.h
+@@ -164,6 +164,16 @@ struct wsi_device {
+       void (*cmd_blit_image)(VkCommandBuffer cmd,
+                              const VkBlitImageInfo2 *blit_info,
+                              bool opaque_alpha);
++      /* Optional. Creates a VkDeviceMemory that aliases an IOSurface
++       * (IOSurfaceRef) of the given allocation size. Images bound to it must
++       * render directly into the IOSurface, so that the WSI can share the
++       * IOSurface with a compositor without copies (WSI_IMAGE_TYPE_IOSURFACE).
++       * The memory object holds its own reference to the IOSurface.
++       */
++      VkResult (*create_iosurface_memory)(VkDevice device, void *iosurface,
++                                          uint64_t size,
++                                          const VkAllocationCallbacks *alloc,
++                                          VkDeviceMemory *out);
+    } metal;
+ 
+ 
+diff --git a/src/vulkan/wsi/wsi_common_iosurface.c b/src/vulkan/wsi/wsi_common_iosurface.c
+new file mode 100644
+index 0000000..c9534f6
+--- /dev/null
++++ b/src/vulkan/wsi/wsi_common_iosurface.c
+@@ -0,0 +1,128 @@
++/*
++ * Copyright 2026 the wl-iosurface contributors
++ * SPDX-License-Identifier: MIT
++ */
++
++/* Swapchain images backed by IOSurfaces (macOS).
++ *
++ * The WSI allocates one IOSurface per swapchain image and asks the driver for
++ * a VkDeviceMemory aliasing it (wsi_device::metal.create_iosurface_memory).
++ * The application renders straight into the IOSurface; the window-system
++ * backend shares the IOSurface with the compositor. No blit, no copy.
++ *
++ * Only single-plane 'BGRA' (B8G8R8A8 UNORM/SRGB) surfaces are created, which
++ * is what wp_iosurface_v1 accepts. There is no way to pass a GPU fence along
++ * with an IOSurface, so wsi_common_queue_present() waits for the rendering to
++ * complete before the backend presents.
++ */
++
++#include "wsi_common_private.h"
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <IOSurface/IOSurfaceRef.h>
++
++bool
++wsi_iosurface_image_supported(const struct wsi_device *wsi, VkFormat format)
++{
++   if (wsi->metal.create_iosurface_memory == NULL)
++      return false;
++
++   switch (format) {
++   case VK_FORMAT_B8G8R8A8_UNORM:
++   case VK_FORMAT_B8G8R8A8_SRGB:
++      return true;
++   default:
++      return false;
++   }
++}
++
++static void
++dict_set_int(CFMutableDictionaryRef dict, CFStringRef key, int32_t value)
++{
++   CFNumberRef num = CFNumberCreate(kCFAllocatorDefault, kCFNumberSInt32Type,
++                                    &value);
++   CFDictionarySetValue(dict, key, num);
++   CFRelease(num);
++}
++
++static IOSurfaceRef
++create_bgra_iosurface(uint32_t width, uint32_t height)
++{
++   CFMutableDictionaryRef props =
++      CFDictionaryCreateMutable(kCFAllocatorDefault, 0,
++                                &kCFTypeDictionaryKeyCallBacks,
++                                &kCFTypeDictionaryValueCallBacks);
++   if (props == NULL)
++      return NULL;
++
++   const size_t bpe = 4;
++   dict_set_int(props, kIOSurfaceWidth, width);
++   dict_set_int(props, kIOSurfaceHeight, height);
++   dict_set_int(props, kIOSurfaceBytesPerElement, bpe);
++   dict_set_int(props, kIOSurfaceBytesPerRow,
++                IOSurfaceAlignProperty(kIOSurfaceBytesPerRow, width * bpe));
++   dict_set_int(props, kIOSurfacePixelFormat, 'BGRA');
++
++   IOSurfaceRef surface = IOSurfaceCreate(props);
++   CFRelease(props);
++   return surface;
++}
++
++static VkResult
++wsi_create_iosurface_image_mem(const struct wsi_swapchain *chain,
++                               const struct wsi_image_info *info,
++                               struct wsi_image *image)
++{
++   const struct wsi_device *wsi = chain->wsi;
++
++   IOSurfaceRef surface = create_bgra_iosurface(info->create.extent.width,
++                                                info->create.extent.height);
++   if (surface == NULL)
++      return VK_ERROR_OUT_OF_DEVICE_MEMORY;
++
++   VkResult result =
++      wsi->metal.create_iosurface_memory(chain->device, surface,
++                                         IOSurfaceGetAllocSize(surface),
++                                         &chain->alloc, &image->memory);
++   if (result != VK_SUCCESS) {
++      CFRelease(surface);
++      return result;
++   }
++
++   image->iosurface = (void *)surface;
++   image->num_planes = 1;
++   image->sizes[0] = IOSurfaceGetAllocSize(surface);
++   image->offsets[0] = 0;
++   image->row_pitches[0] = IOSurfaceGetBytesPerRow(surface);
++
++   return VK_SUCCESS;
++}
++
++VkResult
++wsi_configure_iosurface_image(const struct wsi_swapchain *chain,
++                              const VkSwapchainCreateInfoKHR *pCreateInfo,
++                              const struct wsi_base_image_params *params,
++                              struct wsi_image_info *info)
++{
++   assert(params->image_type == WSI_IMAGE_TYPE_IOSURFACE);
++
++   if (!wsi_iosurface_image_supported(chain->wsi, pCreateInfo->imageFormat))
++      return VK_ERROR_FORMAT_NOT_SUPPORTED;
++
++   VkResult result = wsi_configure_image(chain, pCreateInfo, 0, info);
++   if (result != VK_SUCCESS)
++      return result;
++
++   info->create_mem = wsi_create_iosurface_image_mem;
++
++   return VK_SUCCESS;
++}
++
++void
++wsi_iosurface_image_finish(struct wsi_image *image)
++{
++   if (image->iosurface) {
++      CFRelease((IOSurfaceRef)image->iosurface);
++      image->iosurface = NULL;
++   }
++}
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index 58b592a..b022ea2 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -24,6 +24,7 @@
+ #define WSI_COMMON_PRIVATE_H
+ 
+ #include "wsi_common.h"
++#include "util/detect_os.h"
+ #include "util/perf/cpu_trace.h"
+ #include "vk_object.h"
+ #include "vk_sync.h"
+@@ -49,6 +50,7 @@ enum wsi_image_type {
+    WSI_IMAGE_TYPE_DRM,
+    WSI_IMAGE_TYPE_DXGI,
+    WSI_IMAGE_TYPE_METAL,
++   WSI_IMAGE_TYPE_IOSURFACE,
+ };
+ 
+ struct wsi_base_image_params {
+@@ -191,6 +193,10 @@ struct wsi_image {
+    int dma_buf_fd;
+ #endif
+    void *cpu_map;
++#if DETECT_OS_APPLE
++   /* IOSurfaceRef backing the image (WSI_IMAGE_TYPE_IOSURFACE) */
++   void *iosurface;
++#endif
+ 
+    VkQueryPool query_pool;
+    VkCommandBuffer *timestamp_cmd_buffers;
+@@ -619,6 +625,24 @@ wsi_metal_configure_image(const struct wsi_swapchain *chain,
+                           struct wsi_image_info *info);
+ #endif /* defined(VK_USE_PLATFORM_METAL_EXT) */
+ 
++#if DETECT_OS_APPLE
++/* Images backed by an IOSurface that the driver renders to directly, see
++ * wsi_device::metal.create_iosurface_memory. Single plane, 'BGRA'.
++ */
++bool
++wsi_iosurface_image_supported(const struct wsi_device *wsi,
++                              VkFormat format);
++
++VkResult
++wsi_configure_iosurface_image(const struct wsi_swapchain *chain,
++                              const VkSwapchainCreateInfoKHR *pCreateInfo,
++                              const struct wsi_base_image_params *params,
++                              struct wsi_image_info *info);
++
++void
++wsi_iosurface_image_finish(struct wsi_image *image);
++#endif
++
+ #ifdef __cplusplus
+ }
+ #endif

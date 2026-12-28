@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 11:04:13 +0100
+Subject: [PATCH] venus: emulated dma-buf planes may start anywhere
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/venus/vkr_image.c | 16 ++++++++++++++--
+ src/venus/vkr_image.h |  2 ++
+ 2 files changed, 16 insertions(+), 2 deletions(-)
+
+diff --git a/src/venus/vkr_image.c b/src/venus/vkr_image.c
+index 34627c2..06a8eaa 100644
+--- a/src/venus/vkr_image.c
++++ b/src/venus/vkr_image.c
+@@ -33,17 +33,24 @@ vkr_dispatch_vkCreateImage(struct vn_dispatch_context *dispatch,
+ 
+    /* linear, so that the memory means the same to whoever else gets it */
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
++   VkDeviceSize offset = 0;
+    if (vkr_emulates_dma_buf(dev->physical_device)) {
+       VkImageCreateInfo *info = (VkImageCreateInfo *)args->pCreateInfo;
+       const bool dma_buf =
+          vkr_strip_dma_buf(info, VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO);
+       vkr_strip(info, VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_LIST_CREATE_INFO_EXT);
+-      vkr_strip(info, VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
++      /* stays: KosmicKrisp takes the row length from it, the start is for the bind */
++      const VkImageDrmFormatModifierExplicitCreateInfoEXT *layout = vkr_find_struct(
++         info->pNext, VK_STRUCTURE_TYPE_IMAGE_DRM_FORMAT_MODIFIER_EXPLICIT_CREATE_INFO_EXT);
++      if (layout && layout->drmFormatModifierPlaneCount)
++         offset = layout->pPlaneLayouts[0].offset;
+       if (dma_buf || info->tiling == VK_IMAGE_TILING_DRM_FORMAT_MODIFIER_EXT)
+          info->tiling = VK_IMAGE_TILING_LINEAR;
+    }
+ 
+-   vkr_image_create_and_add(dispatch->data, args);
++   struct vkr_image *img = vkr_image_create_and_add(dispatch->data, args);
++   if (img)
++      img->offset = offset;
+ }
+ 
+ static void
+@@ -117,6 +124,7 @@ vkr_dispatch_vkBindImageMemory(UNUSED struct vn_dispatch_context *dispatch,
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   args->memoryOffset += vkr_image_from_handle(args->image)->offset;
+    vn_replace_vkBindImageMemory_args_handle(args);
+    args->ret =
+       vk->BindImageMemory(args->device, args->image, args->memory, args->memoryOffset);
+@@ -129,6 +137,10 @@ vkr_dispatch_vkBindImageMemory2(UNUSED struct vn_dispatch_context *dispatch,
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
++   for (uint32_t i = 0; i < args->bindInfoCount; i++) {
++      VkBindImageMemoryInfo *info = (VkBindImageMemoryInfo *)&args->pBindInfos[i];
++      info->memoryOffset += vkr_image_from_handle(info->image)->offset;
++   }
+    vn_replace_vkBindImageMemory2_args_handle(args);
+    args->ret = vk->BindImageMemory2(args->device, args->bindInfoCount, args->pBindInfos);
+ }
+diff --git a/src/venus/vkr_image.h b/src/venus/vkr_image.h
+index 70a9800..60d4972 100644
+--- a/src/venus/vkr_image.h
++++ b/src/venus/vkr_image.h
+@@ -10,6 +10,8 @@
+ 
+ struct vkr_image {
+    struct vkr_object base;
++   /* emulated dma-buf: where in the memory the plane starts */
++   VkDeviceSize offset;
+ };
+ VKR_DEFINE_OBJECT_CAST(image, VK_OBJECT_TYPE_IMAGE, VkImage)
+ 

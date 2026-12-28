@@ -1,0 +1,206 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 08:42:49 +0100
+Subject: [PATCH] virtio-gpu: implement SET_SCANOUT_BLOB with the display
+ backend's dmabuf calls
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/gpu/virtio_gpu.rs | 84 +++++++++++++++++++++++-
+ src/devices/src/virtio/gpu/worker.rs     | 37 ++++++++++-
+ 2 files changed, 117 insertions(+), 4 deletions(-)
+
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index 7559a00..7d0eb99 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -20,7 +20,7 @@ use super::protocol::{
+ use crate::virtio::CrossDomainChannel;
+ #[cfg(target_os = "macos")]
+ use crossbeam_channel::{Sender, unbounded};
+-use krun_display::{DisplayBackend, DisplayContext, Rect, ResourceFormat};
++use krun_display::{DisplayBackend, DisplayContext, DmabufInfo, Rect, ResourceFormat};
+ use libc::c_void;
+ use nix::sys::stat::fstat;
+ #[cfg(target_os = "linux")]
+@@ -276,6 +276,7 @@ struct VirtioGpuResource {
+     size: u64, // only for blob resources
+     shmem_offset: Option<u64>,
+     rutabaga_external_mapping: bool,
++    dmabuf: Option<(DmabufInfo, u32)>, // how the display backend knows a blob
+ }
+ 
+ impl VirtioGpuResource {
+@@ -297,11 +298,13 @@ impl VirtioGpuResource {
+             format,
+             shmem_offset: None,
+             rutabaga_external_mapping: false,
++            dmabuf: None,
+         }
+     }
+ }
+ 
+ pub struct VirtioGpuScanout {
++    blob: bool,
+     resource_id: u32,
+     width: u32,
+     height: u32,
+@@ -559,10 +562,83 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             self.rutabaga.unmap(resource_id)?;
+         }
+ 
++        if let Some((_, dmabuf_id)) = resource.dmabuf {
++            self.display_context.release_dmabuf(dmabuf_id)?;
++        }
++
+         self.rutabaga.unref_resource(resource_id)?;
+         Ok(OkNoData)
+     }
+ 
++    /// Shows a blob as it is: the display backend gets its memory, nothing is read back.
++    pub fn set_scanout_blob(
++        &mut self,
++        scanout_id: u32,
++        resource_id: u32,
++        rect: Rect,
++        info: DmabufInfo,
++    ) -> VirtioGpuResult {
++        if resource_id == 0 {
++            return self.set_scanout(scanout_id, 0, 0, 0);
++        }
++        if scanout_id as usize >= self.displays.len() {
++            return Err(ErrInvalidScanoutId);
++        }
++
++        let resource = self
++            .resources
++            .get_mut(&resource_id)
++            .ok_or(ErrInvalidResourceId)?;
++        let plane = info.planes[0];
++        let end = u64::from(plane.offset) + u64::from(plane.stride) * u64::from(info.height);
++        if end > resource.size || u64::from(plane.stride) < u64::from(info.width) * 4 {
++            return Err(ErrInvalidParameter);
++        }
++
++        let dmabuf_id = match resource.dmabuf {
++            Some((known, id)) if known == info => id,
++            old => {
++                if let Some((_, id)) = old {
++                    self.display_context.release_dmabuf(id)?;
++                    resource.dmabuf = None;
++                }
++                let export = self.rutabaga.export_blob(resource_id)?;
++                let handle = export.as_mesa_handle().ok_or(ErrUnspec)?;
++                #[cfg(target_os = "macos")]
++                let fd = match &handle.os_handle {
++                    RutabagaDescriptor::Fd(fd) => fd.as_fd(),
++                    _ => return Err(ErrUnspec),
++                };
++                #[cfg(not(target_os = "macos"))]
++                let fd = handle.os_handle.as_fd();
++                let fd = fd.try_clone_to_owned().map_err(|_| ErrUnspec)?;
++                let id = self
++                    .display_context
++                    .import_dmabuf([Some(fd), None, None, None], info)?;
++                resource.dmabuf = Some((info, id));
++                id
++            }
++        };
++        resource.scanouts.enable(scanout_id);
++
++        let scanout = &mut self.scanouts[scanout_id as usize];
++        if let Some(old) = scanout.as_ref().map(|s| s.resource_id)
++            && old != resource_id
++            && let Some(old) = self.resources.get_mut(&old)
++        {
++            old.scanouts.disable(scanout_id);
++        }
++        self.display_context
++            .configure_scanout_dmabuf(scanout_id, dmabuf_id, Some(&rect))?;
++        *scanout = Some(VirtioGpuScanout {
++            blob: true,
++            resource_id,
++            width: rect.width,
++            height: rect.height,
++        });
++        Ok(OkNoData)
++    }
++
+     pub fn set_scanout(
+         &mut self,
+         scanout_id: u32,
+@@ -613,6 +689,7 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             .configure_scanout_frame(scanout_id, width, height, format)?;
+ 
+         *scanout = Some(VirtioGpuScanout {
++            blob: false,
+             resource_id,
+             width,
+             height,
+@@ -659,6 +736,11 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             let Some(Some(scanout)) = self.scanouts.get(scanout_id as usize) else {
+                 continue;
+             };
++            if scanout.blob {
++                self.display_context
++                    .present_dmabuf(scanout_id, Some(&rect))?;
++                continue;
++            }
+             let frame_id = self.display_context.alloc_frame(scanout_id)?;
+             let read = {
+                 let buffer = self.display_context.frame_buffer(frame_id)?;
+diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
+index 952f439..f156282 100644
+--- a/src/devices/src/virtio/gpu/worker.rs
++++ b/src/devices/src/virtio/gpu/worker.rs
+@@ -27,7 +27,7 @@ use crate::virtio::gpu::protocol::{VIRTIO_GPU_FLAG_FENCE, VIRTIO_GPU_FLAG_INFO_R
+ use crate::virtio::gpu::virtio_gpu::VirtioGpuRing;
+ use crate::virtio::{DeviceShm, InterruptTransport};
+ use krun_display::DisplayBackend;
+-use krun_display::Rect;
++use krun_display::{DmabufInfo, DmabufPlane, Rect};
+ 
+ pub struct Worker<F> {
+     control_evt: EventFd,
+@@ -333,8 +333,39 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+                     mem,
+                 )
+             }
+-            GpuCommand::SetScanoutBlob(_info) => {
+-                panic!("virtio_gpu: GpuCommand::SetScanoutBlob unimplemented");
++            GpuCommand::SetScanoutBlob(info) => {
++                let rect = Rect {
++                    x: info.r.x,
++                    y: info.r.y,
++                    width: info.r.width,
++                    height: info.r.height,
++                };
++                // virtio names the same formats that 2D scanouts have
++                let fourcc = match info.format {
++                    1 => *b"AR24",
++                    2 => *b"XR24",
++                    67 => *b"AB24",
++                    134 => *b"XB24",
++                    _ if info.resource_id == 0 => [0; 4],
++                    _ => return Err(GpuResponse::ErrInvalidParameter),
++                };
++                let mut planes = [DmabufPlane::default(); 4];
++                planes[0] = DmabufPlane {
++                    stride: info.strides[0],
++                    offset: info.offsets[0],
++                };
++                virtio_gpu.set_scanout_blob(
++                    info.scanout_id,
++                    info.resource_id,
++                    rect,
++                    DmabufInfo {
++                        planes,
++                        width: info.width,
++                        height: info.height,
++                        fourcc: u32::from_le_bytes(fourcc),
++                        modifier: 0,
++                    },
++                )
+             }
+             GpuCommand::ResourceMapBlob(info) => {
+                 let resource_id = info.resource_id;

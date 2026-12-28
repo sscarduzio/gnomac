@@ -1,0 +1,139 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Sat, 19 Dec 2026 18:29:04 +0100
+Subject: [PATCH] vulkan/wsi/wayland: use wl_shm images when built without
+ libdrm
+
+The dma-buf image path (WSI_IMAGE_TYPE_DRM) is compiled out without
+libdrm, which is the case on Darwin (-Dplatforms=macos,wayland). A
+non-sw device therefore had no usable Wayland image type: it only bound
+zwp_linux_dmabuf_v1 and failed when the compositor offered wl_shm only.
+
+Add wsi_wl_use_shm(), true when HAVE_LIBDRM is undefined and otherwise
+equal to wsi_device->sw, and use it wherever the Wayland WSI checked
+wsi_device->sw. This makes KosmicKrisp present through wl_shm (CPU images,
+host-pointer import when available) without MESA_VK_WSI_DEBUG=sw.
+
+wsi_common_queue_present() only waited for the present fence when
+wsi->sw was set; also wait whenever the swapchain uses CPU images, since
+the compositor reads them as soon as they are committed. Behaviour on
+libdrm builds is unchanged (CPU images there imply wsi->sw).
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/vulkan/wsi/wsi_common.c         |  4 +++-
+ src/vulkan/wsi/wsi_common_wayland.c | 30 +++++++++++++++++++++--------
+ 2 files changed, 25 insertions(+), 9 deletions(-)
+
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 0a261f2..cb80f50 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -2911,7 +2911,9 @@ wsi_common_queue_present(const struct wsi_device *wsi,
+ #endif
+       }
+ 
+-      if (wsi->sw) {
++      /* CPU images are read by the presentation engine as soon as they are
++       * presented, so the rendering must be complete. */
++      if (wsi->sw || swapchain->image_info.image_type == WSI_IMAGE_TYPE_CPU) {
+          wsi->WaitForFences(vk_device_to_handle(dev),
+                             1, &swapchain->fences[image_index], true, ~0ull);
+       }
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index 1d69e0b..f605df5 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -171,6 +171,20 @@ struct wsi_wl_image {
+    struct wp_linux_drm_syncobj_timeline_v1 *wl_syncobj_timeline[WSI_ES_COUNT];
+ };
+ 
++/* The dma-buf image path needs libdrm. Without it (e.g. on Darwin) the only
++ * way to share images with the compositor is wl_shm, so always behave as if
++ * MESA_VK_WSI_DEBUG=sw was set for Wayland surfaces.
++ */
++static inline bool
++wsi_wl_use_shm(const struct wsi_device *wsi_device)
++{
++#ifdef HAVE_LIBDRM
++   return wsi_device->sw;
++#else
++   return true;
++#endif
++}
++
+ enum wsi_wl_buffer_type {
+    WSI_WL_BUFFER_NATIVE,
+    WSI_WL_BUFFER_GPU_SHM,
+@@ -1885,7 +1899,7 @@ wsi_GetPhysicalDeviceWaylandPresentationSupportKHR(VkPhysicalDevice physicalDevi
+ 
+    struct wsi_wl_display display;
+    VkResult ret = wsi_wl_display_init(wsi, &display, wl_display, false,
+-                                      wsi_device->sw, "mesa presentation support query");
++                                      wsi_wl_use_shm(wsi_device), "mesa presentation support query");
+    if (ret == VK_SUCCESS)
+       wsi_wl_display_finish(&display);
+ 
+@@ -1961,7 +1975,7 @@ wsi_wl_surface_get_capabilities(VkIcdSurfaceBase *icd_surface,
+ 
+    if (!wsi_wl_surface->display) {
+       if (wsi_wl_display_init(wsi, &temp_display, surface->display, true,
+-                              wsi_device->sw, "mesa image count query"))
++                              wsi_wl_use_shm(wsi_device), "mesa image count query"))
+          return VK_ERROR_SURFACE_LOST_KHR;
+       display = &temp_display;
+    }
+@@ -2018,7 +2032,7 @@ wsi_wl_surface_check_presentation(VkIcdSurfaceBase *icd_surface,
+    struct wsi_wl_display display;
+ 
+    if (wsi_wl_display_init(wsi, &display, surface->display, true,
+-                           wsi_device->sw, "mesa check wp_presentation"))
++                           wsi_wl_use_shm(wsi_device), "mesa check wp_presentation"))
+       return VK_ERROR_SURFACE_LOST_KHR;
+ 
+    if (has_wp_presentation)
+@@ -2052,7 +2066,7 @@ wsi_wl_surface_get_present_modes(VkIcdSurfaceBase *icd_surface,
+ 
+    struct wsi_wl_display display;
+    if (wsi_wl_display_init(wsi, &display, surface->display, true,
+-                           wsi_device->sw, "mesa present modes query"))
++                           wsi_wl_use_shm(wsi_device), "mesa present modes query"))
+       return VK_ERROR_SURFACE_LOST_KHR;
+ 
+    VkPresentModeKHR present_modes[WSI_WL_MAX_PRESENT_MODES];
+@@ -2284,7 +2298,7 @@ wsi_wl_surface_get_formats(VkIcdSurfaceBase *icd_surface,
+ 
+    struct wsi_wl_display display;
+    if (wsi_wl_display_init(wsi, &display, surface->display, true,
+-                           wsi_device->sw, "mesa formats query"))
++                           wsi_wl_use_shm(wsi_device), "mesa formats query"))
+       return VK_ERROR_SURFACE_LOST_KHR;
+ 
+    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormatKHR, out,
+@@ -2329,7 +2343,7 @@ wsi_wl_surface_get_formats2(VkIcdSurfaceBase *icd_surface,
+ 
+    struct wsi_wl_display display;
+    if (wsi_wl_display_init(wsi, &display, surface->display, true,
+-                           wsi_device->sw, "mesa formats2 query"))
++                           wsi_wl_use_shm(wsi_device), "mesa formats2 query"))
+       return VK_ERROR_SURFACE_LOST_KHR;
+ 
+    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormat2KHR, out,
+@@ -2622,7 +2636,7 @@ static VkResult wsi_wl_surface_init(struct wsi_wl_surface *wsi_wl_surface,
+       return VK_SUCCESS;
+ 
+    result = wsi_wl_display_create(wsi, wsi_wl_surface->base.display,
+-                                  wsi_device->sw, &wsi_wl_surface->display);
++                                  wsi_wl_use_shm(wsi_device), &wsi_wl_surface->display);
+    if (result != VK_SUCCESS)
+       goto fail;
+ 
+@@ -3997,7 +4011,7 @@ wsi_wl_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+    struct wsi_drm_image_params drm_image_params;
+    uint32_t num_drm_modifiers = 0;
+    const uint64_t *drm_modifiers = NULL;
+-   if (wsi_device->sw) {
++   if (wsi_wl_use_shm(wsi_device)) {
+       cpu_image_params = (struct wsi_cpu_image_params) {
+          .base.image_type = WSI_IMAGE_TYPE_CPU,
+       };

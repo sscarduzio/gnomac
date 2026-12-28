@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 11:24:53 +0100
+Subject: [PATCH] virtio-gpu: H.264 as well
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/gpu/video.rs | 72 +++++++++++++++++++++--------
+ 1 file changed, 53 insertions(+), 19 deletions(-)
+
+diff --git a/src/devices/src/virtio/gpu/video.rs b/src/devices/src/virtio/gpu/video.rs
+index abe0037..c0aaf38 100644
+--- a/src/devices/src/virtio/gpu/video.rs
++++ b/src/devices/src/virtio/gpu/video.rs
+@@ -18,8 +18,9 @@ pub const MAGIC: u32 = u32::from_le_bytes(*b"GMVD");
+ const HELLO: u32 = 0; // is there a decoder for this codec?
+ const DECODE: u32 = 1;
+ const CLOSE: u32 = 2;
+-const HEADER: usize = 40;
++const HEADER: usize = 48;
+ const VP9: u32 = u32::from_be_bytes(*b"vp09");
++const H264: u32 = u32::from_be_bytes(*b"avc1");
+ const DONE: u32 = 1;
+ const FAILED: u32 = 2;
+ const BIGGEST: usize = 8192;
+@@ -71,7 +72,10 @@ struct Frame {
+     height: usize,
+     stride: usize,
+     chroma: usize,
++    codec: u32,
+     data: Vec<u8>,
++    /// For H.264: its settings, an avcC. For VP9 empty, they are in the frames.
++    config: Vec<u8>,
+ }
+ 
+ /// The decoders of all guest contexts, each with a thread, and the blobs they write to.
+@@ -89,7 +93,7 @@ impl Videos {
+     /// `blob` finds a resource's memory. None: the command made no sense.
+     pub fn command(&mut self, ctx: u32, command: &[u8], blob: impl FnOnce(u32) -> Option<(std::os::fd::OwnedFd, usize)>) -> Option<()> {
+         let word = |i: usize| u32::from_le_bytes(command[4 * i..4 * i + 4].try_into().unwrap());
+-        let [op, decoder, codec, resource, number, width, height, stride, chroma] = std::array::from_fn(|i| word(i + 1));
++        let [op, decoder, codec, resource, number, width, height, stride, chroma, config] = std::array::from_fn(|i| word(i + 1));
+         if op == CLOSE {
+             self.decoders.remove(&(ctx, decoder));
+             return Some(());
+@@ -106,18 +110,21 @@ impl Videos {
+         };
+         let [width, height, stride, chroma] = [width, height, stride, chroma].map(|v| v as usize);
+         match op {
+-            HELLO => blob.finish(number, codec == VP9 && supported(codec)),
++            HELLO => blob.finish(number, matches!(codec, VP9 | H264) && supported(codec)),
+             DECODE => {
+                 let fits = (1..=BIGGEST).contains(&width)
+                     && (1..=BIGGEST).contains(&height)
+                     && stride >= width.next_multiple_of(2)
+                     && chroma >= stride * height
+                     && stride.checked_mul(height.div_ceil(2)).and_then(|n| n.checked_add(chroma)).is_some_and(|n| n <= blob.size - 16);
+-                if !fits || codec != VP9 {
++                let config = config as usize;
++                if !fits || !matches!(codec, VP9 | H264) || config > command.len() - HEADER {
+                     blob.finish(number, false);
+                     return None;
+                 }
+-                let frame = Frame { blob, number, width, height, stride, chroma, data: command[HEADER..].to_vec() };
++                let (data, config) = command[HEADER..].split_at(command.len() - HEADER - config);
++                let (data, config) = (data.to_vec(), config.to_vec());
++                let frame = Frame { blob, number, width, height, stride, chroma, codec, data, config };
+                 let to = self.decoders.entry((ctx, decoder)).or_insert_with(|| {
+                     // bounded: a guest that never waits must not fill our memory
+                     let (to, frames) = bounded::<Frame>(16);
+@@ -206,6 +213,7 @@ unsafe extern "C" {
+     fn VTDecompressionSessionCreate(a: Ref, format: Ref, decoder: Ref, pictures: Ref, callback: *const Callback, out: *mut Ref) -> i32;
+     fn VTDecompressionSessionDecodeFrame(session: Ref, sample: Ref, flags: u32, frame: *mut c_void, info: *mut u32) -> i32;
+     fn VTDecompressionSessionInvalidate(session: Ref);
++    fn VTDecompressionSessionCanAcceptFormatDescription(session: Ref, format: Ref) -> u8;
+ }
+ 
+ fn supported(codec: u32) -> bool {
+@@ -245,6 +253,7 @@ struct Session {
+     session: Owned,
+     format: Owned,
+     size: (usize, usize),
++    config: Vec<u8>,
+ }
+ impl Drop for Session {
+     fn drop(&mut self) {
+@@ -253,27 +262,54 @@ impl Drop for Session {
+     }
+ }
+ 
++/// What VideoToolbox needs to know about the stream.
++fn format(f: &Frame) -> Result<Owned, i32> {
++    // version, flags, profile 0, level 5.1, 8 bits and 4:2:0, BT.709
++    let vpcc = [1u8, 0, 0, 0, 0, 51, 8 << 4 | 1 << 1, 1, 1, 1, 0, 0];
++    let (name, atom) = if f.codec == VP9 { (c"vpcC", &vpcc[..]) } else { (c"avcC", &f.config[..]) };
++    // SAFETY: plain C calls; everything passed lives through them and is retained by whoever keeps it.
++    unsafe {
++        let name = Owned(CFStringCreateWithCString(null(), name.as_ptr(), 0x0800_0100));
++        let atom = Owned(CFDataCreate(null(), atom.as_ptr(), atom.len() as isize));
++        let atoms = dictionary(name.0, atom.0);
++        let extensions = dictionary(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms.0);
++        made(|out| CMVideoFormatDescriptionCreate(null(), f.codec, f.width as i32, f.height as i32, extensions.0, out))
++    }
++}
++
+ impl Session {
+     fn new(f: &Frame) -> Result<Self, i32> {
+-        let size = (f.width, f.height);
+-        // version, flags, profile 0, level 5.1, 8 bits and 4:2:0, BT.709
+-        let vpcc = [1u8, 0, 0, 0, 0, 51, 8 << 4 | 1 << 1, 1, 1, 1, 0, 0];
+         let nv12 = u32::from_be_bytes(*b"420v");
+         let callback = Callback { output, context: null_mut() };
+-        // SAFETY: plain C calls; everything passed lives through them and is retained by whoever keeps it.
++        let format = format(f)?;
++        // SAFETY: as in `format`.
+         unsafe {
+-            VTRegisterSupplementalVideoDecoderIfAvailable(VP9);
+-            let name = Owned(CFStringCreateWithCString(null(), c"vpcC".as_ptr(), 0x0800_0100));
+-            let atom = Owned(CFDataCreate(null(), vpcc.as_ptr(), vpcc.len() as isize));
+-            let atoms = dictionary(name.0, atom.0);
+-            let extensions = dictionary(kCMFormatDescriptionExtension_SampleDescriptionExtensionAtoms, atoms.0);
+-            let format = made(|out| CMVideoFormatDescriptionCreate(null(), VP9, size.0 as i32, size.1 as i32, extensions.0, out))?;
++            VTRegisterSupplementalVideoDecoderIfAvailable(f.codec);
+             let decoder = dictionary(kVTVideoDecoderSpecification_RequireHardwareAcceleratedVideoDecoder, kCFBooleanTrue);
+             let kind = Owned(CFNumberCreate(null(), 3, (&raw const nv12).cast()));
+             let pictures = dictionary(kCVPixelBufferPixelFormatTypeKey, kind.0);
+             let session = made(|out| VTDecompressionSessionCreate(null(), format.0, decoder.0, pictures.0, &callback, out))?;
+-            Ok(Self { session, format, size })
++            Ok(Self { session, format, size: (f.width, f.height), config: f.config.clone() })
++        }
++    }
++
++    /// Whether the session can go on with this frame.
++    fn takes(&mut self, f: &Frame) -> bool {
++        if f.codec == VP9 {
++            // a new size needs a new session, but only a key frame can start one
++            let key = f.data.first().is_some_and(|b| b & 0b1100 == 0); // no repeat, a key frame
++            return !key || self.size == (f.width, f.height);
++        }
++        if self.config == f.config {
++            return true;
++        }
++        let Ok(format) = format(f) else { return false };
++        // SAFETY: two live objects.
++        if unsafe { VTDecompressionSessionCanAcceptFormatDescription(self.session.0, format.0) } == 0 {
++            return false;
+         }
++        (self.format, self.config) = (format, f.config.clone());
++        true
+     }
+ }
+ 
+@@ -303,9 +339,7 @@ unsafe extern "C" fn output(_: *mut c_void, target: *mut c_void, status: i32, _:
+ }
+ 
+ fn decode(session: &mut Option<Session>, f: &Frame) -> bool {
+-    let key = f.data.first().is_some_and(|b| b & 0b1100 == 0); // no repeat, a key frame
+-    // a new size needs a new session, but only a key frame can start one
+-    if session.as_ref().is_none_or(|s| key && s.size != (f.width, f.height)) {
++    if session.as_mut().is_none_or(|s| !s.takes(f)) {
+         *session = match Session::new(f) {
+             Ok(s) => Some(s),
+             Err(status) => {

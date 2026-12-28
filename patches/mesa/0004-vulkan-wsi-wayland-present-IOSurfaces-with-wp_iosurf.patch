@@ -1,0 +1,475 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Sat, 19 Dec 2026 19:08:14 +0100
+Subject: [PATCH] vulkan/wsi/wayland: present IOSurfaces with wp_iosurface_v1
+ on macOS
+
+When the compositor advertises wp_iosurface_manager_v1 (an experimental
+protocol carried by Cocoa-Way, XML copied into this directory), use the
+new WSI_WL_BUFFER_IOSURFACE buffer type instead of wl_shm:
+
+- bind the manager and keep the Mach service name from its
+  mach_service event; look the service up once per display
+  (bootstrap_look_up);
+- per swapchain image, create a WSI_IMAGE_TYPE_IOSURFACE image, send
+  the IOSurface's Mach port with a random 64-bit cookie to the service
+  (MACH_SEND_TIMEOUT), then create the wl_buffer with
+  wp_iosurface_manager_v1.create_buffer(cookie);
+- report only B8G8R8A8_UNORM/SRGB surface formats in that case, the
+  only ones the protocol carries, so applications do not pick a format
+  that would silently fall back to wl_shm copies.
+
+Images are reused only after wl_buffer.release as before; rendering is
+complete before commit (see the IOSurface image type). The compositor
+releases a buffer about one frame after it was replaced, so FIFO needs
+at least 3 images; the Wayland minImageCount (3, or 4 without
+wp_fifo_v1) already covers that.
+
+wl_shm remains the fallback when the global is absent, the lookup
+fails, the format is not BGRA8 or the driver lacks the hook.
+MESA_VK_WSI_DEBUG=noiosurface ignores the global.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ src/vulkan/wsi/meson.build          |   4 +
+ src/vulkan/wsi/wp-iosurface-v1.xml  | 123 ++++++++++++++++++
+ src/vulkan/wsi/wsi_common.c         |   1 +
+ src/vulkan/wsi/wsi_common_private.h |   1 +
+ src/vulkan/wsi/wsi_common_wayland.c | 192 ++++++++++++++++++++++++++++
+ 5 files changed, 321 insertions(+)
+ create mode 100644 src/vulkan/wsi/wp-iosurface-v1.xml
+
+diff --git a/src/vulkan/wsi/meson.build b/src/vulkan/wsi/meson.build
+index 2589d36..607a282 100644
+--- a/src/vulkan/wsi/meson.build
++++ b/src/vulkan/wsi/meson.build
+@@ -29,6 +29,10 @@ if with_platform_wayland
+   links_vulkan_wsi += libloader_wayland_helper
+   files_vulkan_wsi += wp_files['linux-drm-syncobj-v1']
+   files_vulkan_wsi += wp_files['color-management-v1']
++  if host_machine.system() == 'darwin'
++    files_vulkan_wsi += mod_wl.scan_xml('wp-iosurface-v1.xml',
++                                        include_core_only : false)
++  endif
+ endif
+ 
+ if with_platform_windows
+diff --git a/src/vulkan/wsi/wp-iosurface-v1.xml b/src/vulkan/wsi/wp-iosurface-v1.xml
+new file mode 100644
+index 0000000..3a197cf
+--- /dev/null
++++ b/src/vulkan/wsi/wp-iosurface-v1.xml
+@@ -0,0 +1,123 @@
++<?xml version="1.0" encoding="UTF-8"?>
++<protocol name="wp_iosurface_v1">
++  <copyright>
++    Copyright 2026 the wl-iosurface contributors
++
++    Permission is hereby granted, free of charge, to any person obtaining a
++    copy of this software and associated documentation files (the "Software"),
++    to deal in the Software without restriction, including without limitation
++    the rights to use, copy, modify, merge, publish, distribute, sublicense,
++    and/or sell copies of the Software, and to permit persons to whom the
++    Software is furnished to do so, subject to the following conditions:
++
++    The above copyright notice and this permission notice (including the next
++    paragraph) shall be included in all copies or substantial portions of the
++    Software.
++
++    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT.  IN NO EVENT SHALL
++    THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
++    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
++    DEALINGS IN THE SOFTWARE.
++  </copyright>
++
++  <description summary="zero-copy IOSurface buffers on macOS">
++    This protocol lets a client on macOS share IOSurface-backed buffers with
++    the compositor without copying pixels.
++
++    A Mach port cannot travel over the Wayland Unix socket, so the IOSurface
++    itself travels over Mach IPC and the Wayland socket carries only a 64-bit
++    cookie that pairs the two:
++
++    1. On bind, the compositor sends wp_iosurface_manager_v1.mach_service
++       with the name of a Mach service in the user's bootstrap namespace.
++    2. The client looks the name up once (bootstrap_look_up) and, for each
++       buffer, sends one Mach message to it (see below). The message must be
++       sent before the matching create_buffer request.
++    3. The client sends create_buffer with the same cookie. The compositor
++       pairs the request with the message.
++
++    Mach message layout (little endian, natural alignment):
++      mach_msg_header_t  msgh_bits = MACH_MSGH_BITS_COMPLEX |
++                                     MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0),
++                         msgh_id = 0x494f5346 ('IOSF'),
++                         msgh_size = sizeof(whole message, no trailer)
++      mach_msg_body_t    msgh_descriptor_count = 1
++      mach_msg_port_descriptor_t  name = IOSurfaceCreateMachPort(surface),
++                                  disposition = MACH_MSG_TYPE_MOVE_SEND,
++                                  type = MACH_MSG_PORT_DESCRIPTOR
++      uint64_t           cookie
++    Clients should send with MACH_SEND_TIMEOUT so a stalled compositor
++    cannot block their render thread.
++
++    The compositor accepts a message only if the kernel-supplied audit token
++    of its sender equals the audit token of the Wayland client that claims
++    the cookie (LOCAL_PEERTOKEN of its socket). The cookie is a pairing key,
++    not a secret. Unclaimed messages are discarded after a few seconds and
++    when the client disconnects.
++
++    Format and size are read from the IOSurface. Version 1 accepts only
++    single-plane 'BGRA' surfaces (B8G8R8A8, 4 bytes per element), holding
++    sRGB-encoded, premultiplied-alpha pixels.
++
++    Synchronisation is implicit and coarse: the client must wait until its
++    GPU work on a surface has completed before committing it, and must not
++    write to a surface between attaching it and receiving wl_buffer.release.
++    The compositor sends wl_buffer.release only after a newer buffer has
++    replaced it and the compositor's own GPU work that sampled it has
++    completed.
++
++    Warning! The protocol described in this file is experimental and
++    backward incompatible changes may be made. Backward compatible changes
++    may be added together with the corresponding interface version bump.
++    Backward incompatible changes are done by bumping the version number in
++    the protocol and interface names and resetting the interface version.
++  </description>
++
++  <interface name="wp_iosurface_manager_v1" version="1">
++    <description summary="factory for IOSurface-backed wl_buffers">
++      A global that turns IOSurfaces received over Mach IPC into wl_buffers.
++    </description>
++
++    <enum name="error">
++      <entry name="unknown_cookie" value="0"
++             summary="no Mach message with this cookie arrived from this client"/>
++      <entry name="bad_surface" value="1"
++             summary="the IOSurface has an unsupported format, plane count or size"/>
++      <entry name="token_mismatch" value="2"
++             summary="the cookie belongs to a Mach message sent by another process"/>
++    </enum>
++
++    <request name="destroy" type="destructor">
++      <description summary="destroy the manager">
++        Destroys the manager. Buffers created from it remain valid.
++      </description>
++    </request>
++
++    <request name="create_buffer">
++      <description summary="create a wl_buffer from a received IOSurface">
++        Claims the IOSurface that this client sent to the compositor's Mach
++        service with the given cookie (cookie = cookie_hi * 2^32 + cookie_lo)
++        and creates a wl_buffer for it. Each cookie can be claimed once.
++
++        If no message with this cookie from this client is found, the
++        unknown_cookie error is raised. If the only message with this cookie
++        came from a different process, the token_mismatch error is raised.
++        If the surface is not supported, the bad_surface error is raised.
++      </description>
++      <arg name="id" type="new_id" interface="wl_buffer"/>
++      <arg name="cookie_hi" type="uint"/>
++      <arg name="cookie_lo" type="uint"/>
++    </request>
++
++    <event name="mach_service">
++      <description summary="name of the compositor's Mach service">
++        Sent once, right after bind. The name is valid for the lifetime of
++        the compositor process.
++      </description>
++      <arg name="name" type="string"/>
++    </event>
++  </interface>
++</protocol>
+diff --git a/src/vulkan/wsi/wsi_common.c b/src/vulkan/wsi/wsi_common.c
+index 3a0a066..57f9565 100644
+--- a/src/vulkan/wsi/wsi_common.c
++++ b/src/vulkan/wsi/wsi_common.c
+@@ -59,6 +59,7 @@ static const struct debug_control debug_control[] = {
+    { "linear",       WSI_DEBUG_LINEAR },
+    { "dxgi",         WSI_DEBUG_DXGI },
+    { "nowlts",       WSI_DEBUG_NOWLTS },
++   { "noiosurface",  WSI_DEBUG_NOIOSURFACE },
+    { NULL, },
+ };
+ 
+diff --git a/src/vulkan/wsi/wsi_common_private.h b/src/vulkan/wsi/wsi_common_private.h
+index b022ea2..da8b9e5 100644
+--- a/src/vulkan/wsi/wsi_common_private.h
++++ b/src/vulkan/wsi/wsi_common_private.h
+@@ -42,6 +42,7 @@ struct wsi_swapchain;
+ #define WSI_DEBUG_LINEAR      (1ull << 3)
+ #define WSI_DEBUG_DXGI        (1ull << 4)
+ #define WSI_DEBUG_NOWLTS      (1ull << 5)
++#define WSI_DEBUG_NOIOSURFACE (1ull << 6)
+ 
+ extern uint64_t WSI_DEBUG;
+ 
+diff --git a/src/vulkan/wsi/wsi_common_wayland.c b/src/vulkan/wsi/wsi_common_wayland.c
+index f605df5..eda9063 100644
+--- a/src/vulkan/wsi/wsi_common_wayland.c
++++ b/src/vulkan/wsi/wsi_common_wayland.c
+@@ -60,9 +60,18 @@
+ #include <util/u_dynarray.h>
+ #include <util/anon_file.h>
+ #include <util/os_time.h>
++#include <util/log.h>
+ 
+ #include <loader/loader_wayland_helper.h>
+ 
++#if DETECT_OS_APPLE
++#include <IOSurface/IOSurfaceRef.h>
++#include <mach/mach.h>
++#include <servers/bootstrap.h>
++#include <stdlib.h>
++#include "wp-iosurface-v1-client-protocol.h"
++#endif
++
+ #ifdef MAJOR_IN_MKDEV
+ #include <sys/mkdev.h>
+ #endif
+@@ -116,6 +125,14 @@ struct wsi_wl_display {
+ 
+    struct wp_color_manager_v1 *color_manager;
+ 
++#if DETECT_OS_APPLE
++   /* wp_iosurface_v1: IOSurface Mach ports go to a Mach service, the
++    * wl_buffer is created on the socket with a matching cookie. */
++   struct wp_iosurface_manager_v1 *iosurface_manager;
++   char *iosurface_service_name;
++   mach_port_t iosurface_service;
++#endif
++
+    struct dmabuf_feedback dmabuf_feedback;
+ 
+    struct u_vector color_primaries;
+@@ -189,6 +206,8 @@ enum wsi_wl_buffer_type {
+    WSI_WL_BUFFER_NATIVE,
+    WSI_WL_BUFFER_GPU_SHM,
+    WSI_WL_BUFFER_SHM_MEMCPY,
++   /* macOS: IOSurface rendered to by the GPU, shared with wp_iosurface_v1 */
++   WSI_WL_BUFFER_IOSURFACE,
+ };
+ 
+ struct wsi_wl_surface {
+@@ -1562,6 +1581,117 @@ static const struct wp_presentation_listener presentation_listener = {
+ #define MESA_WL_FIXES_VERSION 1
+ #endif
+ 
++#if DETECT_OS_APPLE
++static void
++iosurface_manager_handle_mach_service(void *data,
++                                      struct wp_iosurface_manager_v1 *manager,
++                                      const char *name)
++{
++   struct wsi_wl_display *display = data;
++
++   free(display->iosurface_service_name);
++   display->iosurface_service_name = strdup(name);
++}
++
++static const struct wp_iosurface_manager_v1_listener iosurface_manager_listener = {
++   .mach_service = iosurface_manager_handle_mach_service,
++};
++
++/* Looks up the compositor's Mach service once per display. */
++static bool
++wsi_wl_display_iosurface_ready(struct wsi_wl_display *display)
++{
++   if (!display->iosurface_manager || !display->iosurface_service_name)
++      return false;
++
++   if (display->iosurface_service == MACH_PORT_NULL) {
++      mach_port_t port = MACH_PORT_NULL;
++      kern_return_t kr = bootstrap_look_up(bootstrap_port,
++                                           display->iosurface_service_name,
++                                           &port);
++      if (kr != KERN_SUCCESS) {
++         mesa_logw("wp_iosurface_v1: bootstrap_look_up(%s) failed: %d, "
++                   "using wl_shm", display->iosurface_service_name, kr);
++         return false;
++      }
++      display->iosurface_service = port;
++   }
++
++   return true;
++}
++
++/* wp_iosurface_v1 buffers are B8G8R8A8 only. When the compositor offers
++ * them, report just the formats they can carry, so applications do not pick
++ * a format that would silently fall back to wl_shm copies.
++ */
++static void
++wsi_wl_display_restrict_to_iosurface_formats(struct wsi_wl_display *display)
++{
++   const struct wsi_device *wsi = display->wsi_wl->wsi;
++
++   if (!display->iosurface_manager || !display->iosurface_service_name ||
++       !wsi_iosurface_image_supported(wsi, VK_FORMAT_B8G8R8A8_UNORM))
++      return;
++
++   struct u_vector formats;
++   if (!u_vector_init(&formats, 8, sizeof(struct wsi_wl_format)))
++      return;
++
++   struct wsi_wl_format *f;
++   u_vector_foreach(f, &display->formats) {
++      struct wsi_wl_format *dst = NULL;
++      if (wsi_iosurface_image_supported(wsi, f->vk_format))
++         dst = u_vector_add(&formats);
++      if (dst)
++         *dst = *f;
++      else
++         u_vector_finish(&f->modifiers);
++   }
++
++   u_vector_finish(&display->formats);
++   display->formats = formats;
++}
++
++#define WSI_WL_IOSURFACE_MSG_ID 0x494f5346u /* 'IOSF' */
++
++/* Sends the IOSurface and its cookie to the compositor's Mach service. The
++ * layout is defined in wp-iosurface-v1.xml. */
++static kern_return_t
++wsi_wl_send_iosurface(mach_port_t service, IOSurfaceRef surface,
++                      uint64_t cookie)
++{
++   struct {
++      mach_msg_header_t header;
++      mach_msg_body_t body;
++      mach_msg_port_descriptor_t surface;
++      uint64_t cookie;
++   } msg = {0};
++
++   mach_port_t right = IOSurfaceCreateMachPort(surface);
++   if (right == MACH_PORT_NULL)
++      return KERN_FAILURE;
++
++   msg.header.msgh_bits = MACH_MSGH_BITS_COMPLEX |
++                          MACH_MSGH_BITS(MACH_MSG_TYPE_COPY_SEND, 0);
++   msg.header.msgh_size = sizeof(msg);
++   msg.header.msgh_remote_port = service;
++   msg.header.msgh_id = WSI_WL_IOSURFACE_MSG_ID;
++   msg.body.msgh_descriptor_count = 1;
++   msg.surface.name = right;
++   msg.surface.disposition = MACH_MSG_TYPE_MOVE_SEND;
++   msg.surface.type = MACH_MSG_PORT_DESCRIPTOR;
++   msg.cookie = cookie;
++
++   /* Time out instead of blocking on a stalled compositor. */
++   kern_return_t kr = mach_msg(&msg.header, MACH_SEND_MSG | MACH_SEND_TIMEOUT,
++                               sizeof(msg), 0, MACH_PORT_NULL, 1000,
++                               MACH_PORT_NULL);
++   if (kr != KERN_SUCCESS)
++      mach_port_deallocate(mach_task_self(), right);
++   return kr;
++}
++#endif
++
+ static void
+ registry_handle_global(void *data, struct wl_registry *registry,
+                        uint32_t name, const char *interface, uint32_t version)
+@@ -1591,6 +1721,16 @@ registry_handle_global(void *data, struct wl_registry *registry,
+       }
+    }
+ 
++#if DETECT_OS_APPLE
++   if (strcmp(interface, wp_iosurface_manager_v1_interface.name) == 0 &&
++       !(WSI_DEBUG & WSI_DEBUG_NOIOSURFACE)) {
++      display->iosurface_manager =
++         wl_registry_bind(registry, name, &wp_iosurface_manager_v1_interface, 1);
++      wp_iosurface_manager_v1_add_listener(display->iosurface_manager,
++                                           &iosurface_manager_listener, display);
++   }
++#endif
++
+    if (strcmp(interface, wp_presentation_interface.name) == 0) {
+       display->wp_presentation_notwrapped =
+          wl_registry_bind(registry, name, &wp_presentation_interface,
+@@ -1670,6 +1810,13 @@ wsi_wl_display_finish(struct wsi_wl_display *display)
+       wp_tearing_control_manager_v1_destroy(display->tearing_control_manager);
+    if (display->color_manager)
+       wp_color_manager_v1_destroy(display->color_manager);
++#if DETECT_OS_APPLE
++   if (display->iosurface_manager)
++      wp_iosurface_manager_v1_destroy(display->iosurface_manager);
++   free(display->iosurface_service_name);
++   if (display->iosurface_service != MACH_PORT_NULL)
++      mach_port_deallocate(mach_task_self(), display->iosurface_service);
++#endif
+    if (display->wl_display_wrapper)
+       wl_proxy_wrapper_destroy(display->wl_display_wrapper);
+    if (display->queue)
+@@ -1795,6 +1942,10 @@ wsi_wl_display_init(struct wsi_wayland *wsi_wl,
+    /* Round-trip again to get formats, modifiers and color properties */
+    wl_display_roundtrip_queue(display->wl_display, display->queue);
+ 
++#if DETECT_OS_APPLE
++   wsi_wl_display_restrict_to_iosurface_formats(display);
++#endif
++
+    if (wsi_wl_display_determine_colorspaces(display) < 0) {
+       result = VK_ERROR_OUT_OF_HOST_MEMORY;
+       goto fail;
+@@ -3726,6 +3877,32 @@ wsi_wl_image_init(struct wsi_wl_swapchain *chain,
+       break;
+    }
+ 
++#if DETECT_OS_APPLE
++   case WSI_WL_BUFFER_IOSURFACE: {
++      assert(image->base.iosurface);
++
++      /* The cookie only pairs the Mach message with the request below; the
++       * compositor checks that both come from this process. */
++      uint64_t cookie;
++      arc4random_buf(&cookie, sizeof(cookie));
++
++      kern_return_t kr =
++         wsi_wl_send_iosurface(display->iosurface_service,
++                               (IOSurfaceRef)image->base.iosurface, cookie);
++      if (kr != KERN_SUCCESS) {
++         mesa_loge("wp_iosurface_v1: sending IOSurface failed: %d", kr);
++         goto fail_image;
++      }
++
++      struct wl_buffer *buffer =
++         wp_iosurface_manager_v1_create_buffer(display->iosurface_manager,
++                                               (uint32_t)(cookie >> 32),
++                                               (uint32_t)cookie);
++      loader_wayland_wrap_buffer(&image->wayland_buffer, buffer);
++      break;
++   }
++#endif
++
+    case WSI_WL_BUFFER_NATIVE: {
+       assert(display->wl_dmabuf);
+ 
+@@ -4007,10 +4184,25 @@ wsi_wl_surface_create_swapchain(VkIcdSurfaceBase *icd_surface,
+ 
+    enum wsi_wl_buffer_type buffer_type;
+    struct wsi_base_image_params *image_params = NULL;
++#if DETECT_OS_APPLE
++   struct wsi_base_image_params iosurface_image_params;
++#endif
+    struct wsi_cpu_image_params cpu_image_params;
+    struct wsi_drm_image_params drm_image_params;
+    uint32_t num_drm_modifiers = 0;
+    const uint64_t *drm_modifiers = NULL;
++#if DETECT_OS_APPLE
++   /* Zero-copy IOSurfaces when the compositor supports them and the format
++    * is one wp_iosurface_v1 accepts (BGRA8); wl_shm otherwise. */
++   if (wsi_iosurface_image_supported(wsi_device, pCreateInfo->imageFormat) &&
++       wsi_wl_display_iosurface_ready(wsi_wl_surface->display)) {
++      iosurface_image_params = (struct wsi_base_image_params) {
++         .image_type = WSI_IMAGE_TYPE_IOSURFACE,
++      };
++      buffer_type = WSI_WL_BUFFER_IOSURFACE;
++      image_params = &iosurface_image_params;
++   } else
++#endif
+    if (wsi_wl_use_shm(wsi_device)) {
+       cpu_image_params = (struct wsi_cpu_image_params) {
+          .base.image_type = WSI_IMAGE_TYPE_CPU,

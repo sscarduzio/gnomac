@@ -1,0 +1,680 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Mon, 28 Dec 2026 10:52:48 +0100
+Subject: [PATCH] A virtio sound card that plays through CoreAudio
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/libkrun.h                        |   7 +
+ src/devices/src/virtio/mod.rs            |   4 +
+ src/devices/src/virtio/snd/core_audio.rs | 210 ++++++++++++++++
+ src/devices/src/virtio/snd/device.rs     | 301 +++++++++++++++++++++++
+ src/devices/src/virtio/snd/mod.rs        |   9 +
+ src/libkrun/src/api/device_builders.rs   |  34 +++
+ src/libkrun/src/api/mod.rs               |   6 +
+ src/libkrun/src/lib.rs                   |   2 +-
+ 8 files changed, 572 insertions(+), 1 deletion(-)
+ create mode 100644 src/devices/src/virtio/snd/core_audio.rs
+ create mode 100644 src/devices/src/virtio/snd/device.rs
+ create mode 100644 src/devices/src/virtio/snd/mod.rs
+
+diff --git a/include/libkrun.h b/include/libkrun.h
+index a5fcc02..e4dd97b 100644
+--- a/include/libkrun.h
++++ b/include/libkrun.h
+@@ -1002,6 +1002,13 @@ typedef void (*krun_balloon_device_set_free_page_reporting_mode_fn)(KrunBalloonD
+ void krun_balloon_device_destroy(KrunBalloonDevice handle);
+ typedef void (*krun_balloon_device_destroy_fn)(KrunBalloonDevice handle);
+ 
++#if defined(__APPLE__)
++/* A sound card: one stereo output, the Mac's default output device. */
++typedef void* KrunSndDevice;
++KrunSndDevice krun_snd_device_new(KrunError* err_out);
++void krun_snd_device_destroy(KrunSndDevice handle);
++#endif
++
+ /* ========================================================================
+  * RngDevice
+  * ======================================================================== */
+diff --git a/src/devices/src/virtio/mod.rs b/src/devices/src/virtio/mod.rs
+index 8505ef4..e273296 100644
+--- a/src/devices/src/virtio/mod.rs
++++ b/src/devices/src/virtio/mod.rs
+@@ -36,6 +36,8 @@ mod queue;
+ pub mod rng;
+ #[cfg(target_os = "linux")]
+ pub mod rtc;
++#[cfg(target_os = "macos")]
++pub mod snd;
+ #[cfg(feature = "vhost-user")]
+ pub mod vhost_user;
+ pub mod vsock;
+@@ -59,6 +61,8 @@ pub use self::queue::{Descriptor, DescriptorChain, Queue};
+ pub use self::rng::*;
+ #[cfg(target_os = "linux")]
+ pub use self::rtc::*;
++#[cfg(target_os = "macos")]
++pub use self::snd::*;
+ #[cfg(feature = "vhost-user")]
+ pub use self::vhost_user::VhostUserDevice;
+ pub use self::vsock::*;
+diff --git a/src/devices/src/virtio/snd/core_audio.rs b/src/devices/src/virtio/snd/core_audio.rs
+new file mode 100644
+index 0000000..f49925b
+--- /dev/null
++++ b/src/devices/src/virtio/snd/core_audio.rs
+@@ -0,0 +1,210 @@
++// SPDX-License-Identifier: Apache-2.0
++//! The default output device through an output audio unit.
++use std::collections::VecDeque;
++use std::ffi::c_void;
++use std::ptr::null_mut;
++use std::sync::{Arc, Mutex};
++use utils::eventfd::EventFd;
++
++pub const RATE: u32 = 48_000;
++pub const FRAME: usize = 8; // two 32-bit floats
++
++/// One of the guest's periods.
++pub struct Period {
++    pub head: u16,
++    pub samples: Vec<u8>,
++    pub taken: usize,
++}
++
++/// What the guest queued, and what of it was played. `wake` fires when `played` grows.
++pub struct Fifo {
++    pub queued: VecDeque<Period>,
++    pub played: Vec<u16>,
++    pub silent_frames: u64,
++    wake: EventFd,
++}
++
++impl Fifo {
++    pub fn new(wake: EventFd) -> Self {
++        Self {
++            queued: VecDeque::new(),
++            played: Vec::new(),
++            silent_frames: 0,
++            wake,
++        }
++    }
++
++    /// Fills `out`, with silence where the guest is late.
++    pub fn take(&mut self, mut out: &mut [u8]) {
++        let before = self.played.len();
++        while !out.is_empty() {
++            let Some(p) = self.queued.front_mut() else {
++                self.silent_frames += (out.len() / FRAME) as u64;
++                out.fill(0);
++                break;
++            };
++            let n = out.len().min(p.samples.len() - p.taken);
++            out[..n].copy_from_slice(&p.samples[p.taken..p.taken + n]);
++            p.taken += n;
++            out = &mut out[n..];
++            if p.taken == p.samples.len() {
++                self.played.push(p.head);
++                self.queued.pop_front();
++            }
++        }
++        if self.played.len() > before {
++            let _ = self.wake.write(1);
++        }
++    }
++
++    /// Everything goes back to the guest, played or not.
++    pub fn drain(&mut self) -> Vec<u16> {
++        let mut heads = std::mem::take(&mut self.played);
++        heads.extend(self.queued.drain(..).map(|p| p.head));
++        heads
++    }
++}
++
++#[repr(C)]
++struct Description {
++    kind: u32,
++    sub: u32,
++    maker: u32,
++    flags: u32,
++    mask: u32,
++}
++#[repr(C)]
++struct Format {
++    rate: f64,
++    id: u32,
++    flags: u32,
++    packet_bytes: u32,
++    packet_frames: u32,
++    frame_bytes: u32,
++    channels: u32,
++    bits: u32,
++    reserved: u32,
++}
++#[repr(C)]
++struct Buffers {
++    count: u32,
++    first: Buffer, // eight bytes in: it holds a pointer
++}
++#[repr(C)]
++struct Buffer {
++    channels: u32,
++    bytes: u32,
++    data: *mut u8,
++}
++type Render = unsafe extern "C" fn(*mut c_void, *mut u32, *const c_void, u32, u32, *mut Buffers) -> i32;
++#[repr(C)]
++struct Callback {
++    render: Render,
++    context: *const c_void,
++}
++
++#[link(name = "AudioToolbox", kind = "framework")]
++unsafe extern "C" {
++    fn AudioComponentFindNext(after: *mut c_void, d: *const Description) -> *mut c_void;
++    fn AudioComponentInstanceNew(component: *mut c_void, unit: *mut *mut c_void) -> i32;
++    fn AudioComponentInstanceDispose(unit: *mut c_void) -> i32;
++    fn AudioUnitSetProperty(unit: *mut c_void, id: u32, scope: u32, bus: u32, data: *const c_void, size: u32) -> i32;
++    fn AudioUnitInitialize(unit: *mut c_void) -> i32;
++    fn AudioOutputUnitStart(unit: *mut c_void) -> i32;
++    fn AudioOutputUnitStop(unit: *mut c_void) -> i32;
++}
++
++unsafe extern "C" fn render(context: *mut c_void, _: *mut u32, _: *const c_void, _: u32, _: u32, b: *mut Buffers) -> i32 {
++    // SAFETY: the unit is disposed of before the Fifo it points to goes (see Speaker), and CoreAudio gives one
++    // interleaved buffer for the format we set.
++    let (fifo, out) = unsafe {
++        let b = &(*b).first;
++        (&*(context as *const Mutex<Fifo>), std::slice::from_raw_parts_mut(b.data, b.bytes as usize))
++    };
++    // ponytail: a lock on the audio thread; the other side only holds it to push or take a few pointers
++    match fifo.lock() {
++        Ok(mut f) => f.take(out),
++        Err(_) => out.fill(0),
++    }
++    0
++}
++
++pub struct Speaker {
++    unit: *mut c_void,
++    _fifo: Arc<Mutex<Fifo>>,
++}
++// SAFETY: audio units may be used from any thread, one at a time.
++unsafe impl Send for Speaker {}
++
++impl Speaker {
++    /// Opens the default output and plays from `fifo`. macOS moves it along when the user picks another output.
++    pub fn play(fifo: Arc<Mutex<Fifo>>) -> Result<Self, i32> {
++        let ok = |status: i32| if status == 0 { Ok(()) } else { Err(status) };
++        let what = Description {
++            kind: u32::from_be_bytes(*b"auou"),
++            sub: u32::from_be_bytes(*b"def "),
++            maker: u32::from_be_bytes(*b"appl"),
++            flags: 0,
++            mask: 0,
++        };
++        let format = Format {
++            rate: RATE.into(),
++            id: u32::from_be_bytes(*b"lpcm"),
++            flags: 1 | 8, // float, packed
++            packet_bytes: FRAME as u32,
++            packet_frames: 1,
++            frame_bytes: FRAME as u32,
++            channels: 2,
++            bits: 32,
++            reserved: 0,
++        };
++        let callback = Callback {
++            render,
++            context: Arc::as_ptr(&fifo).cast(),
++        };
++        const STREAM_FORMAT: u32 = 8;
++        const RENDER_CALLBACK: u32 = 23;
++        const INPUT: u32 = 1;
++        // SAFETY: plain C calls with pointers that live through them.
++        unsafe {
++            let mut unit = null_mut();
++            ok(AudioComponentInstanceNew(AudioComponentFindNext(null_mut(), &what), &mut unit))?;
++            let speaker = Self { unit, _fifo: fifo }; // from here on disposed of on failure
++            ok(AudioUnitSetProperty(unit, STREAM_FORMAT, INPUT, 0, (&raw const format).cast(), size_of::<Format>() as u32))?;
++            ok(AudioUnitSetProperty(unit, RENDER_CALLBACK, INPUT, 0, (&raw const callback).cast(), size_of::<Callback>() as u32))?;
++            ok(AudioUnitInitialize(unit))?;
++            ok(AudioOutputUnitStart(unit))?;
++            Ok(speaker)
++        }
++    }
++}
++
++impl Drop for Speaker {
++    fn drop(&mut self) {
++        // SAFETY: `unit` came from AudioComponentInstanceNew; after the stop no render call runs.
++        unsafe {
++            AudioOutputUnitStop(self.unit);
++            AudioComponentInstanceDispose(self.unit);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn periods_come_out_in_order_and_go_back_when_played() {
++        let mut f = Fifo::new(EventFd::new(utils::eventfd::EFD_NONBLOCK).unwrap());
++        for (head, v) in [(3, 1u8), (7, 2)] {
++            f.queued.push_back(Period { head, samples: vec![v; 16], taken: 0 });
++        }
++        let mut out = [9u8; 24];
++        f.take(&mut out);
++        assert_eq!((out[15], out[16], out[23]), (1, 2, 2));
++        assert_eq!(f.played, [3]);
++        f.take(&mut out);
++        assert_eq!((out[7], out[8]), (2, 0));
++        assert_eq!((f.drain(), f.silent_frames), (vec![3, 7], 2));
++    }
++}
+diff --git a/src/devices/src/virtio/snd/device.rs b/src/devices/src/virtio/snd/device.rs
+new file mode 100644
+index 0000000..ae3aa61
+--- /dev/null
++++ b/src/devices/src/virtio/snd/device.rs
+@@ -0,0 +1,301 @@
++// SPDX-License-Identifier: Apache-2.0
++use std::io::{Read, Write};
++use std::os::fd::AsRawFd;
++use std::sync::{Arc, Mutex};
++use std::thread::{self, JoinHandle};
++
++use utils::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
++use utils::eventfd::{EFD_NONBLOCK, EventFd};
++use vm_memory::GuestMemoryMmap;
++
++use super::core_audio::{FRAME, Fifo, Period, RATE, Speaker};
++use crate::virtio::descriptor_utils::{Reader, Writer};
++use crate::virtio::{
++    ActivateError, ActivateResult, DeviceQueue, DeviceState, InterruptTransport, QueueConfig, VirtioDevice,
++};
++
++pub const TYPE_SND: u32 = 25;
++const VERSION_1: u64 = 1 << 32;
++const QUEUES: [QueueConfig; 4] = [QueueConfig::new(64); 4]; // control, event, tx, rx
++const CONFIG: [u32; 3] = [0, 1, 0]; // jacks, streams, channel maps
++
++const PCM_INFO: u32 = 0x100;
++const PCM_SET_PARAMS: u32 = 0x101;
++const PCM_PREPARE: u32 = 0x102;
++const PCM_RELEASE: u32 = 0x103;
++const PCM_START: u32 = 0x104;
++const PCM_STOP: u32 = 0x105;
++const OK: u32 = 0x8000;
++const BAD_MSG: u32 = 0x8001;
++const NOT_SUPP: u32 = 0x8002;
++const IO_ERR: u32 = 0x8003;
++const FLOAT: u8 = 19;
++const RATE_48000: u8 = 7;
++/// Sound still on its way after CoreAudio took it: its buffer and the device's own.
++/// ponytail: a guess that suits the built-in speaker; Bluetooth is far more, ask the device when that matters
++const LATENCY: u32 = 1024 * FRAME as u32;
++const BIGGEST_PERIOD: usize = RATE as usize * FRAME; // a second
++
++pub struct Snd {
++    acked_features: u64,
++    state: DeviceState,
++    worker: Option<JoinHandle<()>>,
++    stop: EventFd,
++}
++
++impl Snd {
++    pub fn new() -> std::io::Result<Self> {
++        Ok(Self {
++            acked_features: 0,
++            state: DeviceState::Inactive,
++            worker: None,
++            stop: EventFd::new(EFD_NONBLOCK)?,
++        })
++    }
++
++    fn stop_worker(&mut self) -> bool {
++        let Some(worker) = self.worker.take() else {
++            return true;
++        };
++        let _ = self.stop.write(1);
++        let stopped = worker.join().is_ok();
++        let _ = self.stop.read();
++        stopped
++    }
++}
++
++impl Drop for Snd {
++    fn drop(&mut self) {
++        self.stop_worker();
++    }
++}
++
++impl VirtioDevice for Snd {
++    fn avail_features(&self) -> u64 {
++        VERSION_1
++    }
++    fn acked_features(&self) -> u64 {
++        self.acked_features
++    }
++    fn set_acked_features(&mut self, acked_features: u64) {
++        self.acked_features = acked_features;
++    }
++    fn device_type(&self) -> u32 {
++        TYPE_SND
++    }
++    fn device_name(&self) -> &str {
++        "snd"
++    }
++    fn queue_config(&self) -> &[QueueConfig] {
++        &QUEUES
++    }
++    fn config_len(&self) -> Option<u32> {
++        Some(size_of_val(&CONFIG) as u32)
++    }
++    fn read_config(&self, offset: u64, data: &mut [u8]) {
++        let config: Vec<u8> = CONFIG.iter().flat_map(|v| v.to_le_bytes()).collect();
++        for (i, b) in data.iter_mut().enumerate() {
++            *b = config.get(offset as usize + i).copied().unwrap_or(0);
++        }
++    }
++    fn write_config(&mut self, _: u64, _: &[u8]) {}
++
++    fn activate(&mut self, mem: GuestMemoryMmap, interrupt: InterruptTransport, queues: Vec<DeviceQueue>) -> ActivateResult {
++        let [control, _event, tx, _rx]: [_; 4] = queues.try_into().map_err(|_| ActivateError::BadActivate)?;
++        let start = || -> std::io::Result<JoinHandle<()>> {
++            let wake = EventFd::new(EFD_NONBLOCK)?;
++            let worker = Worker {
++                control,
++                tx,
++                fifo: Arc::new(Mutex::new(Fifo::new(wake.try_clone()?))),
++                speaker: None,
++                mem: mem.clone(),
++                interrupt: interrupt.clone(),
++            };
++            let stop = self.stop.try_clone()?;
++            thread::Builder::new().name("snd worker".into()).spawn(move || worker.run(&wake, &stop))
++        };
++        self.worker = Some(start().map_err(|e| {
++            error!("snd: cannot start: {e}");
++            ActivateError::BadActivate
++        })?);
++        self.state = DeviceState::Activated(mem, interrupt);
++        Ok(())
++    }
++    fn is_activated(&self) -> bool {
++        self.state.is_activated()
++    }
++    fn reset(&mut self) -> bool {
++        self.acked_features = 0;
++        self.state = DeviceState::Inactive;
++        self.stop_worker()
++    }
++}
++
++struct Worker {
++    control: DeviceQueue,
++    tx: DeviceQueue,
++    fifo: Arc<Mutex<Fifo>>,
++    speaker: Option<Speaker>,
++    mem: GuestMemoryMmap,
++    interrupt: InterruptTransport,
++}
++
++impl Worker {
++    fn run(mut self, wake: &EventFd, stop: &EventFd) {
++        const CONTROL: u64 = 0;
++        const TX: u64 = 1;
++        const PLAYED: u64 = 2;
++        const STOP: u64 = 3;
++        let epoll = Epoll::new().and_then(|epoll| {
++            for (fd, token) in [
++                (self.control.event.as_raw_fd(), CONTROL),
++                (self.tx.event.as_raw_fd(), TX),
++                (wake.as_raw_fd(), PLAYED),
++                (stop.as_raw_fd(), STOP),
++            ] {
++                epoll.ctl(ControlOperation::Add, fd, &EpollEvent::new(EventSet::IN, token))?;
++            }
++            Ok(epoll)
++        });
++        let mut epoll = match epoll {
++            Ok(epoll) => epoll,
++            Err(e) => return error!("snd: cannot wait for the guest: {e}"),
++        };
++        let mut events = [EpollEvent::default(); 4];
++        loop {
++            let n = match epoll.wait(events.len(), -1, &mut events) {
++                Ok(n) => n,
++                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
++                Err(e) => return error!("snd: waiting for the guest failed: {e}"),
++            };
++            for event in &events[..n] {
++                match event.data() {
++                    CONTROL => {
++                        let _ = self.control.event.read();
++                        self.commands();
++                    }
++                    TX => {
++                        let _ = self.tx.event.read();
++                        self.periods();
++                    }
++                    PLAYED => {
++                        let _ = wake.read();
++                        let played = std::mem::take(&mut self.fifo.lock().unwrap().played);
++                        self.give_back(played);
++                    }
++                    _ => return,
++                }
++            }
++        }
++    }
++
++    fn give_back(&mut self, heads: Vec<u16>) {
++        if heads.is_empty() {
++            return;
++        }
++        for head in heads {
++            if let Err(e) = self.tx.queue.add_used(&self.mem, head, 8) {
++                error!("snd: cannot return a period: {e:?}");
++            }
++        }
++        self.interrupt.signal_used_queue();
++    }
++
++    fn periods(&mut self) {
++        let mem = self.mem.clone();
++        let mut refused = Vec::new();
++        while let Some(chain) = self.tx.queue.pop(&mem) {
++            let head = chain.index;
++            let (Ok(mut from), Ok(mut to)) = (Reader::new(&mem, chain.clone()), Writer::new(&mem, chain)) else {
++                refused.push(head);
++                continue;
++            };
++            let stream = from.read_obj::<u32>();
++            let len = from.available_bytes();
++            let mut samples = vec![0; len.min(BIGGEST_PERIOD)];
++            let ok = matches!(stream, Ok(0)) && len > 0 && len <= BIGGEST_PERIOD && len % FRAME == 0 && from.read_exact(&mut samples).is_ok();
++            // the answer is written now and handed over when the period was played
++            let _ = to.write_obj(if ok { OK } else { BAD_MSG }).and_then(|()| to.write_obj(LATENCY));
++            if ok {
++                self.fifo.lock().unwrap().queued.push_back(Period { head, samples, taken: 0 });
++            } else {
++                refused.push(head);
++            }
++        }
++        self.give_back(refused);
++    }
++
++    fn commands(&mut self) {
++        let mem = self.mem.clone();
++        let mut any = false;
++        while let Some(chain) = self.control.queue.pop(&mem) {
++            let head = chain.index;
++            let mut len = 0;
++            if let (Ok(mut from), Ok(mut to)) = (Reader::new(&mem, chain.clone()), Writer::new(&mem, chain)) {
++                let mut request = [0; 24];
++                let n = from.available_bytes().min(request.len());
++                let answer = match from.read_exact(&mut request[..n]) {
++                    Ok(()) => self.command(&request),
++                    Err(_) => BAD_MSG.to_le_bytes().to_vec(),
++                };
++                let n = answer.len().min(to.available_bytes());
++                let _ = to.write_all(&answer[..n]);
++                len = to.bytes_written() as u32;
++            }
++            if let Err(e) = self.control.queue.add_used(&mem, head, len) {
++                error!("snd: cannot answer the guest: {e:?}");
++            }
++            any = true;
++        }
++        if any {
++            self.interrupt.signal_used_queue();
++        }
++    }
++
++    fn command(&mut self, request: &[u8; 24]) -> Vec<u8> {
++        let word = |i: usize| u32::from_le_bytes(request[4 * i..4 * i + 4].try_into().unwrap());
++        // for all but PCM_INFO the second word is the stream
++        let status = match (word(0), word(1)) {
++            (PCM_INFO, 0) if word(2) == 1 && word(3) >= 32 => {
++                let mut answer = OK.to_le_bytes().to_vec();
++                answer.extend([0; 8]); // function group, features
++                answer.extend((1u64 << FLOAT).to_le_bytes());
++                answer.extend((1u64 << RATE_48000).to_le_bytes());
++                answer.extend([0, 2, 2, 0, 0, 0, 0, 0]); // output, 2 channels at least, at most
++                return answer;
++            }
++            (PCM_SET_PARAMS, 0) => {
++                if request[20..23] == [2, FLOAT, RATE_48000] { OK } else { NOT_SUPP }
++            }
++            (PCM_PREPARE, 0) => OK,
++            (PCM_START, 0) => match Speaker::play(self.fifo.clone()) {
++                Ok(speaker) => {
++                    self.speaker = Some(speaker);
++                    OK
++                }
++                Err(status) => {
++                    error!("snd: the Mac's speaker does not open: {status}");
++                    IO_ERR
++                }
++            },
++            (PCM_STOP, 0) => {
++                self.speaker = None;
++                let silent = std::mem::take(&mut self.fifo.lock().unwrap().silent_frames);
++                if silent > 0 {
++                    warn!("snd: {silent} frames were silent because the guest was late");
++                }
++                OK
++            }
++            (PCM_RELEASE, 0) => {
++                self.speaker = None;
++                let heads = self.fifo.lock().unwrap().drain();
++                self.give_back(heads);
++                OK
++            }
++            (PCM_INFO..=PCM_STOP, _) => BAD_MSG,
++            _ => NOT_SUPP,
++        };
++        status.to_le_bytes().to_vec()
++    }
++}
+diff --git a/src/devices/src/virtio/snd/mod.rs b/src/devices/src/virtio/snd/mod.rs
+new file mode 100644
+index 0000000..bed2f4e
+--- /dev/null
++++ b/src/devices/src/virtio/snd/mod.rs
+@@ -0,0 +1,9 @@
++// SPDX-License-Identifier: Apache-2.0
++//! A virtio sound card for macOS: one stereo output, played by the Mac's default output device.
++//!
++//! The Mac's clock leads. CoreAudio asks for samples, they come straight out of the guest's periods, and a period
++//! goes back to the guest when its last sample was taken. The speaker is open between START and STOP only.
++mod core_audio;
++mod device;
++
++pub use self::device::{Snd, TYPE_SND};
+diff --git a/src/libkrun/src/api/device_builders.rs b/src/libkrun/src/api/device_builders.rs
+index 2f9dd87..875358c 100644
+--- a/src/libkrun/src/api/device_builders.rs
++++ b/src/libkrun/src/api/device_builders.rs
+@@ -1568,6 +1568,40 @@ impl<'vmm> AttachDevice<'vmm> for RngDevice {
+     }
+ }
+ 
++/// A virtio sound card: one stereo output, the Mac's default output device.
++#[cfg(target_os = "macos")]
++pub struct SndDevice {
++    inner: Arc<Mutex<devices::virtio::Snd>>,
++}
++
++#[cfg_attr(feature = "ffi", ffier::export(send, cfg = "target_os = \"macos\""))]
++#[cfg_attr(not(feature = "ffi"), cfg(target_os = "macos"))]
++impl SndDevice {
++    pub fn new() -> Result<Self, ConfigurationError> {
++        let snd = devices::virtio::Snd::new().map_err(|e| {
++            ConfigurationError::Internal(format!("cannot create the sound device: {e:?}").into())
++        })?;
++        Ok(Self {
++            inner: Arc::new(Mutex::new(snd)),
++        })
++    }
++}
++
++#[cfg(target_os = "macos")]
++impl sealed::Device for SndDevice {}
++
++#[cfg_attr(feature = "ffi", ffier::export(cfg = "target_os = \"macos\""))]
++#[cfg_attr(not(feature = "ffi"), cfg(target_os = "macos"))]
++impl<'vmm> AttachDevice<'vmm> for SndDevice {
++    #[cfg_attr(feature = "ffi", ffier(skip))]
++    fn attach(
++        self: Box<Self>,
++        ctx: &mut AttachContext<'_, 'vmm>,
++    ) -> Result<(), ConfigurationError> {
++        ctx.register(self.inner)
++    }
++}
++
+ /// A virtio RTC providing UTC, TAI and monotonic clocks on Linux hosts.
+ ///
+ /// Adding this device disables the legacy RTC. The guest kernel must have a
+diff --git a/src/libkrun/src/api/mod.rs b/src/libkrun/src/api/mod.rs
+index 817273c..e9ea9c1 100644
+--- a/src/libkrun/src/api/mod.rs
++++ b/src/libkrun/src/api/mod.rs
+@@ -46,6 +46,8 @@ pub use device_builders::PermissionSemantics;
+ pub use device_builders::RngDevice;
+ #[cfg(target_os = "linux")]
+ pub use device_builders::RtcDevice;
++#[cfg(target_os = "macos")]
++pub use device_builders::SndDevice;
+ #[cfg(all(feature = "vhost-user", target_os = "linux"))]
+ pub use device_builders::VhostUserDevice;
+ pub use device_builders::{AttachDevice, DeviceManager, MmioDeviceManager, TsiFlags, VsockDevice};
+@@ -124,6 +126,10 @@ ffier::library_definition!("krun", library_tag = 1,
+     crate::api::device_builders::RngDevice = 15,
+     #[cfg(target_os = "linux")]
+     crate::api::device_builders::RtcDevice = 27,
++    #[cfg(target_os = "macos")]
++    crate::api::device_builders::SndDevice = 45,
++    #[cfg(target_os = "macos")]
++    crate::api::device_builders::AttachDevice for crate::api::device_builders::SndDevice,
+     #[cfg(target_os = "linux")]
+     crate::api::device_builders::AttachDevice for crate::api::device_builders::RtcDevice,
+     #[cfg(not(any(feature = "tee", feature = "aws-nitro")))]
+diff --git a/src/libkrun/src/lib.rs b/src/libkrun/src/lib.rs
+index 314cfb7..81d445b 100644
+--- a/src/libkrun/src/lib.rs
++++ b/src/libkrun/src/lib.rs
+@@ -10,7 +10,7 @@
+ //! specific failures currently returned as `Internal` may be promoted to
+ //! dedicated variants in future releases.
+ 
+-#![recursion_limit = "256"]
++#![recursion_limit = "512"]
+ 
+ #[macro_use]
+ extern crate log;
