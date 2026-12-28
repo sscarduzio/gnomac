@@ -66,18 +66,28 @@ void _ZN4KWin10RenderLoop27setPresentationSafetyMarginENSt6chrono8durationIlSt5r
 extern double hidden_beat;             // hidden.c
 extern void *_ZNK4KWin11SurfaceItem6bufferEv(const void *) __attribute__((weak));
 static int painting;
+static double handed;                  // when a picture was last handed over, ms
+static double ms(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 static void hand_over(int on) { painting = !on; }
 void *_ZNK4KWin8ItemView16scanoutCandidateEv(const void *self) {
     static void *(*theirs)(const void *), *last, *was;
-    struct timespec t;
     if (!theirs) theirs = (void *(*)(const void *))dlsym(RTLD_NEXT, __func__);
     void *app = theirs(self), *picture = app ? _ZNK4KWin11SurfaceItem6bufferEv(app) : 0;
     if (!picture) return app;
     if (app != was) { was = app; state = HANDING; hand_over(1); }
     if (picture != last) {             // not when only the mouse moved
         last = picture;
-        clock_gettime(CLOCK_MONOTONIC, &t);
-        on_picture(t.tv_sec * 1e3 + t.tv_nsec / 1e6, hidden_beat, !painting);
+        on_picture(ms(), hidden_beat, !painting);
     }
-    return painting ? 0 : app;
+    if (painting) return 0;
+    handed = ms();
+    return app;
+}
+// How long KWin thinks its next picture takes to draw: what the last ones took, forgotten over some ten seconds. None is drawn while they are
+// handed over, yet on its way down that guess had KWin start just as Chrome's picture came: 40 a second instead of 60, for two or three
+// seconds, soon after each video went full screen. So then it is KWin's own least, 2 ms. KWin::RenderJournal::result() const
+int64_t _ZNK4KWin13RenderJournal6resultEv(const void *self) {
+    static int64_t (*theirs)(const void *);
+    if (!theirs) theirs = (int64_t (*)(const void *))dlsym(RTLD_NEXT, __func__);
+    return ms() - handed < 100 ? 2000000 : theirs(self);
 }
