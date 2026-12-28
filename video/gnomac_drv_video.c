@@ -38,7 +38,7 @@ typedef struct {
     unsigned len, room;
     VAPictureParameterBufferH264 pic;
     VAIQMatrixBufferH264 scaling;
-    VASliceParameterBufferH264 slice[256];
+    VASliceParameterBufferH264 *slice; // 256 of them are most of a megabyte: never in here, one Obj lives on a small stack
     unsigned slices, pps, refs[2];
     int scaled, bad;
     // BUFFER; one of an image that was derived shows the surface's memory
@@ -91,6 +91,7 @@ static void drop(Driver *d, unsigned id) {
     }
     if (o->kind == BUFFER && !o->borrowed) free(o->mem);
     free(o->data);
+    free(o->slice);
     free(o);
 }
 
@@ -234,6 +235,7 @@ static VAStatus CreateContext(VADriverContextP c, VAConfigID config, int w, int 
     Obj *x = add(D, CONTEXT, id);
     if (!x) return VA_STATUS_ERROR_ALLOCATION_FAILED;
     x->profile = o->profile;
+    if (o->profile != VAProfileVP9Profile0 && !(x->slice = calloc(256, sizeof *x->slice))) { drop(D, *id); return VA_STATUS_ERROR_ALLOCATION_FAILED; }
     return OK;
 }
 static VAStatus DestroyContext(VADriverContextP c, VAContextID id) {
@@ -600,3 +602,5 @@ __attribute__((visibility("default"))) VAStatus __vaDriverInit_1_0(VADriverConte
     t->vaQuerySubpictureFormats = NoSubpictures, t->vaQueryDisplayAttributes = (void *)None;
     return OK;
 }
+
+_Static_assert(sizeof(Obj) < 4096, "an Obj lives on the stack in __vaDriverInit_1_0");
