@@ -4,6 +4,8 @@
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
+#import <IOSurface/IOSurface.h>
+#import <QuartzCore/QuartzCore.h>
 #include <libkrun.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -42,6 +44,14 @@ static void put(id<MTLTexture> t) { // the newest picture wins; one waits at mos
         [c presentDrawable:d]; [c commit]; shown++;
     } });
 }
+// Linux's memory itself is what the window server shows. REDRAW=1 draws it into a picture of ours first, to compare.
+static CALayer *direct; static NSMutableDictionary<NSNumber *, id> *surfaces; static id on_surface; static _Atomic int same, busy;
+static void show(id surf) {
+    static id last; flips++;
+    if (surf == last && !direct.hidden) { same++; return; } // Linux reports a picture for every refresh, new or not
+    busy += IOSurfaceIsInUse((__bridge IOSurfaceRef)surf); last = surf; // Linux drew over a picture that macOS had not let go of
+    [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = NO; direct.contents = surf; [CATransaction commit]; [CATransaction flush]; shown++;
+}
 static KrunResult info(void *u, uint32_t i, KrunDisplayInfoWriter w, KrunError *e) {
     krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, 60); krun_display_info_writer_dpi(w, 220); krun_display_info_writer_destroy(w); return 0; }
 static KrunResult conf(void *u, uint32_t s, uint32_t w, uint32_t h, uint32_t f, KrunError *e) {
@@ -52,7 +62,9 @@ static KrunResult off(void *u, uint32_t s, KrunError *e) { fprintf(stderr, "scre
 static KrunResult al(void *u, uint32_t s, uint32_t *r, KrunError *e) { *r = 0; return 0; }
 static KrunResult fb(void *u, uint32_t f, KrunBytesMut *r, KrunError *e) { r->data = cpu; r->len = plain.width * plain.height * 4; return 0; }
 static KrunResult pf(void *u, uint32_t s, uint32_t f, const KrunRect *r, KrunError *e) {
-    [plain replaceRegion:MTLRegionMake2D(0, 0, plain.width, plain.height) mipmapLevel:0 withBytes:cpu bytesPerRow:plain.width * 4]; put(plain); return 0; }
+    [plain replaceRegion:MTLRegionMake2D(0, 0, plain.width, plain.height) mipmapLevel:0 withBytes:cpu bytesPerRow:plain.width * 4];
+    if (!direct.hidden) { [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = YES; [CATransaction commit]; [CATransaction flush]; }
+    put(plain); return 0; }
 static KrunResult imp(void *u, const int fd[4], KrunDmabufInfo i, uint32_t *r, KrunError *e) {
     struct stat st; fstat(fd[0], &st); size_t n = st.st_size; void *p = mmap(NULL, n, PROT_READ | PROT_WRITE, MAP_SHARED, fd[0], 0); close(fd[0]);
     if (p == MAP_FAILED) return KRUN_ERROR_DISPLAY_BACKEND_UNSPECIFIED_ERROR;
@@ -62,11 +74,15 @@ static KrunResult imp(void *u, const int fd[4], KrunDmabufInfo i, uint32_t *r, K
     id<MTLTexture> t = [b newTextureWithDescriptor:d offset:i.planes[0].offset bytesPerRow:i.planes[0].stride];
     fprintf(stderr, "picture %u: %ux%u %.4s row %u, %zu bytes, texture %s\n", next_id, i.width, i.height, (char *)&i.fourcc, i.planes[0].stride, n, t ? "ok" : "FAILED");
     if (!t) return KRUN_ERROR_DISPLAY_BACKEND_UNSPECIFIED_ERROR;
-    *r = next_id++; shared[@(*r)] = t; return 0; }
-static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectForKey:@(i)]; return 0; }
+    *r = next_id++; shared[@(*r)] = t;
+    // IOSurfaceAddress is a private key: a surface over memory that exists already
+    if (!getenv("REDRAW") && !getenv("TEAR") && !i.planes[0].offset) surfaces[@(*r)] = CFBridgingRelease(IOSurfaceCreate((__bridge CFDictionaryRef)@{@"IOSurfaceWidth": @(i.width), @"IOSurfaceHeight": @(i.height),
+        @"IOSurfaceBytesPerRow": @(i.planes[0].stride), @"IOSurfaceBytesPerElement": @4, @"IOSurfacePixelFormat": @(t.pixelFormat == MTLPixelFormatRGBA8Unorm ? 'RGBA' : 'BGRA'), @"IOSurfaceAllocSize": @(n), @"IOSurfaceAddress": @((uint64_t)p)}));
+    return 0; }
+static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectForKey:@(i)]; [surfaces removeObjectForKey:@(i)]; return 0; } // ponytail: macOS may show a freed picture for one refresh; keep the last one if that is ever seen
 static id<MTLTexture> on;
-static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; return 0; }
-static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { put(on); return 0; }
+static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; on_surface = surfaces[@(i)]; return 0; }
+static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { if (on_surface) show(on_surface); else put(on); return 0; }
 static KrunDisplayContextVtable ctx_v = KRUN_VTABLE(KrunDisplayContextVtable, .display_info = info, .configure_scanout_frame = conf, .disable_scanout = off, .alloc_frame = al, .frame_buffer = fb,
     .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd);
 static uint32_t one(void *u) { return 1; }
@@ -170,7 +186,7 @@ static void machine(char **av) {
 int main(int ac, char **av) { @autoreleasepool {
     if (ac < 6) { fprintf(stderr, "win DISK SEED NET-SOCKET WIDTH HEIGHT\n"); return 1; }
     W = atoi(av[4]); H = atoi(av[5]);
-    gpu = MTLCreateSystemDefaultDevice(); queue = [gpu newCommandQueue]; shared = [NSMutableDictionary new]; draw = dispatch_queue_create("draw", DISPATCH_QUEUE_SERIAL);
+    gpu = MTLCreateSystemDefaultDevice(); queue = [gpu newCommandQueue]; shared = [NSMutableDictionary new]; surfaces = [NSMutableDictionary new]; draw = dispatch_queue_create("draw", DISPATCH_QUEUE_SERIAL);
     NSError *err; id<MTLLibrary> l = [gpu newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal; struct V { float4 p [[position]]; float2 t; };\n"
         "vertex V v(uint i [[vertex_id]]) { float2 q = float2(i << 1 & 2, i & 2); return {float4(q * float2(2, -2) + float2(-1, 1), 0, 1), q}; }\n"
         "fragment float4 f(V i [[stage_in]], texture2d<float> t [[texture(0)]]) { constexpr sampler s(filter::linear); return float4(t.sample(s, i.t).rgb, 1); }" options:nil error:&err];
@@ -181,8 +197,9 @@ int main(int ac, char **av) { @autoreleasepool {
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     w.title = @"Linux (libkrun)"; w.contentAspectRatio = rc.size; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
-    view.layer = layer; view.wantsLayer = YES; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil];
-    [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown\n", f / 5., s / 5.);
+    view.layer = layer; view.wantsLayer = YES;
+    direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }
+    [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown, %.1f the same again; %d drawn over while on screen\n", f / 5., s / 5., atomic_exchange(&same, 0) / 5., atomic_exchange(&busy, 0));
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
     [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }];
     [app run];
