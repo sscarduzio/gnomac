@@ -12,7 +12,7 @@
 #include <fcntl.h>
 #include <stdatomic.h>
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
-void clip_start(void); // clip.m
+void clip_start(void), woke(void); // clip.m
 
 static _Atomic int W, H;
 static id<MTLDevice> gpu; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe_; static CAMetalLayer *layer;
@@ -170,6 +170,7 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
             if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
             if ([cmd isEqual:@"size"]) [w setContentSize:NSMakeSize(a, b)];
+            if ([cmd isEqual:@"wake"]) woke();
             if ([cmd isEqual:@"full"]) [w toggleFullScreen:nil];
             if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
             if ([cmd isEqual:@"key"]) for (int d = 1; d >= 0; d--)

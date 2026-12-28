@@ -1,0 +1,2 @@
+import fs from 'fs'; const l=await (await fetch('http://127.0.0.1:9346/json')).json(); const w=new WebSocket(l.find(x=>x.type=='page').webSocketDebuggerUrl); await new Promise(r=>w.onopen=r);
+w.onmessage=m=>{const r=JSON.parse(m.data).result.result; console.log(r.value||JSON.stringify(r)); process.exit()}; w.send(JSON.stringify({id:1,method:'Runtime.evaluate',params:{awaitPromise:true,returnByValue:true,expression:fs.readFileSync(process.argv[2],'utf8')}}));

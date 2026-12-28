@@ -36,7 +36,13 @@ static void link_(void) {
     }
     dispatch_sync(dispatch_get_main_queue(), ^{ out = nil; }); [t terminate];
 }
+// The Mac slept and Linux's clock stood still meanwhile. ponytail: right within the 0.2 s ssh takes; Linux's own time service does the rest
+void woke(void) {
+    NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"ssh.sh"]; t.standardError = NSFileHandle.fileHandleWithNullDevice; t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
+    t.arguments = @[[NSString stringWithFormat:@"sudo date -s @%.3f", NSDate.date.timeIntervalSince1970 + 0.1]]; [t launchAndReturnError:nil];
+}
 void clip_start(void) {
+    [NSWorkspace.sharedWorkspace.notificationCenter addObserverForName:NSWorkspaceDidWakeNotification object:nil queue:nil usingBlock:^(NSNotification *n) { woke(); }];
     signal(SIGPIPE, SIG_IGN); const char *p = getenv("GNOMAC_PASTEBOARD"); private_ = p && *p; board = private_ ? [NSPasteboard pasteboardWithName:@(p)] : NSPasteboard.generalPasteboard;
     sending = dispatch_queue_create("clip", DISPATCH_QUEUE_SERIAL); notice();
     NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { tick(); }]; t.tolerance = 0.2;
