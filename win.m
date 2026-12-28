@@ -11,8 +11,10 @@
 #include <sys/stat.h>
 #include <fcntl.h>
 #include <stdatomic.h>
+void krun_gpu_display_changed(void); // ours, in dep/libkrun
+void clip_start(void); // clip.m
 
-static int W, H;
+static _Atomic int W, H;
 static id<MTLDevice> gpu; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe_; static CAMetalLayer *layer;
 static NSMutableDictionary<NSNumber *, id<MTLTexture>> *shared; static uint32_t next_id = 1;
 static id<MTLTexture> front, plain; static uint8_t *cpu; static dispatch_queue_t draw; static _Atomic int waiting, flips, shown;
@@ -147,8 +149,18 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil]]; }
 @end
 
+// Linux's screen is as big as the window. Asked once the size has settled; until then the old picture is stretched.
+@interface Sizer : NSObject <NSWindowDelegate> @end
+@implementation Sizer
+- (void)windowDidResize:(NSNotification *)n { [NSObject cancelPreviousPerformRequestsWithTarget:self]; [self performSelector:@selector(tell:) withObject:n.object afterDelay:0.2]; }
+- (void)tell:(NSWindow *)w { NSSize s = [w.contentView convertSizeToBacking:w.contentView.bounds.size]; int x = (int)s.width & ~7, y = (int)s.height & ~1; // Linux's modes are multiples of 8 wide
+    if (w.inLiveResize) { [self performSelector:@selector(tell:) withObject:w afterDelay:0.2]; return; }
+    if (x < 640 || y < 400 || (x == W && y == H)) return;
+    W = x; H = y; dispatch_async(draw, ^{ layer.drawableSize = CGSizeMake(x, y); }); krun_gpu_display_changed(); }
+@end
+
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "size W H", "full" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -157,6 +169,8 @@ static void control(NSWindow *w) {
             NSEvent *(^m)(NSEventType) = ^(NSEventType t) { return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]; };
             if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
             if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
+            if ([cmd isEqual:@"size"]) [w setContentSize:NSMakeSize(a, b)];
+            if ([cmd isEqual:@"full"]) [w toggleFullScreen:nil];
             if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
             if ([cmd isEqual:@"key"]) for (int d = 1; d >= 0; d--)
                 [w.contentView performSelector:d ? @selector(keyDown:) : @selector(keyUp:) withObject:[NSEvent keyEventWithType:d ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint modifierFlags:(NSUInteger)b
@@ -198,12 +212,12 @@ int main(int ac, char **av) { @autoreleasepool {
     NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyRegular;
     CGFloat k = NSScreen.mainScreen.backingScaleFactor; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    w.title = @"Linux (libkrun)"; w.contentAspectRatio = rc.size; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
+    w.title = @"Linux (libkrun)"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
     view.layer = layer; view.wantsLayer = YES;
     direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }
     [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown, %.1f the same again; %d drawn over while on screen\n", f / 5., s / 5., atomic_exchange(&same, 0) / 5., atomic_exchange(&busy, 0));
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
-    [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }];
+    [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
     [app run];
 } }

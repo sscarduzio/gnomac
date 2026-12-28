@@ -1,0 +1,17 @@
+#!/bin/bash
+# clip.sh: both clipboards, text and pictures, both ways, on a pasteboard of our own (go.sh's default)
+cd "$(dirname "$0")"; T=$(mktemp -d); trap 'rm -rf $T' EXIT; [ -x vm/pb ] || clang -fobjc-arc -o vm/pb -framework AppKit -x objective-c - <<'M' || exit 1
+#import <AppKit/AppKit.h>
+int main(int c, char **v) { @autoreleasepool { NSPasteboard *b = [NSPasteboard pasteboardWithName:@"gnomac-krun-test"]; NSString *t = @(v[2]); NSFileHandle *i = NSFileHandle.fileHandleWithStandardInput;
+    if (*v[1] == 'g') { [NSFileHandle.fileHandleWithStandardOutput writeData:[b dataForType:t] ?: NSData.data]; return 0; }
+    [b clearContents]; if (c > 3) [b setString:@"" forType:@(v[3])]; [b setData:[i readDataToEndOfFile] forType:t]; } }
+M
+S=public.utf8-plain-text; bad=0; L="export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1;"
+is() { cmp -s $T/a $T/b && echo "$1: ok" || { echo "$1: WRONG ($(wc -c <$T/a) and $(wc -c <$T/b) bytes)"; bad=1; }; }
+printf 'Grüße, 안녕 🎄 %s\nline 2' $RANDOM > $T/a; vm/pb s $S < $T/a; sleep 1.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "text to Linux"
+printf 'Olé 日本 %s' $RANDOM > $T/a; ./ssh.sh "$L wl-copy >/dev/null 2>&1" < $T/a; sleep 1; vm/pb g $S > $T/b; is "text to the Mac"
+vm/pb s $S org.nspasteboard.ConcealedType <<< secret; sleep 1.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "a password stays on the Mac"
+head -c 5000000 /dev/urandom | base64 | head -c 5000000 > $T/a; vm/pb s $S < $T/a; sleep 2.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "5 MB of text"
+screencapture -x -R0,0,300,200 $T/a; vm/pb s public.png < $T/a; sleep 1.5; ./ssh.sh "$L wl-paste -n -t image/png" > $T/b; is "picture to Linux"
+echo x | vm/pb s $S; sleep 1.2; ./ssh.sh "$L wl-copy -t image/png >/dev/null 2>&1" < $T/a; sleep 1; vm/pb g public.png > $T/b; is "picture to the Mac"
+exit $bad

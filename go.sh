@@ -5,6 +5,7 @@ export PATH=$HOME/src/wl-iosurface/venv/bin:/opt/homebrew/opt/bison/bin:/opt/hom
 for d in mesa virglrenderer; do ninja -C dep/$d/build install >/tmp/gk-$d.log 2>&1 || { grep -A5 -E "FAILED|error" /tmp/gk-$d.log | head -30; exit 1; }; done
 make >/tmp/gk-win.log 2>&1 || { grep -A7 -E "error|Undefined" /tmp/gk-win.log | head -40; exit 1; }
 if pgrep -f '^./win vm/' >/dev/null; then ./stop.sh || pkill -f '^./win vm/'; sleep 0.5; fi
+export GNOMAC_PASTEBOARD=${GNOMAC_PASTEBOARD-gnomac-krun-test} # tests leave the real clipboard alone; GNOMAC_PASTEBOARD= ./go.sh uses it
 nohup ./run.sh "$@" >/dev/null 2>&1 &
 for i in $(seq 30); do ./ssh.sh true && break; sleep 0.5; done
 if [ -n "$WESTON" ]; then ./ssh.sh 'cat > desk.sh; bash desk.sh 2>&1' < desk.sh >/tmp/gk-desk.log; else ./ssh.sh 'sudo systemctl start desk'; for i in $(seq 40); do ./ssh.sh 'pgrep -x plasmashell >/dev/null' && break; sleep 0.5; done; sleep 4; fi
