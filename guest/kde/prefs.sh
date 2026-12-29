@@ -1,10 +1,7 @@
 # shellcheck shell=bash
 # KDE Plasma variant of prefs.sh (after pref.sh). Live while Plasma runs (user bus).
-# Vars: P_FULLSCREEN P_DARK P_XKB ("" = leave the layout alone, else "layout" or "layout+variant") P_LARGE_TEXT P_AUTOSTART P_NOW P_SWITCHED
+# Vars: P_DARK P_XKB ("" = leave the layout alone, else "layout" or "layout+variant") P_LARGE_TEXT P_NOW P_SWITCHED
 set -uo pipefail
-# KWin's window (read by its drop-in at the next open). P_FULLSCREEN here = Immersive Mode without the Mac's
-# Accessibility permission: with it, Gnomac switches the window to real macOS full screen itself
-window_env "KWIN_ARGS=$([ "$P_FULLSCREEN" = 1 ] && echo "--fullscreen 1")"
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 running() { systemctl --user is-active -q plasma-plasmashell; }
 # Dark: Breeze Dark; Light: Breeze Light. The tool writes every color and tells running apps (offscreen: it is a GUI
@@ -41,5 +38,4 @@ layout() {
 }
 # not recorded without one: the same layout coming back is no change
 [ -z "$P_XKB" ] || pref keyboard_match "$P_XKB" layout
-autostart "$P_AUTOSTART"
 echo prefs applied

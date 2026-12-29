@@ -4,7 +4,7 @@
 //! guest/steps.sh. The machine remembers "<id> <version>" for each finished step in STATE_FILE.
 //! A step is skipped only when its recorded version is the current one *and* its check passes, so a failed
 //! run resumes where it stopped, a newer app (bumped version or changed asset) redoes just what changed, and
-//! drift inside the machine (a mutter update, NetworkManager re-enabled) is repaired on the next run.
+//! drift inside the machine (a mutter update, a package removed) is repaired on the next run.
 use crate::vm::Vm;
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -26,6 +26,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "gnome-session.sh",
     "flatpak-venus.sh",
     "mac-media.c",
+    "handover.h",
     "chrome-camera.py",
     "passkey-sink.py",
     "passkey-bus.conf",
@@ -36,11 +37,10 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "portal-name.py",
     "gnomac-settings.desktop",
     "49-gnomac.rules",
+    "net.sh",
     "99-gnomac-fonts.conf",
-    "10-orbsnd-quantum.conf",
     "50-gnomac-volume.conf",
-    "layer/orb_uint8_layer.c",
-    "layer/install.sh",
+    "gnomac_drv_video.c",
     "mdk/build.sh",
     "mdk/fetch-srpm.sh",
     "mdk/0001-mdk-default-maxFramerate-to-max.patch",
@@ -58,10 +58,11 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/mac-camera.service",
     "units/mac-mic.service",
     "units/mac-passkey.service",
+    "units/cache-back.service",
+    "units/cache-back.timer",
     "units/mac-keys.service",
     "gnomac.sudoers",
     "openai.asc",
-    "rtkit-orbstack.conf",
     "dconf/00-gnomac",
     "dconf/00-gnomac.locks",
     "wallpaper/gnomac-light.svg",
@@ -70,24 +71,15 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "wallpaper/gnome-picker.xml",
     "wallpaper/kde-default.js",
     "wallpaper/kde-metadata.json",
-    "kde/session.sh",
     "kde/prefs.sh",
-    "kde/shutdown.py",
-    "kde/kde-keys.c",
-    "kde/window-title.c",
-    "kde/scroll.c",
-    "kde/hidden.c",
-    "handover.h",
-    "kde/through.c",
-    "kde/still.c",
-    "kde/build-keys.sh",
-    "kde/gnomac-kde-keys.desktop",
-    "kde/gnomac-session.service",
+    "kde/hold.cpp",
+    "kde/quit.js",
+    "kde/quit.sh",
+    "kde/gnomac-off.service",
+    "kde/desk.service",
     "kde/mac-clip.service",
     "kde/kwin.conf",
-    "kde/portal.conf",
     "kde/stop.conf",
-    "kde/org.kde.Shutdown.service",
     "kde/kscreenlockerrc",
     "kde/kwinrc",
     "kde/powerdevilrc",
@@ -227,44 +219,27 @@ pub const STEPS: &[Step] = &[
     step("assets", "Copying setup files into the machine", &[]),
     omarchy("omadesktop", "Installing Omarchy", &["omarchy/omarchy.asc"]),
     fedora("fonts", "Installing fonts for every language", &["99-gnomac-fonts.conf"]),
-    step("layer", "Building the GPU text fix (Vulkan layer)", &["layer/"]),
+    fedora("machine", "Installing drivers: the Mac's GPU, sound", &["units/cache-back.service", "units/cache-back.timer"]),
+    fedora("network", "Connecting Linux to the Mac's network: its names, its VPN", &["net.sh"]),
+    fedora("video", "Installing Firefox, with the Mac's video chip", &["gnomac_drv_video.c"]),
     gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
-    kde(
-        "kdekeys",
-        "Building the key helper (Cmd as Super)",
-        &[
-            "kde/kde-keys.c",
-            "kde/window-title.c",
-            "kde/scroll.c",
-            "kde/hidden.c",
-            "kde/through.c",
-            "kde/still.c",
-            "handover.h",
-            "kde/build-keys.sh",
-            "kde/gnomac-kde-keys.desktop",
-        ],
-    ),
+    kde("kdehold", "Building the picture timing for KDE", &["kde/hold.cpp"]),
     omarchy(
         "omawindow",
         "Building the window and key helpers (Retina, Cmd as Super)",
         &["omarchy/window.c", "handover.h", "omarchy/keys.c", "omarchy/virtual-keyboard.xml", "omarchy/build.sh"],
     ),
-    step("media", "Building the camera and microphone helper", &["mac-media.c"]),
+    Step { desktops: &[Desktop::Gnome, Desktop::Omarchy], ..step("media", "Building the camera and microphone helper", &["mac-media.c"]) },
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
-    step("network", "Turning off NetworkManager (apps see the network as online)", &[]),
     fedora("spare", "Removing what nobody uses from Fedora's image", &[]),
     fedora("flatpak", "Setting up Flathub: GPU drivers, your Mac's languages", &["flatpak-venus.sh"]),
     Step { version: 5, ..gnome("gnome", "GNOME settings: Option key, extension, never locks or sleeps", &["gnome-ext/", "dconf/", "gnomac-settings.desktop"]) },
-    kde(
-        "kde",
-        "Plasma settings: Option key, Mac Home, never locks or sleeps, Shut Down stops the machine",
-        &["kde/kscreenlockerrc", "kde/kwinrc", "kde/powerdevilrc", "kde/org.kde.Shutdown.service", "kde/shutdown.py", "gnomac-settings.desktop"],
-    ),
+    kde("kde", "Plasma settings: the Mac's folder, never locks or sleeps", &["kde/kscreenlockerrc", "kde/kwinrc", "kde/powerdevilrc"]),
     omarchy("oma", "Omarchy settings: never locks", &["gnomac-settings.desktop"]),
     gnome("gnomewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/gnome-"]),
     kde("kdewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/kde-"]),
-    step("audio", "Audio: larger buffers, volume at 100%, rtkit fix", &["10-orbsnd-quantum.conf", "50-gnomac-volume.conf", "rtkit-orbstack.conf"]),
-    step("files", "Files: Mac Downloads, Documents and Home", &[]),
+    step("audio", "Audio: volume at 100%", &["50-gnomac-volume.conf"]),
+    step("files", "Files: the folder shared with the Mac", &[]),
     // before the session: until that is there, setup goes by the apps chosen in Gnomac
     extra("chrome", "Installing Google Chrome"),
     extra("telegram", "Installing Telegram"),
@@ -285,22 +260,19 @@ pub const STEPS: &[Step] = &[
     ),
     kde(
         "kdesession",
-        "Installing the KDE Plasma autostart unit",
+        "Installing the KDE Plasma session",
         &[
-            "units/mac-",
-            "gnomac.sudoers",
-            "key-sink.py",
+            "units/mac-passkey.service",
             "chrome-camera.py",
             "passkey-",
             "sinkauth.py",
             "clip-sink.py",
-            "kde/session.sh",
-            "kde/gnomac-session.service",
+            "kde/desk.service",
+            "kde/quit.",
+            "kde/gnomac-off.service",
             "kde/mac-clip.service",
             "kde/kwin.conf",
-            "kde/portal.conf",
             "kde/stop.conf",
-            "portal-name.py",
         ],
     ),
     omarchy(
@@ -325,7 +297,7 @@ pub const STEPS: &[Step] = &[
 ];
 
 /// Steps an open desktop doesn't notice, as it doesn't an extra; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "fonts", "trust", "network", "spare", "flatpak", "files", "media"];
+const QUIET: &[&str] = &["buildtools", "assets", "fonts", "trust", "spare", "flatpak", "files", "media"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
 pub const EXTRAS: &[(&str, &str)] = &[
@@ -473,10 +445,10 @@ pub fn shq(s: &str) -> String {
 }
 
 /// The script that runs one function from steps.sh with the app's variables set.
-pub fn step_script(call: &str, mac_home: &str) -> String {
+pub fn step_script(call: &str, shared: &str) -> String {
     format!(
-        "GNOMAC_MAC_HOME={}\nGNOMAC_LANGUAGES={}\n{}\n{call}\n",
-        shq(mac_home),
+        "GNOMAC_SHARED={}\nGNOMAC_LANGUAGES={}\n{}\n{call}\n",
+        shq(shared),
         shq(&languages(objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()))),
         asset("steps.sh")
     )
@@ -523,6 +495,8 @@ pub enum Event<'a> {
         skipped: bool,
     },
     Line(&'a str),
+    /// how far the step is
+    Percent(u8),
     /// a new machine is being made: what is going on, like "Downloading Fedora 45: 35%"
     Making(&'a str),
     /// An app of `set_extras`: starting (None), or how it went
@@ -586,6 +560,12 @@ pub struct Done {
     pub failed: Vec<Outcome>,
 }
 
+/// On the window while there is no desktop in it yet: what is going on. Nobody is told when it doesn't work.
+fn say(vm: &Vm, machine: &str, what: &str) {
+    let end = what.floor_char_boundary(90); // the engine reads lines of up to 99
+    let _ = vm.tell(machine, &format!("say {}", &what[..end]));
+}
+
 /// Desktop files written by this Gnomac, for what runs before setup does (Update System builds the viewer).
 pub fn refresh_files(vm: &Vm, machine: &str, desktop: Desktop) -> Result<(), String> {
     if vm.check(machine, &assets_check(desktop))? { Ok(()) } else { vm.ask(machine, &assets_script(desktop)).map(drop) }
@@ -593,7 +573,8 @@ pub fn refresh_files(vm: &Vm, machine: &str, desktop: Desktop) -> Result<(), Str
 
 /// Run a step and see that it worked.
 fn apply_step(vm: &Vm, machine: &str, s: &Step, (check, apply): (&str, &str), on: &mut dyn FnMut(Event)) -> Result<(), String> {
-    vm.script(machine, apply, &mut |l| on(Event::Line(l))).map_err(|e| format!("{}: {e}", s.title))?;
+    let mut line = |l: &str| on(l.strip_prefix("GNOMAC_PROGRESS ").and_then(|p| p.parse().ok()).map_or(Event::Line(l), Event::Percent));
+    vm.script(machine, apply, &mut line).map_err(|e| format!("{}: {e}", s.title))?;
     if vm.check(machine, check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) }
 }
 
@@ -653,7 +634,7 @@ pub fn set_extras(
     vm: &Vm,
     machine: &str,
     desktop: Desktop,
-    mac_home: &str,
+    shared: &str,
     ids: &[&str],
     install: bool,
     on: &mut dyn FnMut(Event),
@@ -671,7 +652,7 @@ pub fn set_extras(
         steps.reverse(); // WhatsApp before Chrome: without Chrome it doesn't count as there, and would be left behind
     }
     for s in steps {
-        let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
+        let script = |f: &str| step_script(&format!("{f}_{}", s.id), shared);
         if !install && !ids.contains(&s.id) && vm.check(machine, &script("has")) == Ok(false) {
             continue; // would go along, but isn't there
         }
@@ -680,7 +661,7 @@ pub fn set_extras(
         on(Event::App(s.id, None));
         let r = match all.iter().find(|(e, r)| install && r.is_err() && needs(s.id, e)) {
             Some((e, _)) => Err(format!("it needs {}, which failed", name_of(e))),
-            None if !install => remove_extra(vm, machine, mac_home, s.id, on),
+            None if !install => remove_extra(vm, machine, shared, s.id, on),
             None => if there { Ok(()) } else { apply_step(vm, machine, s, (&check, &script("apply")), on) }
                 .and_then(|_| vm.ask(machine, &record_script(s.id, &step_version(s, desktop))).map(drop)),
         };
@@ -696,8 +677,8 @@ pub fn set_extras(
     Ok(all)
 }
 
-fn remove_extra(vm: &Vm, machine: &str, mac_home: &str, id: &str, on: &mut dyn FnMut(Event)) -> Result<(), String> {
-    vm.script(machine, &step_script(&format!("remove_{id}"), mac_home), &mut |l| on(Event::Line(l)))?;
+fn remove_extra(vm: &Vm, machine: &str, shared: &str, id: &str, on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    vm.script(machine, &step_script(&format!("remove_{id}"), shared), &mut |l| on(Event::Line(l)))?;
     vm.ask(machine, &format!("sed -i '/^{id} /d' {STATE_FILE}")).map(drop)
 }
 
@@ -705,7 +686,7 @@ fn remove_extra(vm: &Vm, machine: &str, mac_home: &str, id: &str, on: &mut dyn F
 /// up the rest. A viewer that can't be built: a warning while the one there matches the installed mutter, else an error
 /// at the end (GNOME can't open). An extra: a warning, and as it isn't recorded, no later run tries it again unasked.
 /// `chose`: the extras for a machine that was never set up.
-pub fn run(vm: &Vm, machine: &str, desktop: Desktop, mac_home: &str, chose: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
+pub fn run(vm: &Vm, machine: &str, desktop: Desktop, shared: &str, chose: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
     refuse_other_desktop(vm, machine, desktop)?;
     // A machine without a finished session is new: an empty record has every preference applied (guest/pref.sh)
     let mark = format!(
@@ -720,7 +701,7 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
     for id in gone {
         // removed inside Linux: that stands, and what it left behind (a launcher) goes too
         on(Event::Line(&format!("{id} was removed in Linux")));
-        remove_extra(vm, machine, mac_home, id, on)?;
+        remove_extra(vm, machine, shared, id, on)?;
     }
     let steps = selected(desktop, &extras);
     let total = steps.len();
@@ -731,7 +712,7 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
         let (check, apply) = if s.id == "assets" {
             (assets_check(desktop), assets_script(desktop))
         } else {
-            (step_script(&format!("check_{}", s.id), mac_home), step_script(&format!("apply_{}", s.id), mac_home))
+            (step_script(&format!("check_{}", s.id), shared), step_script(&format!("apply_{}", s.id), shared))
         };
         let recorded = state.get(s.id).map(String::as_str);
         // Skip the check when the version is stale anyway: it saves a round trip.
@@ -741,6 +722,14 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
             continue;
         }
         on(Event::Step { index, total, title: s.title, skipped: false });
+        let step = format!("Setting up, step {} of {total}: {}", index + 1, s.title);
+        say(vm, machine, &step);
+        let on = &mut |ev: Event| {
+            if let Event::Percent(p) = ev {
+                say(vm, machine, &format!("{step}, {p}%"));
+            }
+            on(ev)
+        };
         match apply_step(vm, machine, s, (&check, &apply), on) {
             Err(e) if s.id == "viewer" => {
                 on(Event::Line(&e));
@@ -863,7 +852,7 @@ mod tests {
                 assert!(bash_syntax_ok(&step_script(&format!("{f}_{}", s.id), "/Users/a b")), "{f}_{}", s.id);
             }
         }
-        assert!(bash_syntax_ok(&record_script("layer", "1.ab")));
+        assert!(bash_syntax_ok(&record_script("fonts", "1.ab")));
         assert!(!bash_syntax_ok("if then fi"), "the helper must catch errors");
     }
 
@@ -886,9 +875,9 @@ mod tests {
 
     #[test]
     fn state_parsing() {
-        let s = parse_state("desktop 1\nlayer 1.00ab\n\ngarbage\ndesktop 2\n");
+        let s = parse_state("desktop 1\nfonts 1.00ab\n\ngarbage\ndesktop 2\n");
         assert_eq!(s.get("desktop").map(String::as_str), Some("2"));
-        assert_eq!(s.get("layer").map(String::as_str), Some("1.00ab"));
+        assert_eq!(s.get("fonts").map(String::as_str), Some("1.00ab"));
         assert_eq!(s.len(), 2);
     }
 
@@ -908,7 +897,7 @@ mod tests {
         }
         // assets must come before anything that uses GUEST_DIR
         let pos = |id| STEPS.iter().position(|s| s.id == id).unwrap();
-        assert!(pos("assets") < pos("layer") && pos("buildtools") < pos("viewer") && pos("desktop") < pos("session"));
+        assert!(pos("assets") < pos("video") && pos("buildtools") < pos("viewer") && pos("desktop") < pos("session"));
         for (id, _) in EXTRAS {
             assert!(STEPS.iter().any(|s| s.id == *id && s.extra));
         }
@@ -928,10 +917,10 @@ mod tests {
         assert!(ids(&["chrome"]).contains(&"chrome") && !ids(&["chrome"]).contains(&"t3code"));
         assert!(ids(&["whatsapp"]).contains(&"chrome"), "WhatsApp runs in Chrome");
         assert_eq!(ids(&EXTRAS.iter().map(|e| e.0).collect::<Vec<_>>()).len(), STEPS.iter().filter(|s| s.desktops.contains(&Desktop::Gnome)).count());
-        // per desktop: each gets its own packages, settings and session; shared steps (layer, audio, ...) in both
+        // per desktop: each gets its own packages, settings and session; shared steps (fonts, audio, ...) in both
         let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
         let gn = ids(&[]);
-        for id in ["kdedesktop", "kdekeys", "kde", "kdesession", "assets", "layer", "trust", "flatpak", "audio", "files"] {
+        for id in ["kdedesktop", "kdehold", "kde", "kdesession", "assets", "machine", "network", "video", "trust", "flatpak", "audio", "files"] {
             assert!(kde.contains(&id), "kde lacks {id}");
         }
         for id in ["desktop", "buildtools", "viewer", "gnome", "session"] {
@@ -940,7 +929,7 @@ mod tests {
         assert!(!gn.contains(&"kde") && !gn.contains(&"kdesession"));
         // Omarchy is not on Fedora: nothing of that, and no extras even when chosen for another desktop
         let oma: Vec<_> = selected(Desktop::Omarchy, &["chrome".into(), "claude".into()]).iter().map(|s| s.id).collect();
-        assert_eq!(oma, ["assets", "omadesktop", "layer", "omawindow", "media", "trust", "network", "oma", "audio", "files", "omasession"]);
+        assert_eq!(oma, ["assets", "omadesktop", "omawindow", "media", "trust", "oma", "audio", "files", "omasession"]);
         assert!(oma.iter().all(|id| *id == "assets" || !step_code(id).unwrap().lines().any(|l| l.contains("dnf") || l.contains("rpm "))));
     }
 
@@ -1074,14 +1063,14 @@ mod tests {
         assert!(step_code("t3code").unwrap().contains("T3_SHA256="));
         assert!(step_code("fonts").unwrap().contains("warang-citi"), "a list used by a helper");
         assert!(step_code("session").unwrap().contains("ELECTRON_"), "session_env, a helper of a helper");
-        assert!(!step_code("network").unwrap().contains("KDE_PKGS") && !step_code("audio").unwrap().contains("dnf"));
+        assert!(!step_code("trust").unwrap().contains("KDE_PKGS") && !step_code("audio").unwrap().contains("dnf"));
         assert!(step_version(get("gnome"), Desktop::Gnome).starts_with("5."));
         // a KDE-only file changes nothing for GNOME machines
         let paths = |d| assets_for(d).map(|a| a.0).collect::<Vec<_>>();
         assert!(!paths(Desktop::Gnome).iter().any(|p| p.starts_with("kde/") || p.starts_with("omarchy/") || ["clip-sink.py", "portal-name.py"].contains(p)));
         assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("omarchy/")) && !paths(Desktop::Omarchy).iter().any(|p| p.starts_with("kde/")));
         assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("mdk/") || p.starts_with("gnome-ext/") || *p == "units/gnomac-session.service"));
-        assert!(paths(Desktop::Kde).contains(&"units/mac-keys.service") && paths(Desktop::Gnome).contains(&"units/mac-keys.service"));
+        assert!(paths(Desktop::Kde).contains(&"clip-sink.py") && !paths(Desktop::Kde).contains(&"units/mac-keys.service"));
         assert_ne!(step_version(get("assets"), Desktop::Gnome), step_version(get("assets"), Desktop::Kde));
         assert!(QUIET.iter().all(|q| STEPS.iter().any(|s| s.id == *q)));
         // pinned FNV-1a test vector, so a hash change is deliberate
@@ -1112,9 +1101,7 @@ mod tests {
         let s = assets_script(Desktop::Gnome);
         assert_eq!(s.matches(&format!("<<'{EOF_MARK}'")).count(), assets_for(Desktop::Gnome).count());
         assert!(
-            s.starts_with("set -euo pipefail\nD=/opt/gnomac\n")
-                && s.contains("chmod 755 $D/layer/install.sh")
-                && s.contains("chmod 644 $D/units/mac-mic.service")
+            s.starts_with("set -euo pipefail\nD=/opt/gnomac\n") && s.contains("chmod 755 $D/mdk/build.sh") && s.contains("chmod 644 $D/units/mac-mic.service")
         );
     }
 
@@ -1122,8 +1109,8 @@ mod tests {
     fn quoting() {
         assert_eq!(shq("/Users/o'brien"), r"'/Users/o'\''brien'");
         let s = step_script("check_files", "/Users/a b");
-        assert!(s.starts_with("GNOMAC_MAC_HOME='/Users/a b'\n") && s.ends_with("\ncheck_files\n"));
-        assert!(record_script("layer", "1.ab").contains("echo 'layer 1.ab'"));
+        assert!(s.starts_with("GNOMAC_SHARED='/Users/a b'\n") && s.ends_with("\ncheck_files\n"));
+        assert!(record_script("fonts", "1.ab").contains("echo 'fonts 1.ab'"));
     }
 
     #[test]

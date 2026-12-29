@@ -1,0 +1,4 @@
+# Started by quit.js once every program is closed: a KWin script can only talk to the user's own bus
+[Service]
+Type=oneshot
+ExecStart=sudo -n systemctl poweroff

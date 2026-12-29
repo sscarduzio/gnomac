@@ -99,7 +99,7 @@ What you use on this Mac, brought into Linux. Nothing on the Mac changes.
   Passwords and bookmarks saved to your Google Account are included, as far as Chrome keeps them on this Mac. Quit Chrome in Linux first.
 - **T3 Code Settings**: from the T3 web app in Mac Chrome. Quit T3 Code in Linux first and have the desktop open: T3 Code opens there
   for a few seconds to take the settings.
-- **SSH Keys and Hosts**: links to the Mac's `~/.ssh`. Its config is read live; Apple's `UseKeychain` in it is skipped.
+- **SSH Keys and Hosts**: a copy of the Mac's `~/.ssh`, with what was in Linux's kept beside it. Apple's `UseKeychain` in the config is skipped. Import again to bring what changed.
 - **GitHub Sign-In**: installs `gh` in Linux, signed in as on the Mac.
 
 The row shows how it goes and, if it fails, why. An import that takes too long is stopped and says so; run it again.

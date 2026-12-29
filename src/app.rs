@@ -436,7 +436,7 @@ fn setup_locked(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> R
             o.start(machine)?;
         }
     }
-    let done = provision::run(o, machine, cfg.desktop, &mac_home(), &cfg.extras, on)?;
+    let done = provision::run(o, machine, cfg.desktop, &shared_dir().to_string_lossy(), &cfg.extras, on)?;
     apply_prefs(o, cfg, "")?;
     // a new machine started without a desktop
     o.exec(machine, true, &["systemctl", "start", DESKTOP_UNIT], b"", vm::SLOW)?;
@@ -466,7 +466,7 @@ pub fn set_extras(
         if provision::recorded(o, m, cfg.desktop, &[], vm::SLOW)?.installed {
             let mut change = |ids: &[&str], install| match ids {
                 [] => Ok(vec![]),
-                _ => provision::set_extras(o, m, cfg.desktop, &mac_home(), ids, install, on),
+                _ => provision::set_extras(o, m, cfg.desktop, &shared_dir().to_string_lossy(), ids, install, on),
             };
             return Ok((change(remove, false)?, change(install, true)?));
         }
@@ -538,7 +538,7 @@ pub fn open_window(o: &Vm, cfg: &Config) -> Result<(), String> {
         unit(cfg.mic, Kind::Mic),
         unit(cfg.passkey, Kind::Passkey)
     );
-    o.script_within(machine, &provision::step_script(&script, &mac_home()), Some(vm::SLOW), &mut |_| {}).map(drop)
+    o.script_within(machine, &provision::step_script(&script, &shared_dir().to_string_lossy()), Some(vm::SLOW), &mut |_| {}).map(drop)
 }
 
 // rpm -q fails when one of the packages isn't installed: each desktop has only its own

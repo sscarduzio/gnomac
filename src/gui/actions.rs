@@ -489,7 +489,7 @@ impl View {
             }
             act::CHROME_IMPORT => "Sign-ins to most sites, saved passwords, bookmarks and history. Not Google accounts.".into(),
             act::T3_IMPORT => "Labs, threads, composer, sidebar and fonts, from the T3 web app.".into(),
-            act::SSH_IMPORT => "The Mac's own ~/.ssh, linked: always the same in both.".into(),
+            act::SSH_IMPORT => "A copy of the Mac's ~/.ssh. Import again to bring what changed.".into(),
             act::GH_IMPORT => "The GitHub CLI (gh) in Linux, signed in as you are on the Mac.".into(),
             k if k >= lbl::DONE => return None,
             k if k >= act::EXTRA => {
@@ -757,7 +757,7 @@ fn update_system(o: &Vm, c: &Config) -> Result<String, String> {
             log(l);
             shared(|s| s.message = format!("Updating: {}", l.chars().take(80).collect::<String>()));
         }
-        provision::Event::App(..) | provision::Event::Making(_) => {}
+        provision::Event::App(..) | provision::Event::Making(_) | provision::Event::Percent(_) => {}
     })
 }
 
@@ -778,7 +778,7 @@ fn import(mtm: MainThreadMarker, tag: isize) -> Option<Import> {
                 Box::new(move |o, c| crate::chrome::import(o, c.machine(), &p).map(|s| format!("Imported {s}. {}", crate::chrome::GOOGLE_NOTE))),
             )
         }
-        act::SSH_IMPORT => ("Linking SSH keys", Box::new(|o, c| crate::dotfiles::ssh(o, c.machine()).map(|s| format!("Imported {s}.")))),
+        act::SSH_IMPORT => ("Copying SSH keys", Box::new(|o, c| crate::dotfiles::ssh(o, c.machine()).map(|s| format!("Imported {s}.")))),
         act::GH_IMPORT => {
             confirm(
                 mtm,

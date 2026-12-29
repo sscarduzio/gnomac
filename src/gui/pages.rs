@@ -389,7 +389,7 @@ impl Builder<'_> {
         let rows = [
             self.work_row("globe", NSColor::systemOrangeColor(), "Chrome Profile", "Import…", act::CHROME_IMPORT),
             self.work_row("chevron.left.forwardslash.chevron.right", NSColor::systemPurpleColor(), "T3 Code Settings", "Import…", act::T3_IMPORT),
-            self.work_row("key.horizontal.fill", NSColor::systemGrayColor(), "SSH Keys and Hosts", "Link", act::SSH_IMPORT),
+            self.work_row("key.horizontal.fill", NSColor::systemGrayColor(), "SSH Keys and Hosts", "Import", act::SSH_IMPORT),
             self.work_row("terminal.fill", NSColor::blackColor(), "GitHub Sign-In", "Import…", act::GH_IMPORT),
         ];
         vec![hint, view(&card(self.mtm, &rows))]

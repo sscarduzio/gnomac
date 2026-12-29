@@ -1,5 +1,5 @@
 [Unit]
-Description=Gnomac shared clipboard: TCP 5603 <-> KDE Plasma's clipboard
+Description=Gnomac shared clipboard: port 5603 <-> KDE Plasma's clipboard (the engine comes in through ssh)
 [Service]
 ExecStart=/usr/bin/python3 /opt/gnomac/clip-sink.py 5603
 Restart=always

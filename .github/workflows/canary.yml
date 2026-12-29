@@ -1,12 +1,12 @@
 # Weekly: does the guest side still build against Fedora's current packages? Builds the patched mutter-devkit
-# viewer from mutter's SRPM (patches apply, sources compile), the uint8 Vulkan layer and KDE's key helper, in the
+# viewer from mutter's SRPM (patches apply, sources compile), KDE's picture timing and the video driver, in the
 # Fedora releases Gnomac supports. A red run means a user's next Repair would fail too: fix the patches before they hit it.
 name: Fedora canary
 on:
   schedule: [{ cron: "17 5 * * 1" }]
   workflow_dispatch:
   pull_request:
-    paths: [guest/mdk/**, guest/layer/**, guest/kde/**, guest/steps.sh, guest/chrome-camera.py, .github/workflows/canary.yml]
+    paths: [guest/mdk/**, guest/kde/**, guest/gnomac_drv_video.c, guest/steps.sh, guest/chrome-camera.py, .github/workflows/canary.yml]
   workflow_call:  # by release.yml
 permissions:
   contents: read
@@ -41,8 +41,6 @@ jobs:
         run: bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
       - name: The same with mutter's source from Fedora's build system (what remains once the repos drop a version)
         run: rm guest/mdk/mutter-devkit && GNOMAC_KOJI_ONLY=1 bash guest/mdk/build.sh && test -x guest/mdk/mutter-devkit
-      - name: Build the uint8 layer (guest/layer/install.sh)
-        run: bash guest/layer/install.sh && test -f /usr/local/lib/gnomac/liborb_uint8_layer.so
   chrome:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -94,17 +92,17 @@ jobs:
           sudo() { shift; "$@"; }  # for dnf_install, setup's own retries: root here, and no sudo yet
           # shellcheck disable=SC2086
           dnf_install $KDE_PKGS sudo; rpm -q kwin plasma-workspace
-      - name: Build the key helper (guest/kde/build-keys.sh, as setup does)
-        run: bash guest/kde/build-keys.sh && test -x guest/kde/kde-keys
-      - name: KWin still takes the options we start it with (guest/kde/kwin.conf, prefs.sh)
+      - name: Build the picture timing and the video driver, as setup does; KWin still has every function it goes by (without one it steps aside)
         run: |
-          H=$(kwin_wayland --help)
-          # shellcheck disable=SC2013
-          for o in $(grep -hE '^ExecStart=/|KWIN_ARGS=' guest/kde/kwin.conf guest/kde/prefs.sh | grep -oE -- '--[a-z-]+' | sort -u); do
-            grep -q -- "$o" <<<"$H" || { echo "::error::kwin_wayland has no $o"; exit 1; }
+          # shellcheck disable=SC1091
+          . guest/steps.sh
+          sudo() { shift; "$@"; }
+          mkdir -p /opt/gnomac && cp -r guest/. /opt/gnomac; apply_kdehold; check_kdehold; apply_video; check_video
+          for f in $(nm -D --defined-only $HOLD | grep -oE '_ZNK?4KWin[A-Za-z0-9_]+') _ZN4KWin14GraphicsBuffer3refEv _ZN4KWin14GraphicsBuffer5unrefEv; do
+            nm -D --defined-only /usr/lib64/libkwin.so.6 | grep -q " $f\$" || { echo "::error::KWin has no $f"; exit 1; }
           done
+          kwin_wayland --help | grep -q -- --no-lockscreen && kwin_wayland_wrapper --help | grep -q -- --xwayland
       - name: What we override in Plasma is still where we override it
         run: |
           test -f /usr/lib/systemd/user/plasma-kwin_wayland.service
-          test -x /usr/bin/plasma-shutdown && test -x /usr/libexec/xdg-desktop-portal
-          test -f /usr/share/dbus-1/services/org.kde.Shutdown.service
+          test -x /usr/bin/startplasma-wayland

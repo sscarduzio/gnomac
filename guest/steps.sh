@@ -1,12 +1,12 @@
 # shellcheck shell=bash
 # Provisioning steps, run inside the machine as its default user (passwordless sudo) by the Mac app:
-#   <vars> + this file + `<check|apply>_<step>`   piped to `orb -m <machine> bash -s`.
+#   <vars> + this file + `<check|apply>_<step>`   piped to `bash -s` over ssh.
 # check_* must be cheap and side-effect free (exit 0 = done); apply_* must be safe to rerun.
 # The app records "<step> <version>" in ~/.local/state/gnomac/steps after apply+check pass.
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac
-# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps `orb run`'s output open (hang)
+# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps our output open (hang)
 export GIO_USE_VFS=local
 DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
   xdg-desktop-portal-gnome adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
@@ -14,14 +14,14 @@ DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-soft
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
   gnome-settings-daemon wl-clipboard"
 # KDE Plasma machines (gnomac setup --desktop kde): Plasma 6, the tools Gnomac drives it with (kwriteconfig6,
-# qdbus), viewers for images, PDFs, video and archives (without them Chrome opens everything), and what the shared steps and the key helper build with.
+# qdbus), viewers for images, PDFs, video and archives (without them the browser opens everything), and what hold.cpp builds with.
 KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsettings plasma-discover plasma-discover-flatpak
   gwenview okular haruna ark kcalc kf6-kimageformats kdegraphics-thumbnailers ffmpegthumbs kio-extras kde-cli-tools xdg-utils
   kate breeze-icon-theme xdg-desktop-portal-kde kf6-kconfig qt6-qttools wayland-utils spectacle xdg-user-dirs
   google-noto-sans-fonts google-noto-sans-mono-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak dbus-daemon gnome-keyring wl-clipboard
-  gcc vulkan-headers vulkan-loader-devel wayland-devel plasma-wayland-protocols-devel pipewire-devel glib2-devel"
+  xorg-x11-server-Xwayland gcc-c++ qt6-qtbase-devel"
 # Every language, as on macOS (some 160 MB): Fedora's own fonts for today's languages, the Noto fonts for the other
 # scripts, and two fonts of last resort for characters none of those has (99-gnomac-fonts.conf keeps them off
 # everything else). Not google-noto-fonts-all: 600 MB, with every serif and older copies.
@@ -48,7 +48,11 @@ userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 
 # Some packages come from a single host (openh264): one refused download, or a moment
 # without network, must not end a whole setup
 retry() { for i in 1 2 3; do "$@" && return; sleep $((i * 5)); done; return 1; }
-dnf_install() { retry sudo -n dnf install -y -q "$@"; }
+# Of what dnf says, only how far it is (the app shows it) and what went wrong. Half for the download, half for the installation
+dnf_install() {
+  retry sudo -n dnf install -y "$@" | awk '/^Running transaction/ {half = 50} /^\[ *[0-9]+\/[0-9]+\]/ {
+    split(substr($0, 2), n, /[\/\]]/); p = int((half + 50 * n[1] / n[2]) / 5) * 5; if (p > was) {print "GNOMAC_PROGRESS " (was = p); fflush()} }'
+}
 
 check_desktop() { rpm -q $DESKTOP_PKGS >/dev/null; }
 apply_desktop() { dnf_install $DESKTOP_PKGS; }
@@ -69,8 +73,40 @@ check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
 apply_buildtools() { dnf_install $BUILD_PKGS; }
 
 # assets: written by the app itself (it knows the hash); nothing to do here
-check_layer() { [ -f /etc/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ -f /usr/local/lib/gnomac/liborb_uint8_layer.so ]; }
-apply_layer() { bash $D/layer/install.sh; }
+
+# What a desktop needs of the machine itself. Fedora's cloud image has no drivers for sound (kernel-modules, which dnf then keeps in step
+# with the kernel) and none for the GPU. OpenGL is Mesa's zink on the Mac's Vulkan. The versions are claimed: only transform
+# feedback is missing, and without them Firefox paints in software.
+GPU_PKGS="mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-loader"
+GPU_ENV="VK_LOADER_DRIVERS_SELECT=*virtio* MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLES_VERSION_OVERRIDE=3.2"
+check_machine() {
+  local l; rpm -q $GPU_PKGS "kernel-modules-$(uname -r)" >/dev/null || return 1
+  set -f; for l in $GPU_ENV; do grep -qxF "$l" /etc/environment || return 1; done; set +f
+  for l in service timer; do same $D/units/cache-back.$l /etc/systemd/system/cache-back.$l || return 1; done; systemctl is-enabled -q cache-back.timer
+}
+apply_machine() {
+  local l; dnf_install $GPU_PKGS "kernel-modules-$(uname -r)"
+  sudo -n udevadm trigger --action=add --subsystem-match=virtio; sudo -n udevadm settle  # the sound card, without a restart
+  set -f; for l in $GPU_ENV; do sudo -n sed -i "/^${l%%=*}=/d" /etc/environment; echo "$l" | sudo -n tee -a /etc/environment >/dev/null; done; set +f
+  sudo -n install -m 644 $D/units/cache-back.{service,timer} /etc/systemd/system/; sudo -n systemctl daemon-reload; sudo -n systemctl enable -q --now cache-back.timer
+}
+
+# Linux's side of the network
+check_network() { [ -x /etc/NetworkManager/dispatcher.d/50-gnomac ]; }
+apply_network() { sudo -n bash $D/net.sh; }
+
+# The Mac's video chip, for Firefox and everything else that asks VA-API: a driver where libva looks before Mesa's own. libva takes drivers
+# made for an older one; if it ever doesn't, or finds the engine without this, programs decode by themselves.
+VIDEO=/usr/lib64/dri-freeworld/virtio_gpu_drv_video.so
+FFPREF=/usr/lib64/firefox/defaults/pref/gnomac.js
+check_video() { [ -s $VIDEO ] && [ -s $FFPREF ] && rpm -q firefox ffmpeg-free libva-utils >/dev/null; }
+apply_video() {
+  dnf_install firefox ffmpeg-free libva-utils gcc libva-devel libdrm-devel
+  local t; t=$(mktemp -d)
+  cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden -o "$t/v.so" $D/gnomac_drv_video.c
+  sudo -n install -D -m 755 "$t/v.so" $VIDEO; rm -r "$t"
+  echo 'pref("gfx.webrender.all", true);' | sudo -n tee $FFPREF >/dev/null  # paint on the GPU, which Firefox does not know
+}
 
 check_viewer() {
   [ -x $D/mdk/mutter-devkit ] && [ "$(cat $D/mdk/mutter-devkit.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]
@@ -87,7 +123,7 @@ apply_media() {
 }
 
 # Trust the Mac user (the Mac is the security boundary): no polkit prompts, and a login keyring with an empty
-# password so Chrome and other apps never ask for a keyring password (OrbStack users have no Linux password).
+# password so Chrome and other apps never ask for a keyring password (the user has no Linux password).
 KR=~/.local/share/keyrings/login.keyring
 check_trust() {
   sudo -n cmp -s $D/49-gnomac.rules /etc/polkit-1/rules.d/49-gnomac.rules && [ -f $KR ] &&
@@ -102,12 +138,6 @@ apply_trust() {
   chmod 600 $KR
   echo login > ~/.local/share/keyrings/default
 }
-
-# NetworkManager sees eth0 as externally managed and reports "local only", so GNOME Software queues installs as
-# Pending. Without it, GLib's netlink monitor reports full connectivity. Cost: Settings > Network is empty.
-nm_units() { systemctl list-unit-files -q NetworkManager.service NetworkManager-wait-online.service 2>/dev/null | awk '{print $1}'; }
-check_network() { for u in $(nm_units); do ! systemctl is-enabled -q "$u" && ! systemctl is-active -q "$u" || return 1; done; }
-apply_network() { U=$(nm_units); [ -z "$U" ] || sudo -n systemctl disable --now $U; }
 
 # Fedora's image comes with a list of where IP addresses are, 145 MB that only `ipcalc --geo-info` reads
 check_spare() { [ -z "$(rpm -qa 'dbip-lite-*')" ]; }
@@ -227,29 +257,21 @@ apply_kdewall() {
   sudo -n install -D -m 644 $D/wallpaper/kde-default.js $KBGJS
 }
 
-PWC=~/.config/pipewire/pipewire.conf.d/10-orbsnd-quantum.conf
 WPC=~/.config/wireplumber/wireplumber.conf.d/50-gnomac-volume.conf
-RTK=/etc/systemd/system/rtkit-daemon.service.d/orbstack.conf
-check_audio() { same $D/10-orbsnd-quantum.conf $PWC && same $D/50-gnomac-volume.conf $WPC && same $D/rtkit-orbstack.conf $RTK; }
+check_audio() { same $D/50-gnomac-volume.conf $WPC && { userbus; systemctl --user is-active -q pipewire-pulse.socket; }; }
 apply_audio() {
-  sudo -n install -D -m 644 $D/rtkit-orbstack.conf $RTK
-  sudo -n systemctl daemon-reload; sudo -n systemctl try-restart rtkit-daemon
-  install -D -m 644 $D/10-orbsnd-quantum.conf $PWC
   install -D -m 644 $D/50-gnomac-volume.conf $WPC
   userbus; systemctl --user try-restart wireplumber
+  systemctl --user daemon-reload; systemctl --user start sockets.target  # installed a moment ago, with the user's systemd running: not started by itself
 }
 
 BM=~/.config/gtk-3.0/bookmarks
-# Downloads and Documents are the Mac's folders; "Mac Home" in the Files sidebar
-check_files() {
-  grep -qxF "file://$GNOMAC_MAC_HOME Mac Home" $BM 2>/dev/null &&
-    [ "$(xdg-user-dir DOWNLOAD)" = "$GNOMAC_MAC_HOME/Downloads" ] && [ "$(xdg-user-dir DOCUMENTS)" = "$GNOMAC_MAC_HOME/Documents" ]
-}
+# The Mac's folder that Linux sees, in the sidebar of file windows. Downloads and Documents are Linux's own
+check_files() { grep -qxF "file://$GNOMAC_SHARED Gnomac on the Mac" $BM 2>/dev/null && [ -d "$(xdg-user-dir DOWNLOAD)" ]; }
 apply_files() {
   mkdir -p ~/.config/gtk-3.0
-  grep -qxF "file://$GNOMAC_MAC_HOME Mac Home" $BM 2>/dev/null || echo "file://$GNOMAC_MAC_HOME Mac Home" >> $BM
-  xdg-user-dirs-update --set DOWNLOAD "$GNOMAC_MAC_HOME/Downloads"
-  xdg-user-dirs-update --set DOCUMENTS "$GNOMAC_MAC_HOME/Documents"
+  grep -qxF "file://$GNOMAC_SHARED Gnomac on the Mac" $BM 2>/dev/null || echo "file://$GNOMAC_SHARED Gnomac on the Mac" >> $BM
+  xdg-user-dirs-update
 }
 
 UNITS=~/.config/systemd/user
@@ -297,52 +319,50 @@ apply_session() { userbus; install_session $D/units/gnomac-session.service $D/un
 check_kdedesktop() { rpm -q $KDE_PKGS >/dev/null; }
 apply_kdedesktop() { dnf_install $KDE_PKGS; }
 
-# Cmd as Super: key-sink.py hands keys to kde-keys, a KWin fake-input client (KWin offers that protocol only to
-# programs a .desktop file declares, so no consent dialog).
-check_kdekeys() { [ -u /usr/lib64/libgnomac-title.so ] && [ -x $D/kde/kde-keys ] && [ $D/kde/kde-keys -nt $D/kde/kde-keys.c ] && same $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop; }
-apply_kdekeys() {
-  bash $D/kde/build-keys.sh
-  install -D -m 644 $D/kde/gnomac-kde-keys.desktop $APPS/gnomac-kde-keys.desktop
+# Picture timing in KWin (hold.cpp). KWin's file has a capability: for such a program only a set-user-id library in the system's own
+# folder is preloaded. Nothing in it is tied to one KWin: it steps aside by itself when a new one doesn't fit
+HOLD=/usr/lib64/libgnomac-hold.so
+check_kdehold() { [ -u $HOLD ]; }
+apply_kdehold() {
+  local t; t=$(mktemp -d)
+  # shellcheck disable=SC2046
+  g++ -O2 -Wall -fPIC -shared -Wl,-z,lazy -o "$t/h.so" $D/kde/hold.cpp $(pkg-config --cflags Qt6Core)
+  sudo -n install -m 4755 "$t/h.so" $HOLD; rm -r "$t"
 }
 
-KDEB=~/.local/share/dbus-1/services/org.kde.Shutdown.service
 PLACES=~/.local/share/user-places.xbel
 check_kde() {
   sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc && sudo -n cmp -s $D/kde/kwinrc /etc/xdg/kwinrc &&
-  same $D/kde/org.kde.Shutdown.service $KDEB && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
-  [ "$(kreadconfig6 --file plasma-welcomerc --group General --key LastSeenVersion)" = 999 ] &&
+  [ "$(kreadconfig6 --file kded6rc --group Module-kded_plasma_welcome --key autoload)" = false ] &&
   [ "$(kreadconfig6 --file kwalletrc --group Wallet --key Enabled)" = false ] &&
-  grep -q '^activate application launcher=.*\\tAlt,' ~/.config/kglobalshortcutsrc 2>/dev/null &&
-  grep -qF "file://$GNOMAC_MAC_HOME\"" $PLACES 2>/dev/null
+  [ "$(kreadconfig6 --file ksplashrc --group KSplash --key Engine)" = none ] &&
+  grep -qF "file://$GNOMAC_SHARED\"" $PLACES 2>/dev/null
 }
 apply_kde() {
   # The Mac locks and sleeps itself: no Plasma lock screen (it would ask for a Linux password), no dimming,
   # blanking or suspend. System files with [$i]: nothing in the session turns them back on.
   sudo -n install -m 644 $D/kde/kscreenlockerrc $D/kde/powerdevilrc /etc/xdg/
   sudo -n install -m 644 $D/kde/kwinrc /etc/xdg/  # no on-screen keyboard
-  # Shut Down and Restart stop or reboot the machine (see shutdown.py)
-  install -D -m 644 $D/kde/org.kde.Shutdown.service $KDEB
-  install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
-  # no Welcome Center on the first start or after a Plasma update (a kded module compares versions)
-  kwriteconfig6 --file plasma-welcomerc --group General --key LastSeenVersion 999
+  # no Welcome Center on the first start or after a Plasma update: without the module that opens it (it writes its own version over any we set)
+  kwriteconfig6 --file kded6rc --group Module-kded_plasma_welcome --key autoload --type bool false
   # KWallet would ask for a password; apps use gnome-keyring's passwordless login keyring (trust step), as on GNOME
   kwriteconfig6 --file kwalletrc --group Wallet --key Enabled --type bool false
   # Klipper would put last session's copy back at start, over what the Mac's clipboard has by then
   kwriteconfig6 --file klipperrc --group General --key KeepClipboardContents --type bool false
-  # Cmd never reaches Linux by itself (OrbStack swallows it): a lone tap of Option opens the launcher, like Meta
-  kwriteconfig6 --file kglobalshortcutsrc --group plasmashell --key "activate application launcher" \
-    "$(printf 'Meta\tAlt+F1\tAlt,Meta\tAlt+F1,Activate Application Launcher')"
-  # "Mac Home" in Dolphin's Places (and every KDE file dialog)
-  python3 - "$GNOMAC_MAC_HOME" "$PLACES" <<'PY'
+  # the Mac window has a splash of its own
+  kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
+  kwriteconfig6 --file ksplashrc --group KSplash --key Theme None
+  # The Mac's folder in Dolphin's Places (and every KDE file dialog)
+  python3 - "$GNOMAC_SHARED" "$PLACES" <<'PY'
 import os, sys
 import xml.etree.ElementTree as ET
-home, path = sys.argv[1], sys.argv[2]
-url, ns = "file://" + home, "http://www.freedesktop.org/standards/desktop-bookmarks"
+shared, path = sys.argv[1], sys.argv[2]
+url, ns = "file://" + shared, "http://www.freedesktop.org/standards/desktop-bookmarks"
 ET.register_namespace("bookmark", ns)
 root = ET.parse(path).getroot() if os.path.exists(path) else ET.Element("xbel")  # KDE adds its own places to it
 if not any(b.get("href") == url for b in root.iter("bookmark")):
     b = ET.SubElement(root, "bookmark", href=url)
-    ET.SubElement(b, "title").text = "Mac Home"
+    ET.SubElement(b, "title").text = "Gnomac on the Mac"
     m = ET.SubElement(ET.SubElement(b, "info"), "metadata", owner="http://freedesktop.org")
     ET.SubElement(m, "{%s}icon" % ns, name="computer")
 os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -351,21 +371,36 @@ PY
 }
 
 KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
-PORTAL_DROPIN=$UNITS/xdg-desktop-portal.service.d/gnomac.conf
 STOP_DROPIN=$UNITS/plasma-.service.d/gnomac.conf
-KDE_BRIDGES="$D/units/mac-keys.service $D/kde/mac-clip.service"
+PORTAL_DROPIN=$UNITS/xdg-desktop-portal.service.d/gnomac.conf
+DESK=/etc/systemd/system/desk.service
+QUIT=/usr/local/bin/gnomac-quit
+KDE_UNITS="$D/kde/mac-clip.service $D/kde/gnomac-off.service $D/units/mac-passkey.service"
+desk() { sed "s/@USER@/$(id -un)/" "$1"; }
+same_units() {
+  local u; for u in "$@"; do same "$u" $UNITS/"${u##*/}" || return 1; done
+  passkey_bus | cmp -s - $PASSKEY_BUS
+}
+install_units() {
+  mkdir -p $UNITS
+  install -m 644 "$@" $UNITS/
+  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
+  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
+  systemctl --user daemon-reload
+  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
+}
 check_kdesession() {
-  same_session $D/kde/gnomac-session.service $KDE_BRIDGES &&
-  same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN &&
-  same $D/kde/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
+  same_units $KDE_UNITS && systemctl --user is-enabled -q mac-clip && desk $D/kde/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/kde/quit.sh ] &&
+  same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN
 }
 apply_kdesession() {
   userbus
   install -D -m 644 $D/kde/kwin.conf $KWIN_DROPIN
-  install -D -m 644 $D/kde/portal.conf $PORTAL_DROPIN
   install -D -m 644 $D/kde/stop.conf $STOP_DROPIN
-  install_session $D/kde/gnomac-session.service $KDE_BRIDGES
-  systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
+  install_units $KDE_UNITS
+  systemctl --user enable -q mac-clip; systemctl --user restart mac-clip
+  sudo -n ln -sfn $D/kde/quit.sh $QUIT
+  desk $D/kde/desk.service | sudo -n tee $DESK >/dev/null; sudo -n systemctl daemon-reload
 }
 
 # ---------- Omarchy machines: OrbStack's Arch Linux ARM, with Omarchy's packages on top ----------

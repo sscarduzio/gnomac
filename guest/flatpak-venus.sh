@@ -1,5 +1,5 @@
 #!/bin/bash
-# Give Flatpak apps the OrbStack GPU (Venus Vulkan). Flathub's GL.default for aarch64 ships no virtio/Venus driver,
+# Give Flatpak apps the Mac's GPU (Venus Vulkan). Flathub's GL.default for aarch64 ships no virtio/Venus driver,
 # so apps fall back to llvmpipe. This puts the machine's own Venus driver into an unmanaged GL.host extension.
 # Run inside the machine as the normal user; re-run after a Mesa update (dnf upgrade) or a new runtime branch.
 set -e

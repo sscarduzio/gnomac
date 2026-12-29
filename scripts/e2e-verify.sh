@@ -15,7 +15,6 @@ r "setup marked the machine's desktop" "[ '$DESK' = gnome ] || [ '$DESK' = kde ]
 SH=$(pgrep -xu "$(id -u)" "$([ "$DESK" = kde ] && echo plasmashell || echo gnome-shell)" | head -1)
 echo "desktop: $DESK, shell pid: ${SH:-none}"
 r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
-r "uint8 text fix loaded in the shell" "grep -q liborb_uint8_layer /proc/$SH/maps" "liborb_uint8_layer.so mapped"
 if [ "$DESK" = gnome ]; then
 r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/gnomac/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
 r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "grep -aq 'emblem-system-symbolic' /opt/gnomac/mdk/mutter-devkit && grep -aq 'background-color: #1d1d20' /opt/gnomac/mdk/mutter-devkit" "0003 patch: Gnomac buttons + opaque title bar"
@@ -23,22 +22,6 @@ r "session: settings daemons and AT-SPI registry run (custom shortcuts, media ke
 fi
 FONTS=$(bash "$GNOMAC_REPO/scripts/fonts-check.sh")
 r "fonts: every language shows as text, those of last resort only fill gaps" "[ \"\$FONTS\" = 'every script has a font' ]" "$FONTS"
-# The uint8 layer exists for orbstack/orbstack#2851: 8-bit index draws render nothing. idx8 draws with them in the
-# session's GPU environment, with and without the layer. OrbStack 2.3.0 fixed it; the layer stays for older ones.
-# Counts failing draws, or "error" when the test itself didn't run: no compiler/binary, no GL context, or the
-# control draw (no index buffer) failing. A missing binary must never read as "0 failing draws".
-[ -f /usr/include/EGL/egl.h ] || sudo -n dnf install -y -q libglvnd-devel >/dev/null 2>&1
-rm -f /tmp/og-idx8
-cc -O1 -o /tmp/og-idx8 "$GNOMAC_REPO/scripts/idx8.c" -lEGL -lGLESv2 || echo "idx8: cc failed"
-# shellcheck disable=SC1090 # the session's own environment, written by setup
-idx8() { (set -a; . ~/.config/gnomac/session.env; set +a; env "$@" /tmp/og-idx8 2>&1); }
-draws() { if grep -q '^glDrawArrays .* ok ' <<<"$1"; then grep -c '^glDraw.* FAIL ' <<<"$1"; else echo error; fi; }
-O8=$(idx8); O8OFF=$(idx8 ORB_FIX_UINT8_DISABLE=1)
-I8=$(draws "$O8"); I8OFF=$(draws "$O8OFF")
-[ "$I8" = error ] && echo "idx8 with the layer:" && echo "$O8"
-[ "$I8OFF" = error ] && echo "idx8 without the layer:" && echo "$O8OFF"
-r "gpu: 8-bit index draws work with the uint8 layer" "[ '$I8' = 0 ]" "$I8 failing draws"
-r "gpu: the same draws tried without the layer" "[ '$I8OFF' != error ]" "$I8OFF failing draws (0: this OrbStack has the fix, as 2.3.0 does; older ones need the layer)"
 # Power Off / Restart / Log Out answer through guest/session-manager.py on the Shell's bus (the clicks themselves stop
 # the machine, so they are tested by hand: docs/e2e.md)
 if [ "$DESK" = gnome ]; then
@@ -88,7 +71,6 @@ if [ "$DESK" = gnome ]; then
 BGS=$(dbus-run-session sh -c 'for k in picture-uri picture-uri-dark; do echo "$(gsettings get org.gnome.desktop.background $k) $(gsettings writable org.gnome.desktop.background $k)"; done' | tr '\n' ' ')
 r "wallpaper: Gnomac's by default, light and dark, and the user can change it" "[ \"\$BGS\" = \"'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true \" ]" "$BGS"
 else
-r "kwin: the layer that keeps red and blue apart is loaded" "sudo -n grep -q liborb_uint8 /proc/\$(pgrep -x kwin_wayland)/maps" "mapped"
 BGS=$(sed -n 's/^Image=//p' ~/.config/plasma-org.kde.plasma.desktop-appletsrc | sort -u)
 r "wallpaper: Gnomac's by default" "[ \"\$BGS\" = file:///usr/share/wallpapers/Gnomac/ ]" "$BGS"
 fi

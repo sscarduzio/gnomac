@@ -176,8 +176,6 @@ fn set_up(o: &Vm, c: &Config) -> Result<(bool, String), String> {
                 s.message = format!("Setting up, step {} of {total}: {title}{}", index + 1, if skipped { "" } else { "…" });
             });
             log(&format!("step {}/{total} {title} skipped={skipped}", index + 1));
-            // Linux's window shows it too, until there is a desktop
-            let _ = o.tell(c.machine(), &format!("say Setting up, step {} of {total}: {title}", index + 1));
         }
         provision::Event::Making(l) => {
             log(l);
@@ -187,6 +185,7 @@ fn set_up(o: &Vm, c: &Config) -> Result<(bool, String), String> {
                 s.message = format!("{l}…");
             });
         }
+        provision::Event::Percent(p) => shared(|s| s.message = format!("{} {p}%", s.message.trim_end_matches(|c: char| c != '…'))),
         provision::Event::Line(l) => log(l),
         provision::Event::App(..) => {}
     })?;

@@ -26,7 +26,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   start | stop              the same, but start leaves the window where it is
   chrome-import [PROFILE]   copy a Mac Chrome profile's logins, bookmarks and history into Linux Chrome
   t3-import                 copy the T3 web app's preferences (labs, threads, ...) into T3 Code in Linux
-  ssh-import | gh-import    link the Mac's ~/.ssh into Linux | GitHub CLI settings and login
+  ssh-import | gh-import    copy the Mac's ~/.ssh into Linux | GitHub CLI settings and login
                             (no PROFILE: lists them; macOS asks before Gnomac reads Chrome's Keychain key)
   snapshot [NAME] | snapshots | restore NAME
                             Linux shuts down for them, and comes back after a snapshot
@@ -100,7 +100,7 @@ fn cli(args: &[String]) -> Result<(), String> {
                     app::log(l);
                 }
                 provision::Event::Line(l) => app::log(l),
-                provision::Event::App(..) => {}
+                provision::Event::Percent(_) | provision::Event::App(..) => {}
             });
             app::log(&format!("== setup result: {r:?}"));
             r?.warnings.iter().for_each(|w| println!("warning: {w}"));
@@ -120,7 +120,7 @@ fn cli(args: &[String]) -> Result<(), String> {
                     println!("{}/{} {}{}", index + 1, total, title, if skipped { " (done)" } else { "" })
                 }
                 provision::Event::Line(l) | provision::Event::Making(l) => println!("{l}"),
-                provision::Event::App(..) => {}
+                provision::Event::Percent(_) | provision::Event::App(..) => {}
             })?;
             println!("{r}");
         }
