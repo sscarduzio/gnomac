@@ -9,7 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((84 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((85 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((86 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((87 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
@@ -48,6 +48,7 @@ guest 'rm ~/Applications/t3code/T3-Code-arm64.AppImage'; ok "an app removed insi
 t "$BIN" setup | tail -1; ok "Repair doesn't bring it back, and clears its launcher" guest '! ls ~/Applications/t3code/*.AppImage ~/.local/share/applications/t3code* 2>/dev/null'
 echo "== 5. off and on: the desktop starts with Linux"; B=$(boot_id); t "$BIN" stop; t "$BIN" start
 ok "Linux really restarted" within 60 rebooted_since "$B"; ok "the desktop is back by itself" within 60 desktop_up
+B=$(boot_id); guest 'sudo systemctl reboot'; ok "Restart in Linux: it comes back, though no Gnomac is open" within 90 rebooted_since "$B"; ok "with the desktop" within 60 desktop_up
 echo "== 6. update: a snapshot, then Fedora, Flatpak and setup"
 for n in 20200101-000000 20200102-000000; do "$BIN" snapshot "pre-update-$n" >/dev/null; done
 t "$BIN" update | tail -4
