@@ -19,6 +19,8 @@ Each ends with a count and exits non-zero when a check failed **or fewer checks 
 Pictures of the window come from the engine, so a locked Mac is no obstacle. `GNOMAC_DATA` and `GNOMAC_SHARE` keep a test's machines and
 shared folder apart from yours. The camera's picture and the microphone's tone are made up, and the clipboard is a private one.
 
+Give Omarchy's test machine more than 5 GB of memory (the app's own choice does on most Macs): with less, Omarchy doesn't start its hidden Chrome, and importing and passkeys are never tested against it.
+
 Only the checks inside a machine that you already have and that runs (nothing is deleted): `scripts/e2e-verify-kde.sh <machine folder>`, and the same for `e2e-verify-omarchy.sh`
 
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules

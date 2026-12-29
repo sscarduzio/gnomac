@@ -58,9 +58,9 @@ done
 mount --mkdir -o umask=0077 ${DISK}1 $T/boot
 fstab+="UUID=$(blkid -s UUID -o value ${DISK}1) /boot vfat rw,noatime,fmask=0077,dmask=0077,utf8,errors=remount-ro 0 2"
 
-# Packages. What starts Linux is made once, at the end
+# Packages. What starts Linux is made once, at the end (before that, Omarchy's own hook for it fails: there is no kernel command line yet)
 mkdir -p /etc/pacman.d/hooks
-ln -sfn /dev/null /etc/pacman.d/hooks/60-mkinitcpio-remove.hook; ln -sfn /dev/null /etc/pacman.d/hooks/90-mkinitcpio-install.hook
+ln -sfn /dev/null /etc/pacman.d/hooks/60-mkinitcpio-remove.hook; ln -sfn /dev/null /etc/pacman.d/hooks/90-mkinitcpio-install.hook; ln -sfn /dev/null /etc/pacman.d/hooks/91-omarchy-initcpio-rebuild.hook
 # Omarchy's list of apps for this kind of computer is in its package. All go in together: what one needs, another may be the only right one for
 omarchy_pacman() { pacman --config /root/pacman.conf --dbpath /root/db --cachedir /root/cache --noconfirm "$@"; }
 mkdir -p /root/db /root/cache /root/oma

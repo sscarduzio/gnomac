@@ -9,7 +9,8 @@ tok = mac["token"].strip()
 if tok.startswith("go-keyring-base64:"):
     tok = base64.b64decode(tok.split(":", 1)[1]).decode()
 if not shutil.which("gh"):
-    r = subprocess.run(["sudo", "-n", "dnf", "install", "-y", "-q", "gh"], capture_output=True, text=True)
+    install = ["dnf", "install", "-y", "-q", "gh"] if shutil.which("dnf") else ["pacman", "-S", "--noconfirm", "--needed", "github-cli"]
+    r = subprocess.run(["sudo", "-n", *install], capture_output=True, text=True)
     if r.returncode: sys.exit("installing gh failed: " + r.stderr[-300:])
 d = os.path.expanduser("~/.config/gh")
 os.makedirs(d, exist_ok=True)

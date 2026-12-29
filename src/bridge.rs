@@ -2,6 +2,7 @@
 //! Passkeys: Chrome in Linux offers "Use a phone or tablet", and the Mac's Bluetooth (src/bluetooth.swift) hears that phone for it.
 //! guest/passkey-sink.py stands in for Linux's Bluetooth. The two talk over the stdin and stdout of an ssh command, so nothing
 //! listens on the Mac and no port is open in Linux. The poller keeps it in line with the saved setting (`app::reconcile_passkeys`).
+use crate::chrome;
 use crate::vm::{self, Vm};
 use std::ffi::CStr;
 use std::io::{Read, Write};
@@ -176,12 +177,13 @@ extern "C" fn gnomac_bluetooth_heard(uuid: *const std::ffi::c_char, data: *const
 
 /// The machine side: an enabled unit comes back with the machine.
 pub fn guest(o: &Vm, machine: &str, on: bool) -> Result<(), String> {
-    o.peek(machine, &format!("systemctl --user {} --now mac-passkey", if on { "enable" } else { "disable" }), vm::SLOW).map(drop)
+    let script = if on { "systemctl --user enable --now mac-passkey && chrome_anew" } else { "systemctl --user disable --now mac-passkey" };
+    o.peek(machine, &chrome::guest(script), vm::SLOW).map(drop)
 }
 
 /// Is Chrome open in the machine? (It looks for Bluetooth only when it starts.)
 pub fn chrome_runs(o: &Vm, machine: &str) -> bool {
-    o.peek(machine, "pgrep -cxu $(id -u) chrome || true", vm::QUICK).is_ok_and(|n| n.trim() != "0")
+    o.peek(machine, &chrome::guest("chrome_open && echo OPEN || true"), vm::SLOW).is_ok_and(|s| s.contains("OPEN"))
 }
 
 /// "Gnomac Settings" in Linux (guest/open.py): the engine brings it to this socket in the machine's folder. Any program in Linux

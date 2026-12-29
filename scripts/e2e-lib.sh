@@ -56,7 +56,7 @@ in_state() { [ "$(state "${2:-$M}")" = "$1" ]; }
 exists() { [ -n "$(state "${1:-$M}")" ]; }
 opened() { in_state running; }  # Linux and its window come and go together
 closed() { in_state stopped; }
-ssh_() { ssh -q -F /dev/null -i "$DATA/$M/key" -p "$(cat "$DATA/$M/port")" -o BatchMode=yes -o IdentityAgent=none -o ConnectTimeout=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DATA/$M/known_hosts" t@127.0.0.1 "$@"; }
+ssh_() { ssh -q -F /dev/null -i "$DATA/$M/key" -p "$(cat "$DATA/$M/port")" -o BatchMode=yes -o IdentityAgent=none -o ConnectTimeout=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="\"$DATA/$M/known_hosts\"" t@127.0.0.1 "$@"; }
 copy_scripts() { tar --no-xattrs -cf - scripts guest | ssh_ 'rm -rf /tmp/gnomac-repo; mkdir /tmp/gnomac-repo; tar xf - -C /tmp/gnomac-repo'; }  # Linux has no path to this folder
 desktop_up() { case $GNOMAC_DESKTOP in kde) guest 'systemctl --user is-active -q plasma-plasmashell';; omarchy) guest 'pgrep -xu $(id -u) quickshell >/dev/null && hyprctl -i 0 version >/dev/null';; *) guest 'pgrep -xu $(id -u) gnome-shell >/dev/null';; esac; }
 boot_id() { ssh_ cat /proc/sys/kernel/random/boot_id </dev/null; }

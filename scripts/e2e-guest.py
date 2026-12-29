@@ -9,11 +9,11 @@ from gi.repository import Gio, GLib
 
 def shell():
     """The desktop's environment: (is it GNOME, its variables)."""
-    for name in 'gnome-shell', 'plasmashell':
+    for name in 'gnome-shell', 'plasmashell', 'Hyprland':
         p = subprocess.run(['pgrep', '-xu', str(os.getuid()), name], capture_output=True, text=True).stdout.split()
         if p:
             e = dict(v.split('=', 1) for v in open(f'/proc/{p[0]}/environ').read().split('\0') if '=' in v)
-            if name == 'gnome-shell':
+            if name != 'plasmashell':
                 e['WAYLAND_DISPLAY'] = os.environ.get('WAYLAND_DISPLAY', 'wayland-0')
             return name == 'gnome-shell', {k: e[k] for k in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE') if k in e}
     raise SystemExit('no desktop is open')
@@ -25,6 +25,8 @@ env = {k: v for k, v in os.environ.items() if k != 'DISPLAY'} | desk
 
 def windows():
     """[app id and title] of each window in the desktop, as the desktop itself lists them."""
+    if shutil.which('hyprctl'):
+        return [f"{w['class']} {w['title']}" for w in json.loads(subprocess.run(['hyprctl', '-i', '0', 'clients', '-j'], capture_output=True, text=True).stdout)]
     bus = Gio.DBusConnection.new_for_address_sync(desk['DBUS_SESSION_BUS_ADDRESS'], Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT |
                                                   Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
     call = lambda *a: bus.call_sync(*a, None, 0, 10000, None).unpack()
@@ -57,7 +59,7 @@ def windows():
 
 def launch(entry, app):
     """Its window is there within 60 s, and still 10 s later."""
-    path = next(p for d in ('~/.local/share', '~/.local/share/flatpak/exports/share', '/usr/share') if os.path.exists(p := os.path.expanduser(f'{d}/applications/{entry}')))
+    path = next(p for d in ('~/.local/share', '~/.local/share/flatpak/exports/share', '/usr/local/share', '/usr/share') if os.path.exists(p := os.path.expanduser(f'{d}/applications/{entry}')))
     log = open('/tmp/e2e-launch.log', 'w+')
     subprocess.Popen(['gio', 'launch', path], env=env, stdout=log, stderr=log, start_new_session=True)
     seen = lambda: [w for w in windows() if app.lower() in w.lower()]

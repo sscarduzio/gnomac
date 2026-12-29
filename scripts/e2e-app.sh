@@ -11,7 +11,7 @@ within() { local end=$(($(date +%s) + $1)); shift; until "$@"; do [ "$(date +%s)
 is() { grep -q "^machine: $M $1 " <<<"$("$BIN" status)"; }
 kind() { sed -n 's/.* type="\([A-Za-z]*\)".*/\1/p' <<<"$(lsappinfo info "$1")"; } # Foreground: an icon in the Dock
 icon() { [ "$(kind "$PID") $(kind "$(cat "$D/pid")")" = "$1" ]; }
-inside() { ssh -q -i "$D/key" -p "$(cat "$D/port")" -o BatchMode=yes -o ConnectTimeout=3 -o UserKnownHostsFile="$D/known_hosts" t@127.0.0.1 "$@"; }
+inside() { ssh -q -i "$D/key" -p "$(cat "$D/port")" -o BatchMode=yes -o ConnectTimeout=3 -o UserKnownHostsFile="\"$D/known_hosts\"" t@127.0.0.1 "$@"; }
 says() { grep -q "$1" <<<"$(tail -n "+$FROM" "$GNOMAC_SUPPORT_DIR/gnomac.log")"; }
 mkdir -p "$GNOMAC_SUPPORT_DIR"; touch "$GNOMAC_SUPPORT_DIR/gnomac.log"; FROM=$(($(wc -l <"$GNOMAC_SUPPORT_DIR/gnomac.log") + 1))
 is stopped || { echo "'$M' must be off" >&2; exit 1; }

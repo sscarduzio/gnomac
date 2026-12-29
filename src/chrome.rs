@@ -235,6 +235,28 @@ fn major(version: &str) -> u32 {
     version.split(|c: char| !c.is_ascii_digit()).find(|s| !s.is_empty()).and_then(|s| s.parse().ok()).unwrap_or(0)
 }
 
+/// A script that may use the functions of guest/chrome.sh.
+pub fn guest(script: &str) -> String {
+    format!("{}\n{script}", crate::provision::asset("chrome.sh"))
+}
+
+/// The Chrome that Omarchy keeps running without a window, stopped until this is dropped: also when an import fails.
+struct Paused<'a>(&'a Vm, &'a str, bool);
+
+impl<'a> Paused<'a> {
+    fn new(o: &'a Vm, machine: &'a str) -> Self {
+        Paused(o, machine, o.peek(machine, &guest("chrome_pause"), crate::vm::SLOW).is_ok_and(|s| s.contains("PAUSED")))
+    }
+}
+
+impl Drop for Paused<'_> {
+    fn drop(&mut self) {
+        if self.2 {
+            let _ = self.0.peek(self.1, &guest("systemctl --user start $HIDDEN"), crate::vm::SLOW);
+        }
+    }
+}
+
 /// Linux Chrome must be closed and no older than Mac Chrome (an older one can't open newer databases).
 pub fn preflight(o: &Vm, machine: &str) -> Result<(), String> {
     let out = o.script_within(
@@ -262,6 +284,7 @@ pub fn preflight(o: &Vm, machine: &str) -> Result<(), String> {
 
 /// Returns e.g. "412 cookies, 37 passwords, bookmarks, history".
 pub fn import(o: &Vm, machine: &str, profile: &str) -> Result<String, String> {
+    let _paused = Paused::new(o, machine);
     preflight(o, machine)?;
     let src = chrome_dir().join(profile);
     if !src.is_dir() {

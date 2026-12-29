@@ -2,7 +2,7 @@
 use crate::bridge;
 use crate::provision::{Desktop, Recorded};
 use crate::vm::{self, Machine, Snapshot, Vm};
-use crate::{first, provision};
+use crate::{chrome, first, provision};
 use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -518,9 +518,14 @@ pub fn open_window(o: &Vm, cfg: &Config) -> Result<(), String> {
     // older Gnomac's machine, its upgrade put off, may not have those, and opens all the same.
     // The desktop runs already, unless someone stopped it
     let script = format!(
-        "userbus\n(set +e; trap - ERR\n{}\n)\nsystemctl --user {} --now mac-passkey || true\nsudo -n systemctl start {DESKTOP_UNIT}",
+        "userbus\n(set +e; trap - ERR\n{}\n)\n{}\nsudo -n systemctl start {DESKTOP_UNIT}",
         prefs_script(cfg, ""),
-        if cfg.passkey { "enable" } else { "disable" }
+        if cfg.passkey {
+            // on since Linux was last asked: a Chrome that runs already doesn't know
+            chrome::guest("systemctl --user is-active -q mac-passkey || { systemctl --user enable --now mac-passkey && chrome_anew; } || true")
+        } else {
+            "systemctl --user disable --now mac-passkey || true".into()
+        }
     );
     o.script_within(machine, &provision::step_script(&script, &shared_dir().to_string_lossy()), Some(vm::SLOW), &mut |_| {}).map(drop)
 }

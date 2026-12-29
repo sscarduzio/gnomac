@@ -21,6 +21,7 @@ macro_rules! assets {
 /// desktop's machine gets the ones its steps use in GUEST_DIR (`assets_for`); APP_SIDE ones are piped in by the app.
 pub const ASSETS: &[(&str, &str)] = assets![
     "steps.sh",
+    "chrome.sh",
     "pref.sh",
     "prefs.sh",
     "flatpak-venus.sh",
@@ -85,7 +86,7 @@ pub const ASSETS: &[(&str, &str)] = assets![
 /// Scripts the app pipes into the machine; never copied there.
 #[cfg(test)]
 const APP_SIDE: &[&str] =
-    &["steps.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh", "omarchy/omarchy.asc", "omarchy/alarm.asc", "omarchy/make.sh"];
+    &["steps.sh", "chrome.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh", "omarchy/omarchy.asc", "omarchy/alarm.asc", "omarchy/make.sh"];
 
 /// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
 /// level; KDE Plasma: kde/; Omarchy, an experiment: omarchy/) and in the steps marked with the desktop below.
