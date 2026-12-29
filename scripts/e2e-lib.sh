@@ -1,35 +1,49 @@
 # shellcheck shell=bash
 # Shared by the e2e scripts, sourced from the repository's root. Settings live in a folder of their own: a test run
 # never reads or changes the user's. Results: "PASS|FAIL|SKIP <what>" lines (a SKIP ends in "[n checks]"); `finish` counts.
-BIN=${BIN:-dist/Gnomac.app/Contents/MacOS/Gnomac}; ORB=${ORB:-/Applications/OrbStack.app/Contents/MacOS/bin/orbctl}
+BIN=${BIN:-dist/Gnomac.app/Contents/MacOS/Gnomac}; case $BIN in /*) ;; *) BIN=$PWD/$BIN;; esac
+DATA=${GNOMAC_DATA:-$HOME/Library/Application Support/Gnomac}/machines
 OUT=target/e2e; mkdir -p $OUT/shots
 [ -n "${GNOMAC_SUPPORT_DIR:-}" ] || { GNOMAC_SUPPORT_DIR=$(mktemp -d); export GNOMAC_SUPPORT_DIR; }
 
-# The user's clipboard, camera and microphone never reach a test machine: off in the settings of every run. (e2e-app.sh turns
-# them on to test them: with a pasteboard of its own, the camera and microphone connected but never in use.)
+# The user's clipboard, camera and microphone never reach a test machine: a pasteboard of its own, a made-up picture and tone, for
+# every Linux that is started here; and off in the settings of every run.
+export GNOMAC_PASTEBOARD=${GNOMAC_PASTEBOARD:-gnomac-e2e-$$} GNOMAC_CAMERA=fake KRUN_SND_MIC=tone GNOMAC_BACKGROUND=1
 private() { # settings file
-  { grep -vE '^(clipboard|camera|mic)=' "$1" 2>/dev/null; printf 'clipboard=0\ncamera=0\nmic=0\n'; } > "$1.new" && mv "$1.new" "$1"
+  { grep -vE '^(camera|mic)=' "$1" 2>/dev/null; printf 'camera=0\nmic=0\n'; } > "$1.new" && mv "$1.new" "$1"
 }
 private "$GNOMAC_SUPPORT_DIR/settings"
-testapp() { # the app itself, for a test by hand: never start it any other way
-  private "$GNOMAC_SUPPORT_DIR/settings"
-  [ "$(grep -cE '^(clipboard|camera|mic)=0$' "$GNOMAC_SUPPORT_DIR/settings")" = 3 ] || { echo "sharing is not off: not started" >&2; return 1; }
-  open -n --env GNOMAC_SUPPORT_DIR="$GNOMAC_SUPPORT_DIR" --env GNOMAC_PASTEBOARD="gnomac-e2e-$$" "${BIN%/Contents/*}"
-}
 about() { # what is being tested: a log without this proves nothing about a release
   echo "== $(date '+%F %T') $1"
-  echo "commit $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo ' + uncommitted changes'), Gnomac $("$BIN" version), binary $(shasum -a 256 "$BIN" | cut -c1-16), OrbStack $($ORB version | head -1), macOS $(sw_vers -productVersion)"
+  echo "commit $(git rev-parse --short HEAD)$([ -z "$(git status --porcelain)" ] || echo ' + uncommitted changes'), Gnomac $("$BIN" version), binary $(shasum -a 256 "$BIN" | cut -c1-16), macOS $(sw_vers -productVersion)"
 }
 # shellcheck disable=SC2034 # used by the scripts that source this
-CAMERA_CHECKS=12
-camera() { # The switch is Gnomac's own (no app runs with these settings, so the Mac's camera stays off): the machine wishes, in a file. Machine with Chrome and WhatsApp, its desktop closed: camera and microphone in real Chrome (e2e-camera.py). Never skipped: what is missing fails the run
-  local w; $ORB run -m "$1" rm -f /tmp/e2e-camera.wish; GNOMAC_MACHINE=$1 "$BIN" set camera off
-  while sleep .4; do
-    wish=$($ORB run -m "$1" cat /tmp/e2e-camera.wish 2>/dev/null </dev/null)
-    [ -z "$wish" ] || { GNOMAC_MACHINE=$1 "$BIN" set camera "$wish" && $ORB run -m "$1" rm /tmp/e2e-camera.wish </dev/null; }
-  done & w=$!
-  $ORB run -m "$1" bash -c 'command -v sway >/dev/null || sudo -n dnf install -yq sway >/dev/null 2>&1 || sudo -n pacman -S --noconfirm sway >/dev/null 2>&1; google-chrome-stable --version; timeout 280 python3 "$0/scripts/e2e-camera.py"' "$PWD"
-  kill $w; wait $w 2>/dev/null; GNOMAC_MACHINE=$1 "$BIN" set camera off
+CAMERA_CHECKS=16
+camera() { # machine
+  local m=$1 log="$DATA/$1/win.log" p f; f=$(mktemp)
+  watch() { guest 'cat > /tmp/e2e-camera.py; timeout 60 python3 /tmp/e2e-camera.py '"$1" < scripts/e2e-camera.py; }
+  last() { tail -1 "$f"; }
+  sees() { [ "$(last)" = "$1" ]; }
+  mac() { [ "$(grep -a '^camera: o' "$log" | tail -1)" = "camera: $1" ]; }
+  shut() { guest 'grep -qx closed /proc/asound/card*/pcm*c/sub0/status'; }
+  "$BIN" set camera off; "$BIN" set mic off; "$BIN" stop; "$BIN" start || { echo "FAIL Linux starts"; return 1; }
+  p=$(ps -Eww -o command= -p "$(cat "$DATA/$m/pid")")
+  [[ $p == *GNOMAC_CAMERA=fake* && $p == *KRUN_SND_MIC=tone* ]] || { echo "FAIL this Linux has the Mac's real devices: not tested"; return 1; }
+  within 60 guest 'systemctl --user is-active -q plasma-plasmashell || pgrep -xu $(id -u) gnome-shell'; sleep 3
+  ok "off: there is no camera in Linux" guest '! ls /dev/video*'
+  guest 'sudo -n systemctl restart mac-camera'; sleep 2; ok "off: Linux can't plug it in by itself" guest '! ls /dev/video*'
+  watch 14 > "$f"; is "off: Chrome finds no camera and hears silence" "camera=none picture=none sound=0" "$(sort -u "$f")"
+  ok "off: the Mac's camera was not asked for" not grep -qa '^camera: on' "$log"
+  "$BIN" set camera on; "$BIN" set mic on; sleep 2
+  ok "on, while Linux runs: there is a camera" guest 'ls /dev/video0'; ok "but it is not filming" not grep -qa '^camera: on' "$log"; ok "nor is anybody listening" shut
+  watch 34 > "$f" & within 20 grep -q red "$f"; sleep 2
+  [[ $(last) =~ sound=(4[34][0-9])$ ]]; is "on: Chrome sees and hears it" "camera=Mac Camera picture=red sound=${BASH_REMATCH[1]:-440}" "$(last)"; ok "and the Mac's camera is on" mac on
+  "$BIN" set mic off; ok "microphone off while Chrome records: silence" within 3 sees "camera=Mac Camera picture=red sound=0"
+  "$BIN" set camera off; ok "camera off while Chrome films: it is gone" within 3 sees "camera=none picture=none sound=0"
+  ok "and the Mac's camera is off" mac off; ok "and unplugged from Linux" guest '! ls /dev/video*'
+  "$BIN" set mic on; ok "microphone on again: Chrome hears it, the camera stays away" within 3 eval '[[ $(last) == "camera=none picture=none sound=4"[34]? ]]'; wait
+  "$BIN" set camera on; "$BIN" stop; "$BIN" start; ok "what is on is on after a restart" within 20 guest 'ls /dev/video0'
+  "$BIN" set camera off; "$BIN" set mic off; ok "and off again" within 3 guest '! ls /dev/video*'; rm "$f"
 }
 skip() { echo "SKIP $2 [$1 checks]"; }
 ok() { local what=$1; shift; if "$@"; then echo "PASS $what"; else echo "FAIL $what"; fi; }
@@ -37,16 +51,18 @@ is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:8
 t() { local s; s=$(date +%s); "$@"; local rc=$?; echo "  -> exit $rc in $(( $(date +%s) - s )) s"; return $rc; }
 within() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return; sleep 1; done; return 1; }  # seconds, command
 not() { ! "$@"; }
-state() { $ORB list | awk -v m="${1:-$M}" '$1==m{print $2}'; }
+state() { GNOMAC_MACHINE=${1:-$M} "$BIN" status | awk '$1=="machine:" && ($3=="running" || $3=="stopped"){print $3}'; }
 in_state() { [ "$(state "${2:-$M}")" = "$1" ]; }
 exists() { [ -n "$(state "${1:-$M}")" ]; }
-win() { "$BIN" status | sed -n 's/^window: //p'; }  # true, false or unknown: never "no window" when nothing answered
-opened() { [ "$(win)" = true ]; }
-closed() { [ "$(win)" = false ]; }
-boot_id() { $ORB run -m "$M" cat /proc/sys/kernel/random/boot_id /proc/1/stat 2>/dev/null | awk 'NR==1{b=$1} NR==2{print b, $22}'; }
+opened() { in_state running; }  # Linux and its window come and go together
+closed() { in_state stopped; }
+ssh_() { ssh -q -F /dev/null -i "$DATA/$M/key" -p "$(cat "$DATA/$M/port")" -o BatchMode=yes -o IdentityAgent=none -o ConnectTimeout=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DATA/$M/known_hosts" t@127.0.0.1 "$@"; }
+copy_scripts() { tar --no-xattrs -cf - scripts guest | ssh_ 'rm -rf /tmp/gnomac-repo; mkdir /tmp/gnomac-repo; tar xf - -C /tmp/gnomac-repo'; }  # Linux has no path to this folder
+desktop_up() { if [ "$GNOMAC_DESKTOP" = kde ]; then guest 'systemctl --user is-active -q plasma-plasmashell'; else guest 'pgrep -xu $(id -u) gnome-shell >/dev/null'; fi; }
+boot_id() { ssh_ cat /proc/sys/kernel/random/boot_id </dev/null; }
 rebooted_since() { local b; b=$(boot_id); [ -n "$b" ] && [ "$b" != "$1" ]; }
 # a command in the machine with the user session's buses (and, on KDE, its Wayland socket)
-guest() { $ORB run -m "$M" bash -c "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
+guest() { ssh_ "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
 plasma() { guest "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown $1"; }
 # The desktop's style and text size, as Linux has them: "dark 1.1" (GNOME: a factor, KDE: points)
 # Through the running GNOME's own bus, as its Settings app does: a second dconf service's change is lost when GNOME's writes next
@@ -72,21 +88,18 @@ pick_wallpaper() {
 picked() { [[ $(wallpaper) == file://*/mine.svg || $(wallpaper) == */mine.svg ]]; }
 # What the Mac shows of the desktop: a picture of its window, and the color of the sky in it (light, dark or red)
 SHOT=${TMPDIR:-/tmp}/gnomac-shot-$$
-winshot() { # file
+winshot() { # file. The engine takes it: also while the Mac is locked, and no permission needed
   [ -x "$SHOT" ] || { cat > "$SHOT.swift" <<'S'
 import AppKit
-let a = CommandLine.arguments
-if a[1] == "id" {
-    for w in CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as! [[String: Any]] where ((w["kCGWindowName"] as? String) ?? "").contains(a[2]) { print(w["kCGWindowNumber"]!); break }
-} else if let d = try? Data(contentsOf: URL(fileURLWithPath: a[2])), let i = NSBitmapImageRep(data: d), let c = i.colorAt(x: i.pixelsWide / 25, y: i.pixelsHigh / 4)?.usingColorSpace(.sRGB) {
+if let d = try? Data(contentsOf: URL(fileURLWithPath: CommandLine.arguments[1])), let i = NSBitmapImageRep(data: d), let c = i.colorAt(x: i.pixelsWide / 25, y: i.pixelsHigh / 4)?.usingColorSpace(.sRGB) {
     let (r, g, b) = (c.redComponent, c.greenComponent, c.blueComponent)
     print(r > 0.8 && g < 0.3 && b < 0.3 ? "red" : b > r && b > 0.8 && g > 0.5 ? "light" : b > r && b > 0.15 && b < 0.7 && g < 0.4 ? "dark" : "other \(r) \(g) \(b)")
 }
 S
     swiftc -O -o "$SHOT" "$SHOT.swift"; }
-  local id; id=$("$SHOT" id "$([ "$GNOMAC_DESKTOP" = kde ] && echo "KDE Plasma — $M" || echo "GNOME — $M")")
-  [ -n "$id" ] && screencapture -x -o -l"$id" "$1"
+  local d="$DATA/$M"; rm -f "$d/shot.png"; tell shot; within 10 test -s "$d/shot.png" && sleep 1 && cp "$d/shot.png" "$1"
 }
+tell() { [ -p "$DATA/$M/ctl" ] && echo "$*" > "$DATA/$M/ctl"; }  # to the machine's window
 overview_off() { # GNOME starts with it open
   guest "export \$(tr '\\0' '\\n' < /proc/\$(pgrep -xu \$(id -u) gnome-shell | head -1)/environ | grep ^DBUS_SESSION_BUS_ADDRESS=)
     gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive '<false>'" >/dev/null; sleep 2
@@ -94,9 +107,8 @@ overview_off() { # GNOME starts with it open
 sky_is() { # light|dark|red, name of the picture to keep
   local f="$OUT/shots/$M-$2.png"
   [ "$GNOMAC_DESKTOP" = kde ] || overview_off
-  if screen_locked; then skip 1 "the $2 wallpaper on screen: the Mac's screen is locked"
-  elif ! winshot "$f"; then skip 1 "the $2 wallpaper on screen: no window, or no permission"
-  else is "the $2 wallpaper is on screen ($f)" "$1" "$("$SHOT" sky "$f")"; fi
+  if ! winshot "$f"; then echo "FAIL the $2 wallpaper on screen: no picture"
+  else is "the $2 wallpaper is on screen ($f)" "$1" "$("$SHOT" "$f")"; fi
 }
 screen_locked() { grep -q '"CGSSessionScreenIsLocked"=Yes' <<<"$(ioreg -n Root -d1)"; }  # not a pipe: grep -q ends ioreg early, which pipefail calls a failure
 finish() { # log, how many checks a run has: one that neither passed nor was SKIPped fails it
