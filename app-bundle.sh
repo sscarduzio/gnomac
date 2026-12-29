@@ -6,7 +6,7 @@ set -e; A="Gnomac Next.app"; C=$A/Contents M=$A/Contents/MacOS R=$A/Contents/Res
 T=$(mktemp -d); mkdir $T/i.iconset; for s in 16 32 128 256 512; do for k in 1 2; do n=$((s*k)); [ $k = 1 ] && x= || x=@2x; sips -s format png -z $n $n art/icon.png --out $T/i.iconset/icon_${s}x$s$x.png >/dev/null; done; done; iconutil -c icns -o "$R/icon.icns" $T/i.iconset; rm -rf $T
 own() { local l; for l in $(otool -L "$1" | awk 'NR > 1 && $1 !~ "^(/usr/lib/|/System/|@)" {print $1}'); do [ "${l%/*}" = "$l" ] || lib "$l"; install_name_tool -change "$l" "@rpath/${l##*/}" "$1"; done; } # its libraries come along, and theirs
 lib() { local f=$F/${1##*/}; [ -e "$f" ] && return; cp -L "$1" "$f"; chmod 755 "$f"; install_name_tool -id "@rpath/${1##*/}" "$f"; own "$f"; }
-cp -L win dep/pfx/libexec/virgl_render_server $B/bin/gvproxy "$M/"; chmod 755 "$M"/*
+cp -L win dep/pfx/libexec/virgl_render_server dep/pfx/bin/gvproxy "$M/"; chmod 755 "$M"/*
 for x in win virgl_render_server; do own "$M/$x"; install_name_tool -add_rpath @executable_path/../Frameworks "$M/$x"; done
 lib dep/pfx/lib/libvulkan_kosmickrisp.dylib; lib $B/lib/libvulkan.dylib # opened at run time, by name
 sed 's|"library_path": .*|"library_path": "../Frameworks/libvulkan_kosmickrisp.dylib"|' dep/pfx/share/vulkan/icd.d/*.json > "$R/kosmickrisp.json"
