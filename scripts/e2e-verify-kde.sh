@@ -13,7 +13,7 @@ SUP=$(timeout 10 qdbus-qt6 org.kde.KWin /KWin org.kde.KWin.supportInformation 2>
 r "screen: drawn by the Mac's GPU" "grep -q 'Venus' <<<\"\$GL\"" "$GL"
 r "screen: Retina scale 2" "grep -qx 'Scale: 2' <<<\"\$SUP\"" "$(grep -E '^(Geometry|Scale|Refresh Rate):' <<<"$SUP" | xargs)"
 r "screen: picture timing is in KWin (hold.cpp)" "sudo -n grep -q libgnomac-hold /proc/\$(pgrep -x kwin_wayland)/maps" "$(rpm -q kwin)"
-r "video: the Mac's chip is offered for VP9 and H.264" "V=\$(vainfo --display drm 2>&1); grep -q VP9Profile0 <<<\"\$V\" && grep -q H264High <<<\"\$V\"" "$(vainfo --display drm 2>&1 | sed -n 's/.*Driver version: //p')"
+r "video: the Mac's chip is offered for VP9 and H.264" "V=\$(vainfo --display drm 2>&1); grep -q VP9Profile0 <<<\"\$V\" && grep -q H264High <<<\"\$V\" && rpm -q libavcodec-freeworld" "$(vainfo --display drm 2>&1 | sed -n 's/.*Driver version: //p')"
 SINK=$(timeout 5 pactl get-default-sink); VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@)
 r "sound: a real sound card, volume 100%" "[[ '$SINK' == alsa_output* && '$VOL' == 'Volume: 1.00' ]]" "$SINK, $VOL"
 r "security: SELinux enforces" "[ \"\$(getenforce)\" = Enforcing ]" "$(getenforce)"

@@ -2,7 +2,6 @@
 //! objc2 + AppKit, no UI toolkit. Work runs on background threads that write into `SHARED`; a 0.5 s timer on
 //! the main thread redraws from it, and a poller refreshes the status every 3 s.
 use crate::app::{self, Config, Status};
-use crate::bridge::Kind;
 use crate::provision::{self, AGENTS, EXTRAS};
 use crate::vm::{self, Resources, Vm};
 use objc2::rc::Retained;
@@ -128,10 +127,6 @@ fn poller() {
     std::thread::spawn(|| {
         let mut ticks = 0;
         loop {
-            let _ = Kind::ALL.map(crate::bridge::state); // for the window
-            if ticks % 8 == 0 {
-                crate::bridge::watch_lan();
-            }
             // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs a shell in
             // the machine.
             let busy = is_busy();
@@ -148,7 +143,10 @@ fn poller() {
                     continue;
                 }
                 if !st.unknown() {
-                    app::reconcile_bridges(&c, st.running(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
+                    app::reconcile_passkeys(&c, st.running(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
+                }
+                if let (true, Ok(o)) = (st.running(), crate::vm::require()) {
+                    crate::bridge::answer(&o, c.machine());
                 }
                 shared(|s| {
                     if busy || st.locked {
@@ -205,7 +203,7 @@ fn percent(line: &str) -> Option<f64> {
     line.strip_suffix('%')?.rsplit(' ').next()?.parse::<f64>().ok().map(|p| p / 100.0)
 }
 
-/// Open the desktop, first setting it up if it never was, or if its viewer must be rebuilt. Steps that are only out of
+/// Open the desktop, first setting it up if it never was. Steps that are only out of
 /// date (a newer Gnomac) wait for the user's yes: see offer_setup_upgrade.
 fn launch() -> Result<String, String> {
     let (o, c) = (vm::require()?, cfg());
@@ -217,8 +215,7 @@ fn launch() -> Result<String, String> {
                 app::show_soon(&o, c.machine());
                 app::boot(&o, &c)?;
             }
-            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras, vm::SLOW)?;
-            r.installed && !r.viewer_stale
+            provision::recorded(&o, c.machine(), c.desktop, &c.extras, vm::SLOW)?.installed
         }
     };
     if !ready {
@@ -276,8 +273,6 @@ mod act {
     pub const SNAPSHOT: isize = 9;
     pub const RESTORE: isize = 10;
     pub const CANCEL: isize = 11;
-    pub const CAMERA: isize = 12;
-    pub const MIC: isize = 13;
     pub const PASSKEY: isize = 14;
     pub const LOGIN: isize = 19;
     pub const RESOURCES: isize = 21;
@@ -306,8 +301,6 @@ mod lbl {
     pub const SNAPSHOTS: isize = 6;
     pub const SETUP: isize = 7;
     pub const NEW_VERSION: isize = 12;
-    pub const CAMERA: isize = 13;
-    pub const MIC: isize = 14;
     pub const APPS: isize = 16;
     pub const IMPORT: isize = 17;
     pub const PASSKEY: isize = 18;
@@ -391,7 +384,7 @@ define_class!(
             self.follow();
             let c = cfg();
             let st = current(&c).unwrap_or_default();
-            let ask = ACCESS_READY.load(Ordering::SeqCst) != 0 || actions::older_setup(&c, &st).is_some();
+            let ask = ACCESS_READY.load(Ordering::SeqCst) != 0 || crate::bridge::has_asked() || actions::older_setup(&c, &st).is_some();
             self.draw(c, st);
             static TICKS: AtomicU32 = AtomicU32::new(0);
             let ticks = TICKS.fetch_add(1, Ordering::SeqCst);
@@ -420,6 +413,9 @@ define_class!(
                 self.show();
                 self.handle(tag);
             }
+            if let Some(word) = crate::bridge::asked() {
+                self.go(word, "");
+            }
             self.offer_setup_upgrade();
         }
     }
@@ -427,7 +423,7 @@ define_class!(
     unsafe impl NSObjectProtocol for Controller {}
 
     unsafe impl NSApplicationDelegate for Controller {
-        /// gnomac://settings[/page], gnomac://fullscreen, gnomac://update (opened from Linux with `mac open`).
+        /// gnomac://settings[/page], gnomac://fullscreen, gnomac://update.
         /// Any app or web page can open these, so nothing runs without the user seeing it: update asks first.
         #[unsafe(method(application:openURLs:))]
         fn open_urls(&self, _app: &NSApplication, urls: &NSArray<NSURL>) {
@@ -435,20 +431,7 @@ define_class!(
                 let u = u.absoluteString().map(|s| s.to_string()).unwrap_or_default();
                 let path = u.strip_prefix("gnomac://").unwrap_or("").trim_end_matches('/');
                 let (what, page) = path.split_once('/').unwrap_or((path, ""));
-                log(&format!("url: {what}"));
-                match what {
-                    "settings" => {
-                        self.show();
-                        let i = PAGES.iter().position(|p| p.0.eq_ignore_ascii_case(page)).unwrap_or(0);
-                        self.show_page(i);
-                    }
-                    "fullscreen" => self.handle(act::FULLSCREEN),
-                    "update" => {
-                        self.show();
-                        self.handle(act::UPDATE);
-                    }
-                    _ => {}
-                }
+                self.go(what, page);
             }
         }
 

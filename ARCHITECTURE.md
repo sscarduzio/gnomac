@@ -81,6 +81,8 @@ Branch `open-base` of this repository, with its own history. `scripts/bundle.sh`
 - **Machine folder** (`~/Library/Application Support/Gnomac/machines/<name>/`): `disk.img`, `seed.iso` (user and ssh key for the first start), `key`, `known_hosts`, `machine.json`,
   `lock` (held while Linux runs), `snapshots/`, and logs (`win.log`, `start.log`, `ports.log`). `ctl` takes commands for the window, one a line: `full`, `say TEXT`, and for the tests `shot`, `size W H`,
   `click X Y`, `key CODE`.
+- **Disk flushes** are barriers: the Mac keeps the order of writes but doesn't wait until they are on the drive. After a power cut or a crash of the Mac the newest writes can be
+  missing, and the disk should stay intact (not tested with a real power cut). A crash of Linux or of Gnomac alone loses nothing that Linux had confirmed as saved. `SYNC=2`, read by the engine, is the strictest mode; the app has no switch for it.
 - Snapshots are APFS copies of the disk, made with Linux off: they take no space until one of the two changes.
 
 ## Desktops
@@ -106,7 +108,8 @@ KDE only:
 - **Stop time** (`kde/stop.conf`): plasmashell sometimes locks itself up while it closes, long after its layout is saved; it gets 2 s, not 40.
 - **Closing** (`kde/quit.js`, run in KWin): asks every window to close. Plasma's own log-out goes on two minutes after a "Cancel", and the unsaved text is gone.
 
-Video: Firefox decodes VP9 on the Mac's video chip through a VA-API driver of ours (`gnomac_drv_video.c`), H.264 on the processor for now.
+Video: Firefox and Google Chrome decode VP9 and H.264 on the Mac's video chip through a VA-API driver of ours (`gnomac_drv_video.c`). For H.264 Firefox needs `libavcodec-freeworld`:
+setup installs it from RPM Fusion's free repository, which it adds to the machine. If that can't be reached, setup says so and goes on, and Firefox decodes H.264 in software.
 
 ## What connects Linux and the Mac
 Camera, microphone, sound and clipboard are the engine's, passkeys the app's.

@@ -99,29 +99,17 @@ The row shows how it goes and, if it fails, why. An import that takes too long i
 
 ![Permissions page](screenshots/settings-permissions.png)
 
-**Mac Camera** and **Mac Microphone** appear in Linux while on (macOS asks once; the camera light is on only while a
-Linux app uses it). Sound plays through the Mac out of the box. Nothing inside Linux asks for a password: your Mac
-account is the security boundary.
-
-The first time Chrome in Linux opens the camera, Linux asks whether **Chrome** may use it: choose Allow (GNOME) or OK (KDE Plasma). Linux
-remembers a "no", and also takes it as one when you close that question, or Chrome, without answering: websites then find no camera. To be asked
-again, turn **Mac Camera** off and on in Gnomac while the desktop is open, then quit Chrome in Linux and open it again. Nothing else makes
-Linux forget your answer.
-
-Each row says what its bridge is doing: waiting for the machine, ready, in use, or not allowed by macOS (then allow it in
-System Settings → Privacy & Security, and turn the switch off and on).
-
-**Local Network**: macOS counts your Linux machine as a device on your local network. The camera, microphone, passkeys, KDE Plasma's clipboard and the
-Cmd keys all reach it that way, so if macOS asks whether Gnomac may find devices on your local network, choose Allow. If it doesn't let Gnomac
-through, the rows and Gnomac's log say so: turn Gnomac on in System Settings → Privacy & Security → Local Network. Repair doesn't help there.
-Is it on already? Turn it off and on, and keep only one copy of Gnomac on the Mac: with several, macOS can check the wrong one.
+**Mac Camera** and **Mac Microphone** (both off at first) let programs in Linux use them. While on, each works only while a program in Linux
+uses it (the camera light and the microphone's dot tell you), and macOS asks once whether Gnomac may. Turned off, the camera is unplugged from
+Linux and the microphone gives silence, at once, also in the middle of a call.
+Sound plays through the Mac out of the box. Nothing inside Linux asks for a password: your Mac account is the security boundary.
 
 **Phone Passkeys** (off at first) let you sign in to a website in Linux Chrome with a passkey on your phone, as on the Mac: choose
 **Use a phone or tablet** in Chrome's passkey window and scan the QR code with the phone. Your phone has to be near: it proves that with a
 short Bluetooth message, which the Mac hears and Gnomac passes on.
 - The first time, macOS asks whether Gnomac may use Bluetooth. Bluetooth has to be on, on the Mac and on the phone.
 - If Chrome was open in Linux when you turned the switch on, quit it and open it again: it looks for Bluetooth only when it starts.
-- The Mac listens only while Chrome waits for your phone, 10 minutes at most, and never with the desktop closed or the switch off. Only
+- The Mac listens only while Chrome waits for your phone, 10 minutes at most, and never with Linux off or the switch off. Only
   passkey messages reach Linux; nothing about your other Bluetooth devices does. Linux gets no other use of Bluetooth.
 - It works in Google Chrome. Firefox on Linux can't use a phone for passkeys, and other browsers aren't shown the Mac's Bluetooth.
 
@@ -151,6 +139,8 @@ setup: only steps that are out of date or broken run), and Delete. **Setup** sho
 anywhere means Linux didn't answer; Gnomac keeps asking.
 
 Each machine is a folder on the Mac, `~/Library/Application Support/Gnomac/machines/<machine>/`, with Linux's disk in it. The disk can grow to 100 GB and takes only what is in it.
+If the Mac loses power or crashes, the last moments of work in Linux can be missing; the order of what was written is kept, so the disk itself should stay intact.
+If only Linux or Gnomac crashes, nothing is lost that Linux had confirmed as saved.
 Machines that Gnomac 0.3 and older made are in OrbStack; this version leaves them alone.
 
 ## Startup

@@ -1,97 +1,58 @@
-# shellcheck shell=bash
-# Runs inside the machine (piped by scripts/e2e.sh): checks the three promises of a finished setup.
-# Prints "PASS|FAIL <what>: <evidence>" lines.
-# orb shells point PipeWire/Pulse clients at OrbStack's own audio proxy; GNOME and its apps use the session's
-# PipeWire in /run/user/<uid>, which is what these checks are about.
-unset PIPEWIRE_RUNTIME_DIR PULSE_SERVER
-# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps `orb run`'s output open (hang)
-export GIO_USE_VFS=local
+#!/bin/bash
+# Is a GNOME machine what setup promises? Its desktop must be open. Prints "PASS|FAIL <what>: <evidence>" lines.
+#   scripts/e2e-verify.sh <machine folder>     (runs itself in Linux, over ssh)
+if [ $# = 1 ]; then
+  F=$(cd "$(dirname "$0")" && pwd); cd "$1" || exit 1
+  { echo "fonts() {"; cat "$F/fonts-check.sh"; echo "}; DNF=$(base64 < "$F/dnf-dbus-install.py" | tr -d '\n')"; cat "$F/e2e-verify.sh"; } |
+    ssh -q -F /dev/null -i key -p "$(cat port)" -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts t@127.0.0.1 'cat >/tmp/e2e-verify; bash /tmp/e2e-verify'; exit
+fi
+BUS=/run/user/$(id -u); export XDG_RUNTIME_DIR=$BUS DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS/bus GIO_USE_VFS=local
 FAILS=0
 r() { if eval "$2" >/dev/null 2>&1; then echo "PASS $1: $3"; else echo "FAIL $1: $3"; FAILS=$((FAILS + 1)); fi; }
-DESK=$(cat ~/.config/gnomac/desktop)  # gnome | kde, written by setup
-r "setup marked the machine's desktop" "[ '$DESK' = gnome ] || [ '$DESK' = kde ]" "${DESK:-nothing}"
-# shellcheck disable=SC1091
-. "$GNOMAC_REPO/scripts/e2e-verify-screen.sh"
-SH=$(pgrep -xu "$(id -u)" "$([ "$DESK" = kde ] && echo plasmashell || echo gnome-shell)" | head -1)
-echo "desktop: $DESK, shell pid: ${SH:-none}"
-r "shell runs on the GPU" "[ -n '$SH' ] && grep -q renderD128 <(ls -l /proc/$SH/fd) && ! tr '\0' '\n' < /proc/$SH/environ | grep -q LIBGL_ALWAYS_SOFTWARE" "renderD128 open, no LIBGL_ALWAYS_SOFTWARE"
-if [ "$DESK" = gnome ]; then
-r "patched viewer bind-mounted" "pgrep -f /usr/libexec/mutter-devkit && [ \"\$(cat /opt/gnomac/mdk/mutter-devkit.version)\" = \"\$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)\" ]" "viewer built for $(rpm -q mutter-devkit)"
-r "viewer: Gnomac title-bar buttons (settings, full screen), opaque title bar" "grep -aq 'emblem-system-symbolic' /opt/gnomac/mdk/mutter-devkit && grep -aq 'background-color: #1d1d20' /opt/gnomac/mdk/mutter-devkit" "0003 patch: Gnomac buttons + opaque title bar"
-r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu \"\$(id -u)\" gsd-media-keys && pgrep -xu \"\$(id -u)\" at-spi2-registr" "started by session-manager.py"
-fi
-FONTS=$(bash "$GNOMAC_REPO/scripts/fonts-check.sh")
-r "fonts: every language shows as text, those of last resort only fill gaps" "[ \"\$FONTS\" = 'every script has a font' ]" "$FONTS"
-# Power Off / Restart / Log Out answer through guest/session-manager.py on the Shell's bus (the clicks themselves stop
-# the machine, so they are tested by hand: docs/e2e.md)
-if [ "$DESK" = gnome ]; then
-SB=$(tr '\0' '\n' < /proc/$SH/environ 2>/dev/null | sed -n 's/^DBUS_SESSION_BUS_ADDRESS=//p')
-CS=$(DBUS_SESSION_BUS_ADDRESS=$SB timeout 5 gdbus call --session -d org.gnome.SessionManager -o /org/gnome/SessionManager -m org.gnome.SessionManager.CanShutdown 2>&1)
-r "power: Power Off / Restart answered (session-manager stand-in)" "[ '$CS' = '(uint32 3,)' ]" "CanShutdown -> $CS"
-r "quiet first start: no welcome tour, no lock notice" "[ \"\$(gsettings get org.gnome.shell welcome-dialog-last-shown-version)\" != \"''\" ] && [ -f ~/.local/share/gnome-shell/lock-warning-shown ]" "welcome-dialog-last-shown-version set (999 by default), lock-warning-shown"
-r "power: Log Out shown" "[ \"\$(gsettings get org.gnome.shell always-show-log-out)\" = true ]" "always-show-log-out"
-r "settings: Gnomac Settings launcher and Quick Settings button" "[ -f ~/.local/share/applications/gnomac-settings.desktop ] && DBUS_SESSION_BUS_ADDRESS=$SB gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.gnome.Shell.Extensions.GetExtensionInfo gnomac@gnomac | grep -q \"'state': <1.0>\"" "launcher + gnomac@gnomac enabled"
-fi
-VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@ 2>/dev/null); SINK=$(timeout 5 pactl get-default-sink 2>/dev/null)
-for _ in 1 2 3 4 5; do [ "$SINK" = auto_null ] || break; sleep 1; SINK=$(timeout 5 pactl get-default-sink 2>/dev/null); done  # sound started just now
-r "sound: OrbStack's own microphone is hidden (else Linux uses it while Gnomac's is off)" "pactl list sources short | grep -q orbsnd && ! pactl list sources short | grep -q alsa_input" "$(timeout 5 pactl list sources short | cut -f2 | xargs)"
-r "sound: OrbStack card is the default sink" "echo '$SINK' | grep -q orbsnd" "$SINK"
-r "sound: volume 100%" "echo '$VOL' | grep -qx 'Volume: 1.00'" "$VOL"
-Q=$(timeout 5 pw-cli info "$SINK" 2>/dev/null | grep -o 'node.force-quantum = "[0-9]*"')
-r "sound: OrbStack card gets blocks of 2048" "echo '$Q' | grep -q 2048" "$Q"
-python3 -c 'import math,sys; sys.stdout.buffer.write(b"".join(int(8000*math.sin(2*math.pi*440*i/48000)).to_bytes(2,"little",signed=True) for i in range(48000)))' > /tmp/og-tone.raw
-r "sound: 1 s tone plays through PipeWire" "timeout 10 pw-cat --playback --raw --format s16 --rate 48000 --channels 1 /tmp/og-tone.raw" "pw-cat exit 0"
-if [ "$DESK" = gnome ]; then
-r "trust: polkit allows dnf transactions without a prompt" "pkcheck --action-id org.rpm.dnf.v0.rpm.execute_trusted_transaction --process \$\$" "pkcheck yes"
-fi
-r "trust: polkit allows other admin actions (timezone)" "pkcheck --action-id org.freedesktop.timedate1.set-timezone --process \$\$" "pkcheck yes"
-r "trust: login keyring exists, no password" "[ -f ~/.local/share/keyrings/login.keyring ] && [ \"\$(cat ~/.local/share/keyrings/default)\" = login ]" "login.keyring default"
-if [ "$DESK" = gnome ]; then
-LK=$(dbus-run-session sh -c 'for k in "screensaver lock-enabled" "screensaver idle-activation-enabled" "lockdown disable-lock-screen" "session idle-delay"; do set -- $k; echo "$(gsettings get org.gnome.desktop.$1 $2)/$(gsettings writable org.gnome.desktop.$1 $2)"; done; echo "$(gsettings get org.gnome.settings-daemon.plugins.power idle-dim)/$(gsettings writable org.gnome.settings-daemon.plugins.power idle-dim)"' | tr '\n' ' ')
-r "trust: never locks, blanks or sleeps (locked system defaults)" "[ \"$LK\" = 'false/false false/false true/false uint32 0/false false/false ' ]" "$LK"
-SW=$(dbus-run-session sh -c 'for k in allow-updates download-updates; do echo "$(gsettings get org.gnome.software $k)/$(gsettings writable org.gnome.software $k)"; done' | tr '\n' ' ')
-r "updates: GNOME Software has no offline updates or upgrade banner" "[ \"$SW\" = 'false/false false/false ' ] && ! sudo -n dnf5 offline status 2>/dev/null | grep -qi 'reboot'" "$SW"
-fi
-NM=$(tr '\0' '\n' < /proc/"$SH"/environ | grep ^GIO_USE_NETWORK_MONITOR)
-NET=$(env ${NM:+"$NM"} python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
-r "software: apps see the network as online" "echo '$NET' | grep -q ' 4$'" "$NET (4 = full)"
-r "software: NetworkManager off" "! systemctl is-active -q NetworkManager" "$(systemctl is-active NetworkManager)"
-r "flatpak: Flathub remote + Venus driver" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "GL.host extension present"
-if [ "$DESK" = gnome ]; then
-idle() { gn -d org.gnome.Mutter.IdleMonitor -o /org/gnome/Mutter/IdleMonitor/Core -m org.gnome.Mutter.IdleMonitor.GetIdletime | grep -oE '[0-9]+' | tail -1; }
-sleep 3; bridge_key; I1=$(idle); bridge_key 56; I2=$(idle)
-r "keys: a key sent through the bridge reaches GNOME" "[ '${I1:-0}' -ge 3000 ] && [ '${I2:-99999}' -lt 2000 ]" "GNOME's idle time $I1 ms (connected, no key) -> $I2 ms (key)"
-overview
-r "keys: overlay key is Option" "[ \"\$(dbus-run-session gsettings get org.gnome.mutter overlay-key)\" = \"'Alt_L'\" ]" "Alt_L"
-fi
-if [ "$DESK" = gnome ]; then
-r "files: Mac Home bookmark" "grep -q 'Mac Home' ~/.config/gtk-3.0/bookmarks" "$(cat ~/.config/gtk-3.0/bookmarks)"
-fi
-if [ "$DESK" = gnome ]; then
-BGS=$(dbus-run-session sh -c 'for k in picture-uri picture-uri-dark; do echo "$(gsettings get org.gnome.desktop.background $k) $(gsettings writable org.gnome.desktop.background $k)"; done' | tr '\n' ' ')
-r "wallpaper: Gnomac's by default, light and dark, and the user can change it" "[ \"\$BGS\" = \"'file:///usr/share/backgrounds/gnomac/gnomac-light.svg' true 'file:///usr/share/backgrounds/gnomac/gnomac-dark.svg' true \" ]" "$BGS"
-else
-BGS=$(sed -n 's/^Image=//p' ~/.config/plasma-org.kde.plasma.desktop-appletsrc | sort -u)
-r "wallpaper: Gnomac's by default" "[ \"\$BGS\" = file:///usr/share/wallpapers/Gnomac/ ]" "$BGS"
-fi
-DL=$(python3 -c 'from gi.repository import GLib; print(GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOWNLOAD), GLib.get_user_special_dir(GLib.UserDirectory.DIRECTORY_DOCUMENTS))')
-r "files: Downloads and Documents are the Mac's" "[ \"\$DL\" = \"/Users/\$USER/Downloads /Users/\$USER/Documents\" ]" "$DL"
-r "autostart: unit enabled + linger" "systemctl --user is-enabled -q gnomac-session && [ \"\$(loginctl show-user \$(id -un) -p Linger --value)\" = yes ]" "enabled"
-# GNOME Software installs RPMs by calling dnf5daemon-server over D-Bus as the user; polkit decides. Same calls here.
-if [ "$DESK" = gnome ]; then
-rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1
-r "software: non-root RPM install over D-Bus (GNOME Software's path)" "timeout 300 python3 \"\$GNOMAC_REPO/scripts/dnf-dbus-install.py\" sl && rpm -q sl" "package sl installed as $(id -un) via dnf5daemon, no sudo"
-fi
-# shellcheck disable=SC1091
-[ "$DESK" != kde ] || . "$GNOMAC_REPO/scripts/e2e-verify-kde.sh"
-if rpm -q google-chrome-stable >/dev/null; then
-  CF=$(bash "$GNOMAC_REPO/scripts/chrome-features.sh" 2>&1); r "chrome: it knows every feature we switch on" "bash \"\$GNOMAC_REPO/scripts/chrome-features.sh\"" "$(xargs <<<"$CF")"
-fi
-# Crashes: systemd-coredump records nothing here (the kernel hands dumps to OrbStack's VM, not to the machine), so look
-# for services and apps that died of a signal. First one of our own, to know that such a death is seen.
-crashed() { journalctl --user -b --no-pager -o cat | grep -E "code=(dumped|killed), status=[0-9]+/(SEGV|ABRT|BUS|ILL|FPE|TRAP|SYS)|Failed with result 'core-dump'"; grep -aE 'Segmentation fault|Aborted|core dumped' "/run/user/$(id -u)/gnomac-session.log"; }
-XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus systemd-run --user --quiet --wait --unit "gnomac-e2e-crash-$$" python3 -c 'import os; os.abort()' 2>/dev/null; sleep 1
-r "crashes: a crash would be noticed" "crashed | grep -q 'gnomac-e2e-crash-$$'" "our own test crash"
-CR=$(crashed | grep -v gnomac-e2e-crash | sort | uniq -c | head -5); r "crashes: none this boot" "[ -z \"\$CR\" ]" "${CR:-none}"
-echo "e2e-verify: $FAILS check(s) failed"
-exit $((FAILS > 0))
+call() { timeout 10 busctl --user call "$@" 2>&1; }
+SH=$(pgrep -xu "$(id -u)" gnome-shell | head -1)
+r "session: GNOME runs under desk, on the machine's screen" "systemctl is-active -q desk && [ -n '$SH' ] && systemctl status desk | grep -q gnome-session" "$(systemctl is-active desk), $(rpm -q gnome-shell mutter | xargs)"
+r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu $(id -u) gsd-media-keys && pgrep -xu $(id -u) at-spi2-registr" "gsd-media-keys, at-spi2-registryd"
+r "session: the Shell's own Power Off works" "[ \"\$(call org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager CanShutdown)\" = 'u 3' ] && [ \"\$(gsettings get org.gnome.shell always-show-log-out)\" = true ]" "CanShutdown $(call org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager CanShutdown)"
+r "screen: drawn by the Mac's GPU" "sudo -n grep -q libvulkan_virtio /proc/$SH/maps && sudo -n ls -l /proc/$SH/fd | grep -q renderD128" "zink on Venus: $(sudo -n grep -oE 'libvulkan_[a-z]+' /proc/"$SH"/maps | sort -u | xargs)"
+SC=$(timeout 10 gdctl show 2>&1 | grep -i scale | head -1 | grep -oE '[0-9.]+')
+r "screen: Retina scale 2" "[ '${SC%.0}' = 2 ]" "scale $SC"
+EX=$(timeout 10 gnome-extensions info gnomac@gnomac 2>&1 | sed -n 's/^ *State: //p')
+r "session: Gnomac's extension is on" "[ '$EX' = ACTIVE ]" "${EX:-not there}"
+r "settings: launcher and Quick Settings button for Gnomac's settings" "[ -f ~/.local/share/applications/gnomac-settings.desktop ] && [ -f /opt/gnomac/open.py ] && grep -q open.py /opt/gnomac/gnome-ext/gnomac@gnomac/extension.js" "gnomac-settings.desktop, open.py"
+r "quiet first start: no welcome tour, no lock notice" "[ \"\$(gsettings get org.gnome.shell welcome-dialog-last-shown-version)\" != \"''\" ] && [ -f ~/.local/share/gnome-shell/lock-warning-shown ]" "welcome-dialog-last-shown-version, lock-warning-shown"
+FT=$(fonts 2>&1); r "fonts: every language shows as text, those of last resort only fill gaps" "[ \"\$FT\" = 'every script has a font' ]" "$FT"
+r "video: the Mac's chip is offered for VP9 and H.264" "V=\$(vainfo --display drm 2>&1); grep -q VP9Profile0 <<<\"\$V\" && grep -q H264High <<<\"\$V\" && rpm -q libavcodec-freeworld" "$(vainfo --display drm 2>&1 | sed -n 's/.*Driver version: //p')"
+SINK=$(timeout 5 pactl get-default-sink); VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@)
+r "sound: a real sound card, volume 100%" "[[ '$SINK' == alsa_output* && '$VOL' == 'Volume: 1.00' ]]" "$SINK, $VOL"
+r "security: SELinux enforces" "[ \"\$(getenforce)\" = Enforcing ]" "$(getenforce)"
+AVC=$(sudo -n journalctl -b -o cat --no-pager | grep 'avc:  denied' | sed -E 's/.*(\{[^}]*\}).*comm=("[^"]*").*scontext=([^ ]*).*tcontext=([^ ]*).*tclass=(.*)/\1 \2 \3 \4 \5/' | sort | uniq -c)
+r "security: SELinux had nothing to refuse" "[ -z \"\$AVC\" ]" "${AVC:-none}"
+LK=$(for k in "desktop.screensaver lock-enabled" "desktop.screensaver idle-activation-enabled" "desktop.lockdown disable-lock-screen" "desktop.session idle-delay" "settings-daemon.plugins.power idle-dim" "settings-daemon.plugins.power sleep-inactive-ac-type"; do echo "$(gsettings get org.gnome.$k)/$(gsettings writable org.gnome.$k)"; done | xargs)
+r "no lock, dim, blank or sleep, whatever the user's settings say" "[ \"\$LK\" = 'false/false false/false true/false uint32 0/false false/false nothing/false' ]" "$LK"
+call org.gnome.ScreenSaver /org/gnome/ScreenSaver org.gnome.ScreenSaver Lock >/dev/null; loginctl lock-sessions; sleep 2
+LOCK=$(call org.gnome.ScreenSaver /org/gnome/ScreenSaver org.gnome.ScreenSaver GetActive)
+r "no lock: even an app asking for it gets none" "[ -n '$LOCK' ] && [ '$LOCK' != 'b true' ] && [ \"\$(loginctl show-session \$(loginctl show-user $(id -u) -p Display --value) -p LockedHint --value)\" = no ]" "$LOCK"
+r "secrets: a passwordless keyring answers" "timeout 10 busctl --user call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Unlock ao 1 /org/freedesktop/secrets/collection/login | grep -qF 'collection/login\" \"/\"'" "$(call org.freedesktop.secrets /org/freedesktop/secrets org.freedesktop.Secret.Service Unlock ao 1 /org/freedesktop/secrets/collection/login), $(ps -o comm= -p "$(busctl --user status org.freedesktop.secrets 2>/dev/null | sed -n 's/^PID=//p')" 2>/dev/null)"
+r "trust: polkit allows admin actions, dnf's too" "pkcheck --action-id org.freedesktop.timedate1.set-timezone --process \$\$ && pkcheck --action-id org.rpm.dnf.v0.rpm.execute_trusted_transaction --process \$\$" "pkcheck yes"
+NET=$(python3 -c 'from gi.repository import Gio; m=Gio.NetworkMonitor.get_default(); print(type(m).__name__, int(m.get_connectivity()))')
+r "software: apps see the network as online" "grep -q ' 4$' <<<'$NET'" "$NET (4 = full), NetworkManager $(systemctl is-active NetworkManager)"
+r "network: the Mac's names, and big packets out" "resolvectl dns | grep -q 192.168.127.1 && ip route show dev eth0 default | grep -q 'advmss 65480'" "$(ip route show dev eth0 default)"
+r "software: Flathub, with the Mac's GPU for its apps" "flatpak remotes --user | grep -q flathub && ls ~/.local/share/flatpak/extension/org.freedesktop.Platform.GL.host/aarch64/*/lib/libvulkan_virtio.so" "$(flatpak config --user --get languages)"
+SW=$(for k in allow-updates download-updates; do echo "$(gsettings get org.gnome.software $k)/$(gsettings writable org.gnome.software $k)"; done | xargs)
+r "updates: GNOME Software has no offline updates or upgrade banner" "[ '$SW' = 'false/false false/false' ]" "$SW"
+BG=$(for k in picture-uri picture-uri-dark; do echo "$(gsettings get org.gnome.desktop.background $k) $(gsettings writable org.gnome.desktop.background $k)"; done | xargs)
+r "wallpaper: Gnomac's by default, light and dark, and the user can change it" "[ '$BG' = 'file:///usr/share/backgrounds/gnomac/gnomac-light.svg true file:///usr/share/backgrounds/gnomac/gnomac-dark.svg true' ]" "$BG"
+MT=$(for m in image/jpeg image/png image/webp application/pdf video/mp4 text/plain inode/directory; do printf '%s=%s ' $m "$(XDG_CURRENT_DESKTOP=GNOME xdg-mime query default $m)"; done)
+r "files: every common type has its own app, not the browser" "! grep -qE '= |chrome|firefox' <<<\"\$MT\"" "$MT"
+S=$(sed -n 's/^file:\/\/\(.*\) Gnomac on the Mac$/\1/p' ~/.config/gtk-3.0/bookmarks)
+r "files: the Mac's folder, in the sidebar too, can be written" "mountpoint -q '$S' && touch '$S/.e2e' && rm '$S/.e2e'" "$S"
+W=/opt/gnomac/gnome; r "clipboard: Gnomac's service runs, copy and paste inside GNOME" "systemctl --user is-active -q mac-clip && printf gnomac-clip | timeout 10 $W/wl-copy && [ \"\$(timeout 10 $W/wl-paste -n)\" = gnomac-clip ]" "round trip"
+r "closing: the engine finds gnomac-quit" "command -v gnomac-quit" "$(readlink /usr/local/bin/gnomac-quit)"
+rpm -q sl >/dev/null && sudo -n dnf remove -y -q sl >/dev/null 2>&1; base64 -d <<<"$DNF" > /tmp/dnf-dbus.py
+r "apps: a small one from Fedora, as GNOME Software installs it" "timeout 300 python3 /tmp/dnf-dbus.py sl && rpm -q sl" "sl through dnf5daemon as $(id -un), no sudo"
+FAILED=$({ systemctl --failed --plain --no-legend; systemctl --user --failed --plain --no-legend; } | awk '{print $1}' | xargs)
+r "no service has failed" "[ -z '$FAILED' ]" "${FAILED:-none}"
+CR=$(sudo -n coredumpctl list --no-legend --since "$(uptime -s)" 2>/dev/null | awk '{print $NF, $0}' | cut -c1-150)
+r "no program has crashed" "[ -z \"\$CR\" ]" "${CR:-none}"
+echo "e2e-verify: $FAILS check(s) failed"; exit $((FAILS > 0))

@@ -2,7 +2,7 @@
 Type=Application
 Name=Gnomac Settings
 Comment=Open Gnomac's settings on the Mac
-Keywords=gnomac;mac;settings;orbstack;
+Keywords=gnomac;mac;settings;
 Icon=preferences-system
-Exec=/opt/orbstack-guest/bin/mac open gnomac://settings
+Exec=/usr/bin/python3 /opt/gnomac/open.py settings
 Categories=Settings;

@@ -6,31 +6,26 @@ machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 | Script | What it proves |
 |---|---|
 | `scripts/e2e.sh [machine]` | **Deletes the machine**, then: setup from zero and again, open, close, every check inside the machine, clipboard both ways, restart, `gnomac update`, that a stopped machine is never started by looking, and that the other desktop is refused. `GNOMAC_DESKTOP=kde` for KDE Plasma, which adds Restart, Log Out, and Shut Down through Plasma's own dialog |
-| `scripts/e2e-upgrade.sh <old tag> <machine>` | A machine set up by an older Gnomac: noticed, upgraded while running and while stopped, every check inside afterwards, settings made in Linux kept, one switched while it was stopped applied, and still opening after an update that failed |
 | `scripts/e2e-import.sh <machine>` | Every import and every optional app, with a made-up Mac home (a throwaway profile written by the Mac's Chrome, an SSH key, a stand-in for GitHub's server): what was imported is read back through Chrome, T3 Code, `ssh` and `gh` in Linux; a second import; the app open, missing, dying at once or never answering; the desktop closed. Each app starts from its launcher, shows a window and stays, before and after its import |
 | `scripts/e2e-agents.sh <machine>` | The coding agents and their desktop apps: installed, run in a login shell, with the desktop's own PATH and in the desktop's terminal; each app shows its window; no network; setup again and Update System; removed with the settings kept; the page itself, without a window: install and remove with one click, a cancelled question, Undo, one failing in the middle, a second click for only that one; each agent's command and desktop app removed by itself, the other still running; several in a terminal; reinstalled; removed inside Linux; a copy of the user's own left alone. Signs in nowhere. Takes no focus: the desktop runs on a screen nobody sees |
 | `scripts/e2e-omarchy.sh [machine]` | **Deletes the machine** (`KEEP=1`: doesn't), then Omarchy: setup and again, open, close, checks inside, clipboard, camera, microphone, its own Restart, Log Out and Shut Down, update |
-| `scripts/e2e-passkey.sh <machine>` | Phone passkeys: a made-up phone's Bluetooth message, made from the QR code Linux Chrome shows, is accepted; another phone's and anything else isn't; the Mac is told to listen only while Chrome waits; only Chrome sees the adapter. Takes no focus: Chrome runs in a GNOME without a screen |
-| `scripts/e2e-camera.sh <machine>` | The Mac's camera and microphone in Linux Chrome itself: made-up colours and a tone go in where Gnomac sends the Mac's, a page in Chrome gets them out, started from its launcher, WhatsApp's, or neither. Linux's question about the camera: allowed, denied, left open, and the way back. The Mac is told when the camera is in use and when not. Takes no focus: the machine's desktop runs on a screen nobody sees. Also part of `e2e.sh` and `e2e-upgrade.sh`, never skipped |
-| `scripts/e2e-bridges.sh <machine>` | The services behind the camera and the microphone, with a made-up picture and tone: apps come and go, the Mac reconnects, the sound system hangs, dies and comes back, and the desktop opens, closes and opens again after Gnomac connected; how late the sound is, before and after the Mac stalled; what they cost while idle. |
-| `scripts/e2e-swipe.sh <machine>` | Two fingers on the trackpad, made up: a sideways swipe goes back and forward in Linux Chrome, a wide table scrolls instead, scrolling runs on after the fingers lift, a mouse wheel stays a wheel. `STOCK=1` shows the same without Gnomac's fix. Takes no focus: everything runs in a compositor without a screen |
-| `scripts/e2e-screen.sh` | Only what a locked Mac skips in the runs above, on the machines they left, then `e2e-app.sh`. Nobody at the Mac, Gnomac closed |
-| `scripts/e2e-app.sh <GNOME machine> <KDE machine>` | The real app with two running machines: keys, clipboard, camera and microphone follow the selected one; the clipboard is read only with Linux in front; Plasma's Shut Down with the app hidden stays shut down; Log Out |
+| `scripts/e2e-passkey.sh <machine> <desktop>` | Phone passkeys through Gnomac's own connection, also after ssh is cut and Linux restarts: a made-up phone's Bluetooth message, made from the QR code Linux Chrome shows, is accepted; another phone's and anything else isn't; the Mac is told to listen only while Chrome waits; only Chrome sees the adapter. Takes no focus: Chrome runs in a GNOME without a screen |
+| `scripts/e2e-camera.sh <machine>` | The switches for the Mac's camera and microphone, seen from real Chrome in Linux, with a picture and tone the engine makes up: off at first, on and off while Linux runs and while Chrome films |
+| `scripts/e2e-app.sh <machine> <gnome\|kde> <Gnomac.app>` | The real app with a machine that is off: one icon in the Dock in every state, and what it does when Linux restarts, shuts down, or its window is killed |
 
 Each ends with a count and exits non-zero when a check failed **or fewer checks ran than a complete run has**. Logs go to
-`target/e2e/` and start with the commit, the app's version and the binary's checksum. `SKIP` lines name what couldn't run:
-GNOME draws nothing and has no keyboard focus while the Mac's screen is locked, so frame rates, the overview, GNOME's
-clipboard and the front-window checks need an unlocked screen, and the app needs its macOS permissions (camera,
-microphone, Accessibility). They take the focus while they run.
+`target/e2e/` and start with the commit, the app's version and the binary's checksum. `SKIP` lines name what couldn't run.
+Pictures of the window come from the engine, so a locked Mac is no obstacle. `GNOMAC_DATA` and `GNOMAC_SHARE` keep a test's machines and
+shared folder apart from yours. The camera's picture and the microphone's tone are made up, and the clipboard is a private one.
+Not on our own engine yet, and not to be run: `e2e-omarchy.sh`.
 
-Only the checks inside a machine, on one you already have (nothing is deleted):
-`{ echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | orbctl run -m <machine> bash -s`
+Only the checks inside a KDE machine that you already have and that runs (nothing is deleted): `scripts/e2e-verify-kde.sh <machine folder>`
 
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
 ## Results: 0.2.2, 2026-12-23
-These results and the ones below are from before Gnomac had its own engine: Linux ran in OrbStack. There are none for a release on the own engine yet.
+These results and the ones below are from before Gnomac had its own engine: Linux ran in OrbStack. The scripts for upgrades, swipes and the locked screen went with it. There are none for a release on the own engine yet.
 
 The runs in the table: build 77e3774, with the Mac locked. What they skipped ran on an unlocked Mac with build 9b6243a; nothing inside the machines changed between the two, or since. The app's own test ran on the final build, 62ba13f.
 
@@ -75,7 +70,7 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
   The same day on KDE Plasma, on a machine in daily use that 0.2.1 had set up and this version updated (4 s, 14 of 14 steps): signing in to a real Google account
   in Linux Chrome with the phone's passkey worked. Before that, the update was rehearsed on a throwaway 0.2.1 machine: Chrome's cookies, passwords, bookmarks and
   history and T3 Code's settings were the same afterwards, and restoring the snapshot brought the old state back.
-- A real trackpad: macOS lets no program play one for Linux's window. By hand, before a release that changes scrolling: swipe back and forward in Linux Chrome, scroll a wide table, let a long page run on.
+- The Mac's swipes: macOS lets no program play a trackpad for Linux's window. By hand, before a release that changes scrolling: swipe back and forward in Linux Chrome, scroll a wide table, let a long page run on.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
 ## Found by these tests

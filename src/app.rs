@@ -1,5 +1,5 @@
 //! What the GUI and the CLI both do: settings, status, and the machine/window operations.
-use crate::bridge::{self, Kind};
+use crate::bridge;
 use crate::provision::{Desktop, Recorded};
 use crate::vm::{self, Machine, Snapshot, Vm};
 use crate::{first, provision};
@@ -26,7 +26,7 @@ pub struct Config {
     pub large_text: bool,
     /// Launch the desktop when the app opens
     pub launch_on_open: bool,
-    /// Bridges the user turned on: resumed whenever the desktop opens (after a logout, reboot or machine stop)
+    /// Linux programs may use the Mac's camera, its microphone. The engine sees to it
     pub camera: bool,
     pub mic: bool,
     /// Phone passkeys: Linux Chrome hears the passkey advertisements the Mac hears
@@ -334,9 +334,6 @@ impl Status {
     pub fn installed(&self) -> bool {
         self.setup.as_ref().is_some_and(|r| r.installed)
     }
-    pub fn viewer_stale(&self) -> bool {
-        self.setup.as_ref().is_some_and(|r| r.viewer_stale)
-    }
 }
 
 /// Gather everything shown in the window. Never starts a stopped machine. `probe`: also look inside a running machine
@@ -478,46 +475,44 @@ pub fn set_extras(
     .map(|_| Default::default())
 }
 
-/// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
+/// Let Linux programs use the Mac's camera or microphone, or not: remembered, and at once if Linux runs.
+pub fn set_media(o: &Vm, key: &'static str, on: bool) -> Result<(), String> {
+    let field = PREFS.iter().find(|p| p.key == key).ok_or("no such setting")?.field;
+    let mut was = false;
+    let cfg = Config::update(|c| was = std::mem::replace(field(c), on))?;
+    if !o.running(cfg.machine())? {
+        return Ok(());
+    }
+    if let Err(e) = o.tell(cfg.machine(), &format!("{key} {}", u8::from(on))) {
+        Config::update(|c| *field(c) = was)?; // never says off while it is on
+        return Err(e);
+    }
+    if key == "camera" && on {
+        o.peek(cfg.machine(), "sudo -n systemctl restart mac-camera", vm::SLOW)?; // plugs it in
+    }
+    Ok(())
+}
+
+/// Turn phone passkeys on or off and remember it. The app's poller connects (`reconcile_passkeys`).
 /// A stopped machine is left stopped: the setting is saved and its unit follows at the next open_window.
-pub fn set_bridge(o: &Vm, cfg: &Config, kind: Kind, on: bool) -> Result<(), String> {
+pub fn set_passkey(o: &Vm, cfg: &Config, on: bool) -> Result<(), String> {
     if o.running(cfg.machine())? {
-        bridge::guest(o, cfg.machine(), kind, on)?;
-        if kind == Kind::Camera && on && !cfg.camera {
-            bridge::ask_again(o, cfg.machine());
-        }
+        bridge::guest(o, cfg.machine(), on)?;
     }
-    Config::update(|c| {
-        *match kind {
-            Kind::Camera => &mut c.camera,
-            Kind::Mic => &mut c.mic,
-            Kind::Passkey => &mut c.passkey,
-        } = on
-    })
-    .map(drop)
+    Config::update(|c| c.passkey = on).map(drop)
 }
 
-/// Capture exactly the bridges the saved setting has on, into the current machine, while it runs. Called by the app's
-/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started.
-pub fn reconcile_bridges(cfg: &Config, machine_running: bool, busy: bool) {
-    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic), (Kind::Passkey, cfg.passkey)] {
-        let want = on && machine_running;
-        let current = bridge::capturing(k);
-        if current.as_deref().is_some_and(|m| !want || m != cfg.machine() || bridge::state(k) == bridge::State::Refused) {
-            bridge::pause(k);
-        }
-        if want && !busy && bridge::capturing(k).is_none() {
-            bridge::capture(cfg.machine(), k);
-        }
+/// Passkeys as the saved setting says, for the current machine, while it runs. Called by the app's poller.
+/// `busy`: an action runs (it may be stopping the machine): nothing new is started.
+pub fn reconcile_passkeys(cfg: &Config, machine_running: bool, busy: bool) {
+    let want = cfg.passkey && machine_running;
+    if !want || !busy {
+        bridge::connect(want.then(|| cfg.machine()));
     }
-}
-
-fn pause_bridges() {
-    Kind::ALL.into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
 }
 
 pub fn stop_machine(o: &Vm, machine: &str) -> Result<(), String> {
-    pause_bridges();
+    bridge::connect(None);
     o.stop(machine).inspect_err(|_| {
         show_window(o, machine); // with the question
     })
@@ -529,36 +524,24 @@ pub fn open_window(o: &Vm, cfg: &Config) -> Result<(), String> {
     show_soon(o, machine);
     boot(o, cfg)?;
     provision::refuse_other_desktop(o, machine, cfg.desktop)?;
-    // an older Gnomac's machine, its upgrade put off, may not have them all: it opens all the same
-    let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {} || true\n", if on { "enable" } else { "disable" }, k.unit());
-    // The preferences changed since they were last applied (the machine was off, or the other desktop selected) and the bridges.
+    // The preferences changed since they were last applied (the machine was off, or the other desktop selected) and passkeys: an
+    // older Gnomac's machine, its upgrade put off, may not have those, and opens all the same.
     // The desktop runs already, unless someone stopped it
     let script = format!(
-        "userbus\n(set +e; trap - ERR\n{}\n)\n{}{}{}sudo -n systemctl start {DESKTOP_UNIT}",
+        "userbus\n(set +e; trap - ERR\n{}\n)\nsystemctl --user {} --now mac-passkey || true\nsudo -n systemctl start {DESKTOP_UNIT}",
         prefs_script(cfg, ""),
-        unit(cfg.camera, Kind::Camera),
-        unit(cfg.mic, Kind::Mic),
-        unit(cfg.passkey, Kind::Passkey)
+        if cfg.passkey { "enable" } else { "disable" }
     );
     o.script_within(machine, &provision::step_script(&script, &shared_dir().to_string_lossy()), Some(vm::SLOW), &mut |_| {}).map(drop)
 }
 
 // rpm -q fails when one of the packages isn't installed: each desktop has only its own
 const UPDATE_SCRIPT: &str = r#"set -euo pipefail
-pk() { { rpm -q gnome-shell mutter mutter-devkit kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null || true; } | sort; }
+pk() { { rpm -q gnome-shell mutter kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null || true; } | sort; }
 # no update of GNOME Software's own at the next start, on top of this one
 sudo -n dnf5 offline clean >/dev/null 2>&1 || true
 B=$(pk)
-# GNOME can't open without a viewer built for its mutter: build the new one first, or leave GNOME as it is this time
-V=/opt/gnomac/mdk/mutter-devkit HOLD=
-if [ -x $V ]; then
-  NEW=$(sudo -n dnf -q repoquery --refresh --upgrades --latest-limit=1 --qf '%{version}-%{release}\n' mutter-devkit | tail -1)
-  if [ -n "$NEW" ] && ! sudo -n bash /opt/gnomac/mdk/build.sh "$NEW"; then HOLD='--exclude=mutter*,gnome-shell*'; echo GNOMAC_GNOME_HELD; fi
-fi
-sudo -n dnf upgrade --refresh -y $HOLD
-if [ -x $V.next ] && [ "$(cat $V.next.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]; then
-  sudo -n mv $V.next $V; sudo -n mv $V.next.version $V.version
-fi
+sudo -n dnf upgrade --refresh -y
 flatpak update -y --noninteractive || echo GNOMAC_FLATPAK_FAILED
 [ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
 "#;
@@ -572,7 +555,7 @@ bash -lc 'omarchy-update -y' </dev/null
 "#;
 
 /// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to the next Fedora), after a
-/// `pre-update-*` snapshot, for which Linux shuts down, then rerun setup so the viewer and Flatpak's GPU driver follow. Once that worked, only
+/// `pre-update-*` snapshot, for which Linux shuts down, then rerun setup so Flatpak's GPU driver follows. Once that worked, only
 /// the last 2 of those snapshots are kept. Returns what the user should know.
 pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
     let machine = cfg.machine();
@@ -587,9 +570,6 @@ pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
             "{e}\nThe machine was saved as snapshot '{name}' before the update: if the desktop no longer opens, restore it (Machine > Snapshots, or `gnomac restore {name}`)."
         )
     };
-    if cfg.desktop.has_viewer() {
-        provision::refresh_files(o, machine, cfg.desktop)?;
-    }
     let out = o.script(machine, if cfg.desktop.on_fedora() { UPDATE_SCRIPT } else { OMARCHY_UPDATE }, &mut |l| on(provision::Event::Line(l))).map_err(hint)?;
     let done = setup_locked(o, cfg, on).map_err(hint)?;
     for n in old_updates(o.snapshots(machine).unwrap_or_default().into_iter().map(|s| s.name).collect()) {
@@ -600,12 +580,6 @@ pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
     let mut note = vec!["Updated.".to_string()];
     if out.contains("GNOMAC_FLATPAK_FAILED") {
         note.push("Some Flatpak apps could not be updated (details in the log).".into());
-    }
-    if out.contains("GNOMAC_GNOME_HELD") {
-        note.push(
-            "GNOME itself was left at its version: Gnomac can't build its window viewer for the new one yet (details in the log). The next update tries again."
-                .into(),
-        );
     }
     note.extend(done.warnings);
     if done.reopen || out.contains("GNOMAC_SHELL_CHANGED") {
@@ -634,13 +608,11 @@ pub fn toggle_fullscreen(o: &Vm, cfg: &Config) -> Result<(), String> {
 /// Put a snapshot back; Linux is off afterwards. Returns the name of the snapshot that keeps what was replaced.
 pub fn restore(o: &Vm, machine: &str, snapshot: &str) -> Result<String, String> {
     stop_machine(o, machine)?;
-    bridge::forget_token(machine); // the snapshot may hold an older one
     o.restore(machine, snapshot)
 }
 
 pub fn delete(o: &Vm, machine: &str) -> Result<(), String> {
     stop_machine(o, machine)?;
-    bridge::forget_token(machine); // a new machine with this name makes its own
     o.delete(machine)?;
     let _ = std::fs::remove_file(lock_file(machine));
     Ok(())
@@ -745,7 +717,7 @@ mod tests {
 
     #[test]
     fn config_roundtrip() {
-        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\nmic=1\n");
+        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\npasskey=1\n");
         assert_eq!(
             c,
             Config {
@@ -753,7 +725,7 @@ mod tests {
                 extras: vec!["chrome".into(), "t3code".into()],
                 immersive: true,
                 keyboard_match: false,
-                mic: true,
+                passkey: true,
                 ..Config::default()
             }
         );
@@ -860,7 +832,7 @@ mod tests {
     /// `panel`: the Plasma style in the machine's settings
     fn run_prefs(home: &Path, script: &str, panel: &str) -> String {
         let stubs = "pgrep() { false; }; dbus-send() { :; }; kreadconfig6() { case $* in *plasmarc*) echo $PANEL;; esac; }
-            dbus-run-session() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
+            gsettings() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
             plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x
             systemctl() { [ \"$2\" = is-active ] && [ \"$4\" = gnomac-session ]; }\n";
         let mut c = Command::new("/bin/bash");
@@ -934,16 +906,16 @@ mod tests {
         // no folder yet
         assert!(Config::update_file(&path, &none, |c| c.dark = true).unwrap().dark);
         // which ones were switched is remembered, also when it is switched back
-        let c = Config::update_file(&path, &none, |c| (c.dark, c.mic) = (false, true)).unwrap();
+        let c = Config::update_file(&path, &none, |c| (c.dark, c.passkey) = (false, true)).unwrap();
         assert_eq!((c.switched.as_slice(), &Config::read(&path)), (["dark"].as_slice(), &c));
         std::fs::write(&path, "machine=desk\ndark=1\n").unwrap();
-        let c = Config::update_file(&path, &none, |c| c.mic = true).unwrap();
-        assert_eq!((c.machine(), c.dark, c.mic), ("desk", true, true));
+        let c = Config::update_file(&path, &none, |c| c.passkey = true).unwrap();
+        assert_eq!((c.machine(), c.dark, c.passkey), ("desk", true, true));
         assert_eq!(Config::read(&path), c);
         // an override is in force, not saved
         let env = Overrides { machine: Some("x".into()), desktop: None };
-        assert_eq!(Config::update_file(&path, &env, |c| c.camera = true).unwrap().machine(), "x");
-        assert_eq!(Config::read(&path), Config { camera: true, ..c });
+        assert_eq!(Config::update_file(&path, &env, |c| c.immersive = true).unwrap().machine(), "x");
+        assert_eq!(Config::read(&path), Config { immersive: true, ..c });
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
         // it can't be written: an error, and the old file stays
         assert!(Config::update_file(&path.join("x"), &none, |_| {}).is_err());
@@ -963,33 +935,6 @@ mod tests {
         assert_eq!(parse_release_cache("garbage").0, 0);
         assert_eq!(parse_tag(r#"{"id": 1, "tag_name": "v0.3.0", "name": "x"}"#).as_deref(), Some("v0.3.0"));
         assert_eq!(parse_tag(r#"{"message": "API rate limit exceeded"}"#), None);
-    }
-
-    #[test]
-    fn update_leaves_gnome_alone_when_its_next_viewer_does_not_build() {
-        let dir = std::env::temp_dir().join(format!("gnomac-mdk-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let viewer = dir.join("mutter-devkit");
-        let script = UPDATE_SCRIPT.replace("/opt/gnomac/mdk", dir.to_str().unwrap());
-        for (builds, held) in [("true", false), ("false", true)] {
-            std::fs::write(&viewer, "old").unwrap();
-            std::fs::set_permissions(&viewer, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-            // the build leaves its result next to the viewer in use
-            std::fs::write(
-                dir.join("build.sh"),
-                format!("{builds} || exit 1; cd {}; cp -p mutter-devkit mutter-devkit.next; echo \"$1\" > mutter-devkit.next.version", dir.display()),
-            )
-            .unwrap();
-            let stub = "dnf() { case $* in *repoquery*) echo 51-2;; *) echo \"dnf $*\";; esac; }; flatpak() { :; }
-                rpm() { echo 51-2; }; sudo() { shift; \"$@\"; }\n";
-            let out = Command::new("bash").arg("-c").arg(format!("{stub}{script}")).output().unwrap();
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
-            assert_eq!((text.contains("GNOMAC_GNOME_HELD"), text.contains("--exclude=mutter*")), (held, held), "{text}");
-            assert_eq!(dir.join("mutter-devkit.version").exists(), !held);
-            let _ = std::fs::remove_file(dir.join("mutter-devkit.version"));
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

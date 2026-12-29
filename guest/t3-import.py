@@ -59,13 +59,13 @@ class WS:  # just enough WebSocket for the DevTools protocol on localhost
 app = (glob.glob(os.path.expanduser("~/Applications/t3code/*.AppImage")) or [None])[0]
 if not app: sys.exit("T3 Code isn't installed in Linux: turn it on in Apps first")
 port = random.randint(20000, 60000)
-# In the desktop: with its display and buses, from its shell's environment (this shell has OrbStack's). GNOME's own
-# environment names the display it is shown on, not the one it offers (guest/gnome-session.sh).
+# In the desktop: with its display and buses, from its shell's environment. The Shell's own
+# lacks the display it offers: the user's systemd has it.
 pids = [subprocess.run(["pgrep", "-xu", str(os.getuid()), s], capture_output=True, text=True).stdout.split() for s in ("gnome-shell", "plasmashell")]
 gnome, pid = bool(pids[0]), (pids[0] + pids[1] + [None])[0]
 if not pid: sys.exit("Open the desktop first: T3 Code has to start there for a moment")
 shell = dict(l.split("=", 1) for l in open(f"/proc/{pid}/environ").read().split("\0") if "=" in l)
-if gnome: shell["WAYLAND_DISPLAY"] = "gnome-wl"
+if gnome: shell["WAYLAND_DISPLAY"] = next(l[16:] for l in subprocess.run(["systemctl", "--user", "show-environment"], capture_output=True, text=True).stdout.splitlines() if l.startswith("WAYLAND_DISPLAY="))
 env = dict(os.environ, T3CODE_DISABLE_AUTO_UPDATE="1",
            **{k: shell[k] for k in ("WAYLAND_DISPLAY", "XDG_CURRENT_DESKTOP", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS") if k in shell})
 signal.signal(signal.SIGTERM, lambda *_: sys.exit("stopped"))  # Gnomac's time limit: close T3 on the way out

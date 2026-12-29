@@ -1,4 +1,4 @@
-//! Compiles src/capture.swift (camera/mic capture) into a static library linked into the gnomac binary.
+//! Compiles src/bluetooth.swift (passkeys on a phone) into a static library linked into the gnomac binary.
 use std::process::Command;
 
 fn out(cmd: &[&str]) -> String {
@@ -8,7 +8,7 @@ fn out(cmd: &[&str]) -> String {
 }
 
 fn main() {
-    println!("cargo:rerun-if-changed=src/capture.swift");
+    println!("cargo:rerun-if-changed=src/bluetooth.swift");
     let dir = std::env::var("OUT_DIR").unwrap();
     out(&[
         "xcrun",
@@ -18,15 +18,15 @@ fn main() {
         "-emit-library",
         "-static",
         "-module-name",
-        "GnomacCapture",
+        "GnomacBluetooth",
         "-target",
         "arm64-apple-macos14.0",
-        "src/capture.swift",
+        "src/bluetooth.swift",
         "-o",
-        &format!("{dir}/libgnomaccapture.a"),
+        &format!("{dir}/libgnomacbluetooth.a"),
     ]);
     println!("cargo:rustc-link-search=native={dir}");
-    println!("cargo:rustc-link-lib=static=gnomaccapture");
+    println!("cargo:rustc-link-lib=static=gnomacbluetooth");
     // The Swift runtime ships with macOS (/usr/lib/swift); link against the SDK's stubs and the toolchain's shims.
     let sdk = out(&["xcrun", "--show-sdk-path"]);
     let swiftc = out(&["xcrun", "--find", "swiftc"]);

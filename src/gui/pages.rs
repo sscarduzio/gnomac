@@ -223,7 +223,7 @@ impl Builder<'_> {
 
     fn home(&mut self) -> Views {
         let desktops = self.popup();
-        provision::DESKTOPS.iter().for_each(|d| desktops.addItemWithTitle(&ns(d.listed())));
+        provision::FEDORA.iter().for_each(|d| desktops.addItemWithTitle(&ns(d.name())));
         unsafe {
             desktops.setTarget(Some(self.target));
             desktops.setAction(Some(sel!(act:)));
@@ -397,8 +397,8 @@ impl Builder<'_> {
 
     fn permissions(&mut self) -> Views {
         let rows = [
-            self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", lbl::CAMERA, act::CAMERA),
-            self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", lbl::MIC, act::MIC),
+            self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", text::MEDIA[0], pref("camera")),
+            self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", text::MEDIA[1], pref("mic")),
             self.switch_row("person.badge.key.fill", NSColor::systemBlueColor(), "Phone Passkeys", lbl::PASSKEY, act::PASSKEY),
             self.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None),
             self.row(
@@ -568,8 +568,8 @@ impl Builder<'_> {
         item("Shut Down Linux", act::CLOSE, "");
         item("Update System", act::UPDATE, "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
-        item("Mac Camera in Linux", act::CAMERA, "");
-        item("Mac Microphone in Linux", act::MIC, "");
+        item("Mac Camera in Linux", pref("camera"), "");
+        item("Mac Microphone in Linux", pref("mic"), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         item("Show Gnomac", act::SHOW_WINDOW, "");
         menu.addItem(&menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"));

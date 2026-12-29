@@ -14,8 +14,8 @@ def shell():
         if p:
             e = dict(v.split('=', 1) for v in open(f'/proc/{p[0]}/environ').read().split('\0') if '=' in v)
             if name == 'gnome-shell':
-                e['WAYLAND_DISPLAY'] = 'gnome-wl'
-            return name == 'gnome-shell', {k: e[k] for k in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP') if k in e}
+                e['WAYLAND_DISPLAY'] = os.environ.get('WAYLAND_DISPLAY', 'wayland-0')
+            return name == 'gnome-shell', {k: e[k] for k in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE') if k in e}
     raise SystemExit('no desktop is open')
 
 
@@ -58,7 +58,8 @@ def windows():
 def launch(entry, app):
     """Its window is there within 60 s, and still 10 s later."""
     path = next(p for d in ('~/.local/share', '~/.local/share/flatpak/exports/share', '/usr/share') if os.path.exists(p := os.path.expanduser(f'{d}/applications/{entry}')))
-    subprocess.Popen(['gio', 'launch', path], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+    log = open('/tmp/e2e-launch.log', 'w+')
+    subprocess.Popen(['gio', 'launch', path], env=env, stdout=log, stderr=log, start_new_session=True)
     seen = lambda: [w for w in windows() if app.lower() in w.lower()]
     for _ in range(60):
         if seen():
@@ -66,7 +67,7 @@ def launch(entry, app):
         time.sleep(1)
     time.sleep(10)
     w = seen()
-    print(w or f'no window of {app}: {windows()}')
+    print(w or f'no window of {app}: {windows()}; it said: {open(log.name).read()[-1500:]}')
     return bool(w)
 
 

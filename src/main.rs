@@ -10,17 +10,17 @@ mod vm;
 
 use app::Config;
 
-const USAGE: &str = "gnomac: a GNOME (or KDE Plasma, or as an experiment Omarchy) desktop on your Mac.
+const USAGE: &str = "gnomac: a GNOME (or KDE Plasma) desktop on your Mac.
 
 With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
   version                   Gnomac's version
   status                    machine and setup
-  setup [--desktop gnome|kde|omarchy] [--extras a,b]
+  setup [--desktop gnome|kde] [--extras a,b]
                             create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code; coding agents:
                             claude, codex, opencode, omp, agy; their desktop apps: codexapp, opencodeapp, agyapp).
-                            --desktop switches to that desktop and its own machine (gnome / gnomac-kde / gnomac-omarchy; Omarchy installs apps itself)
+                            --desktop switches to that desktop and its own machine (gnome / gnomac-kde)
   open | close              start Linux and show its window / shut it down: its programs ask about unsaved work first
-  update                    snapshot (Linux restarts for it), then update Fedora packages and Flatpak apps (same Fedora release), or Omarchy its way
+  update                    snapshot (Linux restarts for it), then update Fedora packages and Flatpak apps (same Fedora release)
   fullscreen                switch the desktop's window in or out of macOS full screen (Control-Option-Command-F)
   install APP... | remove APP...  those apps, in Linux
   start | stop              the same, but start leaves the window where it is
@@ -32,7 +32,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
                             Linux shuts down for them, and comes back after a snapshot
   delete                    delete the machine and all its files
   set passkey on|off        sign in to websites in Linux Chrome with a passkey on your phone
-  set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when the desktop opens
+  set camera|mic on|off      let Linux programs use the Mac's camera or microphone (off at first)
   set immersive|keyboard|dark|large-text|clipboard|launch-on-open|update-check on|off
 GNOMAC_DESKTOP and GNOMAC_MACHINE choose another desktop or machine for one command; neither is saved.";
 
@@ -76,7 +76,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             for pair in rest.chunks(2) {
                 match pair {
                     ["--extras", e] => extras = Some(Config::parse(&format!("extras={e}")).extras),
-                    ["--desktop", d] => desktop = Some(provision::Desktop::parse(d).ok_or("--desktop: gnome, kde or omarchy")?),
+                    ["--desktop", d] => desktop = Some(provision::Desktop::parse(d).ok_or("--desktop: gnome or kde")?),
                     _ => return Err(USAGE.into()),
                 }
             }
@@ -137,14 +137,9 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["snapshots"] => vm()?.snapshots(cfg.machine())?.iter().for_each(|s| println!("{}\t{}", s.name, s.created)),
         ["restore", name] => println!("restored; the disk as it was is snapshot {}", app::restore(&vm()?, cfg.machine(), name)?),
         ["delete"] => app::delete(&vm()?, cfg.machine())?,
-        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] | ["set", kind @ ("camera" | "mic" | "passkey"), onoff @ ("on" | "off")] => {
-            let k = match *kind {
-                "camera" => bridge::Kind::Camera,
-                "mic" => bridge::Kind::Mic,
-                _ => bridge::Kind::Passkey,
-            };
-            app::set_bridge(&vm()?, &cfg, k, *onoff == "on")?
-        }
+        ["set", "camera", onoff @ ("on" | "off")] => app::set_media(&vm()?, "camera", *onoff == "on")?,
+        ["set", "mic", onoff @ ("on" | "off")] => app::set_media(&vm()?, "mic", *onoff == "on")?,
+        ["set", "passkey", onoff @ ("on" | "off")] => app::set_passkey(&vm()?, &cfg, *onoff == "on")?,
         ["set", key, onoff @ ("on" | "off")] => {
             let p = app::PREFS.iter().find(|p| p.cli == *key).ok_or(USAGE)?;
             let c = Config::update(|c| *(p.field)(c) = *onoff == "on")?;
@@ -171,6 +166,7 @@ fn print_status(cfg: &Config) {
         None => println!("machine: '{}' does not exist", cfg.machine()),
         Some(m) => println!("machine: {} {} ({} {}, {}), {} on disk", m.name, m.state, m.distro, m.version, cfg.desktop.name(), vm::human_bytes(m.disk_bytes)),
     }
+    println!("camera: {}, microphone: {}", if cfg.camera { "on" } else { "off" }, if cfg.mic { "on" } else { "off" });
     if let Some(r) = &s.setup {
         println!("setup: {}/{} steps current", r.done, r.total);
         println!("apps: {}", r.extras.join(", "));
@@ -178,10 +174,6 @@ fn print_status(cfg: &Config) {
             println!("setup: {}", provision::other_desktop(cfg.machine(), d, cfg.desktop));
         }
     }
-    if s.viewer_stale() {
-        println!("viewer: built for an older mutter: run `gnomac setup` to rebuild it");
-    }
-    println!("camera bridge: {}\nmic bridge: {} (setting; the Gnomac app does the capture)", cfg.camera, cfg.mic);
     s.snapshots.iter().flatten().for_each(|x| println!("snapshot: {} ({})", x.name, x.created));
     if let Some(e) = s.error {
         println!("error: {e}");

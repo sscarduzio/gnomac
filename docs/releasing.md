@@ -28,10 +28,10 @@
    `GNOMAC_PAGE=<n> dist/Gnomac.app/Contents/MacOS/Gnomac` opens on page n; capture with `screencapture -o -l<window id>`.
 
 `.github/workflows/canary.yml` runs weekly (and on PRs touching what it builds): in `fedora:44` and
-`fedora:45` containers on arm64 it installs setup's build packages, builds the patched viewer from mutter's current
-SRPM with `guest/mdk/build.sh` (also with the source from Fedora's build system), and builds the uint8 layer; for KDE it
+`fedora:45` containers on arm64 it installs GNOME as setup does and checks that our Shell extension is
+for that GNOME; for KDE it
 installs setup's packages, builds the key helper and checks that KWin still takes the options Gnomac starts it with. Red means the next Repair on that Fedora would fail:
-refresh the patches. When adding a Fedora, add it there and to `steps_well_formed` (the extension's shell-version).
+fix it before a user hits it. When adding a Fedora, add it there and to `steps_well_formed` (the extension's shell-version).
 
 CI runs `cargo clippy -- -D warnings` with the Rust version pinned in `rust-toolchain.toml` (1.100.1), which rustup
 also uses locally. To move to a newer Rust, change it there and fix the lints it adds in the same commit.

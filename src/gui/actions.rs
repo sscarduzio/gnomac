@@ -30,6 +30,23 @@ impl Controller {
         }
     }
 
+    /// A gnomac:// address, or a word from Linux.
+    pub(super) fn go(&self, what: &str, page: &str) {
+        log(&format!("url: {what}"));
+        match what {
+            "settings" => {
+                self.show();
+                self.show_page(PAGES.iter().position(|p| p.0.eq_ignore_ascii_case(page)).unwrap_or(0));
+            }
+            "fullscreen" => self.handle(act::FULLSCREEN),
+            "update" => {
+                self.show();
+                self.handle(act::UPDATE);
+            }
+            _ => {}
+        }
+    }
+
     pub(super) fn show_page(&self, i: usize) {
         let mut ui = self.ivars().borrow_mut();
         ui.current = i;
@@ -148,22 +165,12 @@ impl Controller {
                 with_vm(
                     if on { "Turning phone passkeys off" } else { "Turning phone passkeys on" },
                     Box::new(move |o, c| {
-                        app::set_bridge(o, c, Kind::Passkey, !on)?;
+                        app::set_passkey(o, c, !on)?;
                         Ok(match (on, crate::bridge::chrome_runs(o, c.machine())) {
                             (true, _) => "Phone passkeys are off.".into(),
                             (_, true) => "⚠️ Chrome is open in Linux: quit it there and open it again, it looks for Bluetooth only when it starts.".into(),
                             _ => "Phone passkeys are on. macOS asks once whether Gnomac may use Bluetooth.".into(),
                         })
-                    }),
-                )
-            }
-            act::CAMERA | act::MIC => {
-                let (k, on) = if tag == act::CAMERA { (Kind::Camera, c.camera) } else { (Kind::Mic, c.mic) };
-                with_vm(
-                    if on { "Turning the bridge off" } else { "Turning the bridge on" },
-                    Box::new(move |o, c| {
-                        app::set_bridge(o, c, k, !on)?;
-                        Ok(if on { "Bridge off.".into() } else { "Bridge on. macOS asks once for camera/microphone permission for Gnomac.".into() })
                     }),
                 )
             }
@@ -241,7 +248,7 @@ impl Controller {
 
     fn choose_desktop(&self) {
         let i = self.ivars().borrow().desktop.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
-        let Some(d) = usize::try_from(i).ok().and_then(|i| provision::DESKTOPS.get(i)).copied() else { return };
+        let Some(d) = usize::try_from(i).ok().and_then(|i| provision::FEDORA.get(i)).copied() else { return };
         let Some(c) = save(|c| c.set_desktop(d)) else { return };
         shared(|s| {
             s.status = None;
@@ -454,7 +461,7 @@ impl View {
             act::INSTALL => act && self.plan() != (vec![], vec![]) && (self.before_setup() || st.installed()),
             act::UNDO => self.idle(),
             k if k >= act::EXTRA => self.c.desktop.on_fedora() && self.idle() && (self.before_setup() || act && self.st.installed()),
-            act::CAMERA | act::MIC | act::PASSKEY => act && st.running() && st.installed(),
+            act::PASSKEY => act && st.running() && st.installed(),
             _ => act && st.machine.is_some(),
         }
     }
@@ -462,8 +469,6 @@ impl View {
     fn on(&self, k: isize) -> bool {
         match k {
             act::LOGIN => self.st.login_item,
-            act::CAMERA => self.c.camera,
-            act::MIC => self.c.mic,
             act::PASSKEY => self.c.passkey,
             k if k >= act::PREF => app::PREFS.get((k - act::PREF) as usize).is_some_and(|p| self.c.get(p.key)),
             _ => false,
@@ -504,9 +509,7 @@ impl View {
             lbl::KEYBOARD => text::keyboard_text(st.mac_layout.as_deref(), c.keyboard_match),
             lbl::DARK if c.desktop == provision::Desktop::Omarchy => "Omarchy has themes instead: Appearance, in its menu.".into(),
             lbl::DARK => "The desktop and its apps use the dark style.".into(),
-            lbl::CAMERA => text::bridge_text(Kind::Camera, c.camera, crate::bridge::last_state(Kind::Camera)),
-            lbl::MIC => text::bridge_text(Kind::Mic, c.mic, crate::bridge::last_state(Kind::Mic)),
-            lbl::PASSKEY => text::bridge_text(Kind::Passkey, c.passkey, crate::bridge::last_state(Kind::Passkey)),
+            lbl::PASSKEY => text::passkey_text(c.passkey, crate::bridge::state()).into(),
             lbl::MACHINE => text::machine_text(st, c.machine()),
             lbl::SNAPSHOTS => text::snapshots_text(st),
             lbl::SETUP => text::setup_text(st),
@@ -575,7 +578,7 @@ impl Ui {
             sw.setState(state(v.on(*k)));
             sw.setEnabled(match *k {
                 act::LOGIN => true,
-                act::CAMERA | act::MIC | act::PASSKEY => v.enabled(*k),
+                act::PASSKEY => v.enabled(*k),
                 k if k == pref("launch_on_open") || k == pref("update_check") => true,
                 k if k == pref("dark") && v.c.desktop == provision::Desktop::Omarchy => false,
                 _ => v.idle() && v.ready(),
@@ -605,7 +608,7 @@ impl Ui {
             it.setState(state(v.on(*k)));
         }
         if let Some(p) = &self.desktop {
-            p.selectItemAtIndex(v.c.desktop as isize);
+            p.selectItemAtIndex(provision::FEDORA.iter().position(|d| *d == v.c.desktop).map_or(-1, |i| i as isize)); // -1: none of them
             p.setEnabled(v.idle());
         }
         if let Some(p) = &self.snapshots {
@@ -629,6 +632,10 @@ fn save(change: impl FnOnce(&mut Config)) -> Option<Config> {
 }
 
 fn toggle_pref(p: &'static app::Pref, running: bool) {
+    if matches!(p.key, "camera" | "mic") {
+        let on = !Config::load().get(p.key);
+        return work("Switching", move || app::set_media(&vm::require()?, p.key, on).map(|_| String::new()));
+    }
     let Some(c) = save(|c| *(p.field)(c) ^= true) else { return };
     if p.in_guest && running {
         work("Applying", move || app::apply_prefs(&vm::require()?, &c, p.key).map(|_| String::new()));

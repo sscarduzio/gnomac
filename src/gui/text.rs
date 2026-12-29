@@ -1,7 +1,7 @@
 //! What the window says: plain functions of the status and settings.
 use super::actions::upper;
 use super::*;
-use crate::bridge::{LAN_DENIED, State};
+use crate::bridge::State;
 use crate::provision::Desktop;
 
 /// The first line of an error, short enough for a label.
@@ -32,7 +32,6 @@ pub fn status_text(st: &Status, d: Desktop) -> String {
         None => format!("{name} is open"),
         Some(r) if r.other.is_some() => provision::other_desktop(&st.about, r.other.unwrap(), d),
         Some(r) if !r.installed => "Setup incomplete: click to finish it".into(),
-        Some(r) if r.viewer_stale => format!("Fedora updated {name}'s window system: click to rebuild the viewer"),
         Some(r) if !r.complete() => format!("{name} is open. Some setup steps are out of date: Repair, in Machine, runs them"),
         Some(_) => format!("{name} is open"),
     }
@@ -42,7 +41,9 @@ pub fn status_text(st: &Status, d: Desktop) -> String {
 pub fn detail_text(st: &Status, d: Desktop, update: Option<&str>) -> String {
     let name = d.name();
     let mut parts = match &st.machine {
-        None => vec![format!("{name} on {}", d.system())],
+        None => {
+            vec![format!("{name} on {}", d.system()), "Machines from Gnomac 0.3 and older stay in OrbStack, untouched: this version sets up a new one".into()]
+        }
         Some(m) => {
             let version = st.setup.as_ref().and_then(|r| r.desktop_version.as_ref()).map(|v| format!("{name} {v}"));
             version.into_iter().chain([m.system(), format!("machine '{}'", m.name)]).collect()
@@ -58,9 +59,7 @@ pub fn detail_text(st: &Status, d: Desktop, update: Option<&str>) -> String {
 /// (what the big button does, its symbol)
 pub fn launch_button(st: &Status) -> (&'static str, &'static str) {
     match &st.vm {
-        Some(Ok(_)) if !st.unknown() && (st.machine.is_none() || st.setup.as_ref().is_some_and(|r| !r.installed || r.viewer_stale)) => {
-            ("Set Up", "arrow.down.circle.fill")
-        }
+        Some(Ok(_)) if !st.unknown() && (st.machine.is_none() || st.setup.as_ref().is_some_and(|r| !r.installed)) => ("Set Up", "arrow.down.circle.fill"),
         Some(Ok(_)) if st.running() => ("Show", "macwindow"),
         _ => ("Launch", "play.fill"),
     }
@@ -165,36 +164,22 @@ pub fn version_text(update: Option<&str>, checking: bool) -> String {
     }
 }
 
-/// The camera's, microphone's or passkeys' row: what it is, or what is wrong with it.
-pub fn bridge_text(kind: Kind, on: bool, state: State) -> String {
-    if kind == Kind::Passkey {
-        return match state {
-            _ if !on => "Sign in to websites in Linux Chrome with a passkey on your phone: scan Chrome's QR code. Uses the Mac's Bluetooth.",
-            State::Off => "On: starts with the desktop.",
-            State::Connecting => "On: waiting for the machine. If macOS asks whether Gnomac may use Bluetooth, allow it.",
-            State::Ready => "On. The Mac listens for your phone only while Chrome shows a passkey QR code.",
-            State::InUse => "Listening for your phone.",
-            State::Denied => "macOS doesn't let Gnomac use Bluetooth. Allow it in System Settings → Privacy & Security → Bluetooth.",
-            State::NoDevice => "The Mac's Bluetooth is off: turn it on to use a phone.",
-            State::Refused => "The machine's helper refuses the connection: use Repair in Machine.",
-            State::NoLan => LAN_DENIED,
-        }
-        .into();
-    }
-    let (name, pane) = if kind == Kind::Camera { ("camera", "Camera") } else { ("microphone", "Microphone") };
+/// The camera's and the microphone's rows. The switch is ours, the engine's to keep; macOS has its own on top.
+pub const MEDIA: [&str; 2] = [
+    "While on, Linux programs find \"Mac Camera\", and it films only while one of them uses it. macOS asks once for permission.",
+    "While on, Linux programs can record, and the Mac listens only while one of them does. Off, they hear silence. macOS asks once for permission.",
+];
+
+/// The passkeys' row: what it is, or what is wrong with it.
+pub fn passkey_text(on: bool, state: State) -> &'static str {
     match state {
-        _ if !on && kind == Kind::Camera => "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.".into(),
-        _ if !on => "Appears in Linux as \"Mac Microphone\" while on. macOS asks once for permission.".into(),
-        State::Off => "On: connects when the machine runs.".into(),
-        State::Connecting => "On: connecting to the machine…".into(),
-        State::Ready => format!("On. The Mac's {name} runs only while a Linux app uses it."),
-        State::InUse => "In use by a Linux app.".into(),
-        State::Denied => {
-            format!("macOS doesn't let Gnomac use the {name}. Allow it in System Settings → Privacy & Security → {pane}, then turn this off and on.")
-        }
-        State::NoDevice => format!("No {name} found on this Mac. Connect one, then turn this off and on."),
-        State::Refused => "The machine's helper refuses the connection: use Repair in Machine.".into(),
-        State::NoLan => LAN_DENIED.into(),
+        _ if !on => "Sign in to websites in Linux Chrome with a passkey on your phone: scan Chrome's QR code. Uses the Mac's Bluetooth.",
+        State::Off => "On: starts with the desktop.",
+        State::Connecting => "On: waiting for Linux. If macOS asks whether Gnomac may use Bluetooth, allow it.",
+        State::Ready => "On. The Mac listens for your phone only while Chrome shows a passkey QR code.",
+        State::InUse => "Listening for your phone.",
+        State::Denied => "macOS doesn't let Gnomac use Bluetooth. Allow it in System Settings → Privacy & Security → Bluetooth.",
+        State::NoBluetooth => "The Mac's Bluetooth is off: turn it on to use a phone.",
     }
 }
 
@@ -240,24 +225,20 @@ mod tests {
     #[test]
     fn each_state_has_its_words() {
         assert!(look(&ready()).0.starts_with("Not set up yet") && look(&ready()).1 == "Set Up");
+        assert!(
+            detail_text(&ready(), Desktop::Gnome, None).contains("stay in OrbStack")
+                && !detail_text(&with("stopped", None), Desktop::Gnome, None).contains("OrbStack")
+        );
         assert_eq!(snapshots_text(&Status { snapshots: Some(vec![]), ..with("running", None) }), "Copies of Linux to go back to, made in a moment. None yet.");
         assert_eq!(look(&with("stopped", None)), ("Ready to launch".into(), "Launch"));
         assert!(look(&with("running", rec(false, 1))).0.starts_with("Setup incomplete") && look(&with("running", rec(false, 1))).1 == "Set Up");
         assert_eq!(look(&with("running", rec(true, 3))), ("GNOME is open".into(), "Show"));
         assert!(look(&with("running", rec(true, 2))).0.contains("out of date") && look(&with("running", rec(true, 2))).1 == "Show");
-        let stale = with("running", Some(Recorded { viewer_stale: true, ..rec(true, 3).unwrap() }));
-        assert!(look(&stale).0.contains("rebuild") && look(&stale).1 == "Set Up");
         let other = with("running", Some(Recorded { other: Some(Desktop::Kde), ..rec(false, 0).unwrap() }));
         assert!(look(&other).0.contains("is set up for KDE Plasma"));
         let locked = Status { locked: true, ..with("running", None) };
         assert!(look(&locked).0.starts_with("Another Gnomac"));
         assert_eq!(look(&Status { vm: Some(Err("no engine".into())), ..Default::default() }), ("No engine".into(), "Launch"));
-        assert!(bridge_text(Kind::Camera, true, State::Denied).contains("Privacy & Security → Camera"));
-        assert!(bridge_text(Kind::Passkey, true, State::NoDevice).contains("Bluetooth is off"));
-        assert!(!bridge_text(Kind::Mic, false, State::Denied).contains("macOS doesn't"));
-        // kept off the local network: every row names the setting, none sends to Repair
-        for t in [bridge_text(Kind::Camera, true, State::NoLan), bridge_text(Kind::Passkey, true, State::NoLan)] {
-            assert!(t.contains("Privacy & Security → Local Network") && !t.contains("Repair"), "{t}");
-        }
+        assert!(passkey_text(true, State::NoBluetooth).contains("Bluetooth is off") && !passkey_text(false, State::Denied).contains("doesn't"));
     }
 }

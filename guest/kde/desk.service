@@ -11,7 +11,6 @@ TTYPath=/dev/tty1
 StandardInput=tty
 StandardOutput=journal
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=KDE
-ExecStartPre=-/usr/bin/python3 /opt/gnomac/chrome-camera.py
 # Klipper would put last session's copy back at start, over what the Mac's clipboard has by then (told to forget it by its own setting, it empties
 # the clipboard a few seconds after the start, whoever filled it)
 ExecStartPre=-/usr/bin/rm -rf /home/@USER@/.local/share/klipper

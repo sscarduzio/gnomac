@@ -1,0 +1,10 @@
+[Unit]
+Description=Gnomac shared clipboard: port 5603 <-> GNOME's clipboard (the engine comes in through ssh)
+[Service]
+# its wl-copy and wl-paste are ours (clip.py): GNOME lets no program watch the clipboard
+Environment=PATH=/opt/gnomac/gnome:/usr/bin
+ExecStart=/usr/bin/python3 /opt/gnomac/clip-sink.py 5603
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=default.target

@@ -135,7 +135,7 @@ is part of the app, and makes the machine's disk from it. The disk can grow to 1
 **Machines from Gnomac 0.3 and older are in OrbStack.** This version doesn't open, change or delete them: it sets up a new one. OrbStack isn't needed any more.
 
 ### Omarchy
-**Desktop** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac can't install the Linux it needs (Arch) yet, and says so.
+[Omarchy](https://omarchy.org) is an experiment that can't be chosen yet: Gnomac can't install the Linux it needs (Arch).
 
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:
@@ -185,7 +185,7 @@ Releases: push a `v*` tag matching `Cargo.toml`; the workflow builds, (optionall
 the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md).
 
 ## Known limits
-- H.264 video in Firefox is decoded by the processor for now; VP9 by the Mac's video chip.
+- Fedora's Chromium decodes video on the processor; Firefox and Google Chrome use the Mac's video chip (VP9, H.264).
 - Ports under 1024, and those of containers started as root, don't appear on the Mac's `localhost` (use `podman` without `sudo`).
 - No IPv6 to the outside.
 - Linux sees only `~/Gnomac`, no other folder of the Mac.

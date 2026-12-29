@@ -12,7 +12,6 @@ layout() {
   local s; for s in "$XDG_RUNTIME_DIR"/hypr/*/.socket.sock; do
     [ ! -S "$s" ] || { s=${s%/.socket.sock}; HYPRLAND_INSTANCE_SIGNATURE=${s##*/} timeout 5 hyprctl reload >/dev/null 2>&1; }
   done
-  systemctl --user try-restart mac-keys 2>/dev/null  # its keyboard has the layout from when Gnomac connected
   return 0
 }
 [ -z "$P_XKB" ] || pref keyboard_match "$P_XKB" layout

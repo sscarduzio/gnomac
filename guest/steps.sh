@@ -6,13 +6,15 @@
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac
-# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps our output open (hang)
+# gsettings would activate gvfs, whose FUSE daemon keeps our output open (hang)
 export GIO_USE_VFS=local
-DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
+DESKTOP_PKGS="gnome-shell gnome-session-wayland-session gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
+  loupe papers showtime xdg-utils
   xdg-desktop-portal-gnome adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
-  gnome-settings-daemon wl-clipboard"
+  gnome-settings-daemon"
+# loupe, papers and showtime: images, PDFs and video, which the browser would open else.
 # KDE Plasma machines (gnomac setup --desktop kde): Plasma 6, the tools Gnomac drives it with (kwriteconfig6,
 # qdbus), viewers for images, PDFs, video and archives (without them the browser opens everything), and what hold.cpp builds with.
 KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsettings plasma-discover plasma-discover-flatpak
@@ -38,9 +40,7 @@ NOTO_SANS="adlam-vf avestan balinese-vf bamum-vf bassa-vah-vf batak bhaiksuki br
   tai-tham-vf tai-viet takri tamil-supplement tifinagh tirhuta ugaritic vai wancho warang-citi"
 NOTO_OTHER="music naskh-arabic-vf serif-ahom serif-khojki-vf serif-np-hmong-vf serif-tibetan-vf serif-yezidi-vf"
 noto_pkgs() { printf 'google-noto-sans-%s-fonts ' $NOTO_SANS; printf 'google-noto-%s-fonts ' $NOTO_OTHER; }
-BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
-  pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel wayland-devel wayland-protocols-devel"
-gs() { dbus-run-session gsettings "$@"; }
+gs() { gsettings "$@"; }
 same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots
 userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
@@ -68,9 +68,6 @@ apply_fonts() {
   # fontconfig keeps what it read from a font, whatever the rules say since: read them again
   sudo -n fc-cache -f; fc-cache -f
 }
-
-check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
-apply_buildtools() { dnf_install $BUILD_PKGS; }
 
 # assets: written by the app itself (it knows the hash); nothing to do here
 
@@ -110,6 +107,11 @@ apply_video() {
   local t; t=$(mktemp -d)
   cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden -o "$t/v.so" $D/gnomac_drv_video.c
   sudo -n install -D -m 755 "$t/v.so" $VIDEO; rm -r "$t"
+  # Fedora's own libavcodec has no H.264 for the chip. RPM Fusion's goes beside it, and Firefox and every other program take that one.
+  # It comes from their servers to this machine, never with Gnomac: H.264 is patented in places
+  rpm -q libavcodec-freeworld >/dev/null || {
+    dnf_install "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" && dnf_install libavcodec-freeworld
+  } || echo "RPM Fusion can't be reached: Firefox decodes H.264 video in software, VP9 on the Mac's video chip"
   echo 'pref("gfx.webrender.all", true);' | sudo -n tee $FFPREF >/dev/null  # paint on the GPU, which Firefox does not know
 }
 
@@ -123,20 +125,6 @@ apply_camera() {
   echo 'pref("media.webrtc.camera.allow-pipewire", false);' | sudo -n tee $CAMPREF >/dev/null
   sudo -n install -m 644 $D/camera.service $CAMERA; sudo -n systemctl daemon-reload
   sudo -n systemctl enable -q mac-camera; sudo -n systemctl restart mac-camera || echo "no camera from the Mac now: Linux tries again at its next start"
-}
-
-check_viewer() {
-  [ -x $D/mdk/mutter-devkit ] && [ "$(cat $D/mdk/mutter-devkit.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]
-}
-apply_viewer() { sudo -n bash $D/mdk/build.sh; }
-
-# The Mac's camera and microphone as PipeWire devices
-check_media() { [ -x $D/mac-media ] && [ $D/mac-media -nt $D/mac-media.c ]; }
-apply_media() {
-  # shellcheck disable=SC2046
-  sudo -n cc -O2 -Wall $D/mac-media.c -o $D/mac-media.new $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0) -lm
-  sudo -n mv $D/mac-media.new $D/mac-media
-  userbus; for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
 }
 
 # Trust the Mac user (the Mac is the security boundary): no polkit prompts, and a login keyring with an empty
@@ -200,43 +188,30 @@ apply_flatpak() {
   busctl --user call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
 }
 
-EXT=gnomac@gnomac
 APPS=~/.local/share/applications
+EXT=/usr/share/gnome-shell/extensions/gnomac@gnomac
 check_gnome() {
-  [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
-  cmp -s $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
+  [ "$(readlink $EXT)" = $D/gnome-ext/gnomac@gnomac ] &&
+  same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   [ -f ~/.local/share/gnome-shell/lock-warning-shown ] &&
-  ! systemctl is-enabled -q gdm 2>/dev/null &&
-  [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
-  grep -q "'$EXT'" <<<"$(gs get org.gnome.shell enabled-extensions)" &&
+  [ "$(systemctl is-enabled gdm 2>/dev/null)" != enabled ] && [ "$(systemctl --global is-enabled oo7-daemon 2>/dev/null)" = masked ] &&
+  grep -q "'gnomac@gnomac'" <<<"$(gs get org.gnome.shell enabled-extensions)" &&
   sudo -n cmp -s $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac &&
   sudo -n cmp -s $D/dconf/00-gnomac.locks /etc/dconf/db/local.d/locks/00-gnomac &&
   grep -qx system-db:local /etc/dconf/profile/user &&
   [ "$(gs get org.gnome.desktop.screensaver lock-enabled)" = false ] &&
-  [ "$(gs get org.gnome.desktop.session idle-delay)" = "uint32 0" ] &&
-  [ "$(gs get org.gnome.settings-daemon.plugins.power idle-dim)" = false ] &&
   [ "$(gs writable org.gnome.desktop.screensaver lock-enabled)" = false ]
 }
 apply_gnome() {
-  mkdir -p ~/.local/share/gnome-shell/extensions
-  rm -f ~/.local/share/gnome-shell/extensions/libgl-unleak@gnomac  # merged into gnomac@gnomac
-  ln -sfn $D/gnome-ext/$EXT ~/.local/share/gnome-shell/extensions/$EXT
+  sudo -n mkdir -p ${EXT%/*}; sudo -n ln -sfn $D/gnome-ext/gnomac@gnomac $EXT
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
-  # gdm comes with gnome-shell but GNOME runs as gnomac-session, not through a display manager. While gdm runs, the
-  # Shell sets up its lock screen (unlocking needs gdm's greeter) and deletes lock-warning-shown on every start.
+  # gdm comes with gnome-shell, but the desktop starts by itself (desk.service): there is one user, without a password
   sudo -n systemctl mask --now gdm >/dev/null 2>&1
+  # Fedora's new keeper of passwords encrypts the login keyring that has no password (trust step), and asks for one from the second
+  # start on. gnome-keyring, which D-Bus starts in its place, leaves it open
+  userbus; sudo -n systemctl --global mask -q oo7-daemon; systemctl --user daemon-reload; systemctl --user stop oo7-daemon
   # The Shell says "Screen Lock disabled" once unless this exists; the lock is off on purpose
-  touch ~/.local/share/gnome-shell/lock-warning-shown
-  python3 - "$(gs get org.gnome.shell enabled-extensions)" "$EXT" > /tmp/og-ext <<'PY'
-import ast, sys
-cur = sys.argv[1].replace('@as ', '')
-l = [e for e in (ast.literal_eval(cur) if cur.strip() else []) if e != 'libgl-unleak@gnomac']
-print(repr(l + [sys.argv[2]] if sys.argv[2] not in l else l))
-PY
-  # Cmd never reaches Linux (OrbStack swallows it); a lone tap of Option opens the overview instead.
-  dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"\$(cat /tmp/og-ext)\" &&
-    gsettings set org.gnome.mutter overlay-key Alt_L"
-  rm -f /tmp/og-ext
+  mkdir -p ~/.local/share/gnome-shell; touch ~/.local/share/gnome-shell/lock-warning-shown
   # The Mac is the security boundary and locks and sleeps itself: GNOME's lock screen would ask for a Linux
   # password the user doesn't have, and there is one user. System defaults with locks, so nothing turns them back on.
   sudo -n install -D -m 644 $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac
@@ -293,13 +268,12 @@ apply_files() {
 
 UNITS=~/.config/systemd/user
 # The session, shared by both desktops. $1: the desktop's session unit; the rest: units of the bridges that always
-# listen (they idle until Gnomac connects with the bridge token, see sinkauth.py). Camera and mic are the user's choice.
+# listen (they idle until the engine connects with the bridge token, see sinkauth.py).
 PASSKEY_BUS=/etc/dbus-1/system.d/gnomac-passkey.conf
 passkey_bus() { sed "s/@USER@/$(id -un)/" $D/passkey-bus.conf; }
 same_session() {
   same "$1" $UNITS/gnomac-session.service && shift &&
   for u in "$@"; do same "$u" $UNITS/"${u##*/}" && systemctl --user is-enabled -q "${u##*/}" || return 1; done &&
-  same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
   same $D/units/mac-passkey.service $UNITS/mac-passkey.service && passkey_bus | cmp -s - $PASSKEY_BUS &&
   [ -s ~/.config/gnomac/session.env ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
@@ -308,15 +282,14 @@ same_session() {
 install_session() {
   mkdir -p $UNITS
   install -m 644 "$1" $UNITS/gnomac-session.service; shift
-  install -m 644 "$@" $D/units/mac-camera.service $D/units/mac-mic.service $D/units/mac-passkey.service $UNITS/
+  install -m 644 "$@" $D/units/mac-passkey.service $UNITS/
   passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
   sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
   session_env
   systemctl --user daemon-reload
   systemctl --user enable gnomac-session.service "${@##*/}"
-  systemctl --user restart "${@##*/}"
-  # Camera/mic/passkey bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
-  for u in mac-camera mac-mic mac-passkey; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
+  [ $# = 0 ] || systemctl --user restart "${@##*/}"
+  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
@@ -329,10 +302,36 @@ session_env() {
     | grep -v "['\"\\\\]" | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env.tmp &&
     mv ~/.config/gnomac/session.env.tmp ~/.config/gnomac/session.env
 }
-check_session() { same_session $D/units/gnomac-session.service $D/units/mac-keys.service; }
-apply_session() { userbus; install_session $D/units/gnomac-session.service $D/units/mac-keys.service; }
+DESK=/etc/systemd/system/desk.service
+QUIT=/usr/local/bin/gnomac-quit
+GNOME_UNITS="$D/gnome/mac-clip.service $D/units/gnomac-off.service $D/units/mac-passkey.service"
+KDE_UNITS="$D/kde/mac-clip.service $D/units/gnomac-off.service $D/units/mac-passkey.service"
+desk() { sed "s/@USER@/$(id -un)/" "$1"; }
+same_units() {
+  local u; for u in "$@"; do same "$u" $UNITS/"${u##*/}" || return 1; done
+  passkey_bus | cmp -s - $PASSKEY_BUS
+}
+install_units() {
+  mkdir -p $UNITS
+  install -m 644 "$@" $UNITS/
+  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
+  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
+  systemctl --user daemon-reload
+  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
+}
+check_session() {
+  same_units $GNOME_UNITS && systemctl --user is-enabled -q mac-clip && desk $D/gnome/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/gnome/quit.sh ] &&
+  [ -L $D/gnome/wl-copy ] && [ -L $D/gnome/wl-paste ]
+}
+apply_session() {
+  userbus; install_units $GNOME_UNITS
+  sudo -n ln -sfn clip.py $D/gnome/wl-copy; sudo -n ln -sfn clip.py $D/gnome/wl-paste
+  systemctl --user enable -q mac-clip; systemctl --user restart mac-clip
+  sudo -n ln -sfn $D/gnome/quit.sh $QUIT
+  desk $D/gnome/desk.service | sudo -n tee $DESK >/dev/null; sudo -n systemctl daemon-reload
+}
 
-# ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, buildtools, viewer, gnome, session) ----------
+# ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, gnome, session) ----------
 check_kdedesktop() { rpm -q $KDE_PKGS >/dev/null; }
 apply_kdedesktop() { dnf_install $KDE_PKGS; }
 
@@ -349,6 +348,7 @@ apply_kdehold() {
 
 PLACES=~/.local/share/user-places.xbel
 check_kde() {
+  same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc && sudo -n cmp -s $D/kde/kwinrc /etc/xdg/kwinrc &&
   [ "$(kreadconfig6 --file kded5rc --group Module-kded_plasma_welcome --key autoload)" = false ] &&
   [ "$(kreadconfig6 --file kwalletrc --group Wallet --key Enabled)" = false ] &&
@@ -356,6 +356,7 @@ check_kde() {
   grep -qF "file://$GNOMAC_SHARED\"" $PLACES 2>/dev/null
 }
 apply_kde() {
+  install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
   # The Mac locks and sleeps itself: no Plasma lock screen (it would ask for a Linux password), no dimming,
   # blanking or suspend. System files with [$i]: nothing in the session turns them back on.
   sudo -n install -m 644 $D/kde/kscreenlockerrc $D/kde/powerdevilrc /etc/xdg/
@@ -387,23 +388,6 @@ PY
 
 KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
 STOP_DROPIN=$UNITS/plasma-.service.d/gnomac.conf
-PORTAL_DROPIN=$UNITS/xdg-desktop-portal.service.d/gnomac.conf
-DESK=/etc/systemd/system/desk.service
-QUIT=/usr/local/bin/gnomac-quit
-KDE_UNITS="$D/kde/mac-clip.service $D/kde/gnomac-off.service $D/units/mac-passkey.service"
-desk() { sed "s/@USER@/$(id -un)/" "$1"; }
-same_units() {
-  local u; for u in "$@"; do same "$u" $UNITS/"${u##*/}" || return 1; done
-  passkey_bus | cmp -s - $PASSKEY_BUS
-}
-install_units() {
-  mkdir -p $UNITS
-  install -m 644 "$@" $UNITS/
-  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
-  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
-  systemctl --user daemon-reload
-  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
-}
 check_kdesession() {
   same_units $KDE_UNITS && systemctl --user is-enabled -q mac-clip && desk $D/kde/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/kde/quit.sh ] &&
   same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN
@@ -468,39 +452,28 @@ apply_oma() {
 }
 
 OMA_DROPIN=$UNITS/omarchy-hyprland.service.d/gnomac.conf
-OMA_BRIDGES="$D/units/mac-keys.service $D/omarchy/mac-clip.service"
 check_omasession() {
-  same_session $D/omarchy/gnomac-session.service $OMA_BRIDGES && same $D/omarchy/hyprland.conf $OMA_DROPIN &&
-  same $D/omarchy/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
+  same_session $D/omarchy/gnomac-session.service $D/omarchy/mac-clip.service && same $D/omarchy/hyprland.conf $OMA_DROPIN &&
+  [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
 }
 apply_omasession() {
   userbus
   install -D -m 644 $D/omarchy/hyprland.conf $OMA_DROPIN
-  install -D -m 644 $D/omarchy/portal.conf $PORTAL_DROPIN
-  install_session $D/omarchy/gnomac-session.service $OMA_BRIDGES
+  install_session $D/omarchy/gnomac-session.service $D/omarchy/mac-clip.service
   systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
 }
 
 # Optional extras
 # has_<app>: is it still there at all? (Someone may have removed it inside Linux; the app also asks this for its status.)
 has_chrome() { rpm -q google-chrome-stable >/dev/null; }
-check_chrome() { has_chrome && grep -q WebRtcPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
+check_chrome() { has_chrome; }
 apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
   retry sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
   dnf_install google-chrome-stable
-  # Chrome's PipeWire camera (the Mac camera bridge) needs a flag, spelled exactly so: Chrome ignores a name it doesn't know
-  # (scripts/e2e-verify.sh and the canary look for it in Chrome). User override, packaged file untouched
-  mkdir -p ~/.local/share/applications
-  sed -E 's|^(Exec=/usr/bin/google-chrome-stable)|\1 --enable-features=WebRtcPipeWireCamera|' \
-    /usr/share/applications/google-chrome.desktop > ~/.local/share/applications/google-chrome.desktop
 }
-
-remove_chrome() {
-  ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable
-  rm -f ~/.local/share/applications/google-chrome.desktop
-}
+remove_chrome() { ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable; }
 
 TG=org.telegram.desktop
 has_telegram() { flatpak info --user $TG >/dev/null 2>&1; }
@@ -513,12 +486,12 @@ remove_telegram() { ! has_telegram || flatpak uninstall --user -y --noninteracti
 WA=~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop
 WAICON=~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg
 has_whatsapp() { [ -f $WA ] && has_chrome; }
-check_whatsapp() { has_whatsapp && [ -f $WAICON ] && grep -q WebRtcPipeWireCamera $WA; }
+check_whatsapp() { has_whatsapp && [ -f $WAICON ]; }
 apply_whatsapp() {
   has_chrome || { echo "WhatsApp needs Google Chrome, which is not installed"; return 1; }
   mkdir -p ${WA%/*} ${WAICON%/*}
   printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="8" y="8" width="112" height="112" rx="26" fill="#25b75a"/><path d="M64 28a36 36 0 0 0-31 54.500L28 100l18-4.700A36 36 0 1 0 64 28z" fill="#fff"/><path d="M52 47c-3 1-6 5-5 10 2 11 13 22 24 24 5 1 9-2 10-5l-1-4-9-4-4 4c-5-2-9-6-11-11l4-4-4-9z" fill="#25b75a"/></svg>' > $WAICON
-  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --enable-features=WebRtcPipeWireCamera --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
+  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
 }
 remove_whatsapp() { rm -f $WA $WAICON; }
 
