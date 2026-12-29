@@ -57,12 +57,12 @@ for t in org.nspasteboard.ConcealedType org.nspasteboard.TransientType; do
   printf hunter2 | "$T/pb" secret $t; sleep 3; is "clipboard: a copy marked $t stays on the Mac" "$W" "$(gsum "$TXT")"
 done
 arrives after "and the next ordinary copy crosses again"
-if [ $GNOMAC_DESKTOP = gnome ]; then skip 1 "clipboard: a copy marked secret in Linux (our wl-copy for GNOME cannot mark one)"; else
+if [ $GNOMAC_DESKTOP = gnome ]; then skip 2 "clipboard: a copy marked secret in Linux (our wl-copy for GNOME cannot mark one)"; else
 C=$("$T/pb" count)
 guest "printf secret2 | wl-copy --sensitive >/dev/null 2>&1"; sleep 3
 is "clipboard: a copy marked secret in Linux stays in Linux" "$C" "$("$T/pb" count)"
-fi
 arrives after "the same text copied on the Mac again replaces that secret"
+fi
 W=$(printf 'from Linux' | sum); printf 'from Linux' | gcopy "$TXT"; is "clipboard: Linux -> Mac still works" "$W" "$(until_is "$W" msum text)"
 printf hunter2 | "$T/pb" secret org.nspasteboard.ConcealedType; sleep 1; printf 'from Linux' | gcopy "$TXT"
 is "clipboard: the same text copied in Linux again replaces the Mac's secret" "$W" "$(until_is "$W" msum text)"

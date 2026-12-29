@@ -42,7 +42,8 @@ linux_copies(True, A); assert frames(mac) == [A]
 board.put(*B); board.report(); assert frames(mac) == [], 'no echo of what came from the Mac'
 linux_copies(True, None); assert frames(mac) == [], 'a secret stays'
 linux_copies(True, B); assert frames(mac) == [B], 'copied again after a secret: the Mac may hold another one by now'
-board.put(*A); board.report(); linux_copies(True, A); assert frames(mac) == [A], 'our own write is ignored once, a later copy of it is not'
+board.put(*A); board.report(); board.report(); assert frames(mac) == [], 'reported twice: still ours'
+time.sleep(1.1); linux_copies(True, A); board.report(); assert frames(mac) == [A], 'a later copy of it is news, once'
 time.sleep(1.1); board.detach(ours); mac, ours = connect()
 assert frames(mac) == [(b'a', b'1')], 'how old the clipboard is, not its contents'
 linux_copies(False, None); board.detach(ours); mac, ours = connect(); assert frames(mac) == [(b'a', b'')], 'emptied'

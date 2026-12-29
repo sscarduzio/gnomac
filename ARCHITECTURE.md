@@ -118,8 +118,8 @@ Camera, microphone, sound and clipboard are the engine's, passkeys the app's.
 
 - **Camera:** a USB webcam for Linux (`guest/camera.py`), filming on the Mac only while a program in Linux uses it.
 - **Microphone and sound:** the virtual machine's sound card. The Mac records only while a program in Linux does.
-- **Clipboard** (`guest/clip-sink.py`): copies are told apart by the pasteboard's change count and by Linux's own notice, never by their
-  contents, so the same text copied again after a password is sent again and the password doesn't stay on the other side. The Mac's clipboard is read only
+- **Clipboard** (`guest/clip-sink.py`): copies are told apart by the pasteboard's change count and by Linux's own notice, not by their
+  contents (but for the second after one crossed, when Linux may report it twice), so the same text copied again after a password is sent again and the password doesn't stay on the other side. The Mac's clipboard is read only
   while Linux's window is in front. Copies marked secret, and those over 10 MB, are not sent. `scripts/test_clip_sink.py` checks Linux's side in CI. Its port is reached through ssh, so nothing
   listens on the Mac, and each connection first proves itself with a token (`guest/sinkauth.py`, `scripts/test_sinkauth.py`).
 - **Passkeys** (`src/bridge.rs`, `guest/passkey-sink.py`): stands in for Linux's Bluetooth. The two halves talk over an ssh command's stdin and stdout, so no port is open on either side.

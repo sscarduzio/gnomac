@@ -39,23 +39,29 @@ class Clipboard:
         self.lock = threading.RLock()
         self.env = None      # set while Plasma runs
         self.conn = None     # the Mac
-        self.echo = None     # what we just put there: its change report is not news. Forgotten after one report, so a
-        self.changed = None  # later copy of the same thing counts (the Mac may hold a password by then)
+        self.last = None, 0  # what just crossed, either way, and until when a report of it is not news: two copies within a moment
+                             # are reported twice, with the newer one's contents, and the Mac may have copied something else
+                             # since. No longer, so a later copy of the same thing counts (the Mac may hold a password by then)
+        self.changed = None
 
     def start(self, env):
         """Plasma is up. What it holds now is about to be reported too, and isn't news either."""
         with self.lock:
             self.env = env
             some, clip = current(env)
-            self.echo, self.changed = clip and digest(clip), time.monotonic() if some else None
+            self.crossed(clip, 5)
+            self.changed = time.monotonic() if some else None
+
+    def crossed(self, clip, seconds=1):
+        self.last = clip and digest(clip), time.monotonic() + seconds
 
     def report(self):
         """Something was copied, or the clipboard was emptied."""
         with self.lock:
             some, clip = current(self.env)
-            echo, self.echo = self.echo, None
-            if clip and digest(clip) == echo:
+            if clip and digest(clip) == self.last[0] and time.monotonic() < self.last[1]:
                 return
+            self.crossed(clip)
             self.changed = time.monotonic() if some else None
             if clip and self.conn:
                 self.send(*clip)
@@ -68,8 +74,10 @@ class Clipboard:
 
     def put(self, kind, data):
         with self.lock:
-            self.echo, self.changed = digest((kind, data)), time.monotonic()
+            self.crossed((kind, data))
+            self.changed = time.monotonic()
             copy(self.env, kind, data)
+            self.crossed((kind, data))
 
     def attach(self, conn):
         with self.lock:

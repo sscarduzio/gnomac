@@ -70,8 +70,8 @@ t "$BIN" stop; ok "stopped again" within 30 in_state stopped; t "$BIN" open; ok 
 echo "== 8. the other desktop's setup is refused"
 O=$(GNOMAC_DESKTOP=$([ "$GNOMAC_DESKTOP" = kde ] && echo gnome || echo kde) "$BIN" setup 2>&1); ok "setup refuses this machine for the other desktop" grep -q 'needs a machine of its own' <<<"$O"
 if [ "$GNOMAC_DESKTOP" = kde ]; then
-  echo "== 9. Restart from Plasma"; within 60 desktop_up; sleep 5; plasma logoutAndReboot
-  ok "Restart: Linux goes off (only a running Gnomac starts it again: e2e-app.sh)" within 120 in_state stopped; t "$BIN" open; within 60 desktop_up
+  echo "== 9. Restart from Plasma"; within 60 desktop_up; sleep 5; B=$(boot_id); plasma logoutAndReboot
+  ok "Restart: Linux comes back" within 120 rebooted_since "$B"; within 60 desktop_up
   echo "== 10. Log Out ends Plasma, not the machine"; sleep 8; B=$(boot_id); P=$(guest 'pgrep -xo plasmashell'); plasma logout
   new_plasma() { local p; p=$(guest 'pgrep -xo plasmashell') && [ "$p" != "$P" ]; }; ok "Log Out: a new Plasma" within 60 new_plasma; is "Log Out: the same Linux" "$B" "$(boot_id)"
   echo "== 11. Shut Down in Plasma's own dialog stops the machine"; sleep 8
