@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 06:48:27 +0100
+Subject: [PATCH] venus: import blobs that have no page for the screen's mark
+
+"do not write to a picture the screen still shows" gave every allocation one
+page more and refused to import a shm without it. The blobs that
+vkr_context_get_blob makes itself have none, and the guest's video driver
+decodes into those: the first decoded picture killed the browser's context.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/venus/vkr_device_memory.c | 13 ++++++++-----
+ 1 file changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index e715781..81ade67 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -310,7 +310,7 @@ struct vkr_shm {
+    int fd;
+    void *ptr;
+    size_t size;
+-   /* the last page of the file; see vkr_device_memory_held */
++   /* the last page of the file, NULL when it has none; see vkr_device_memory_held */
+    vkr_held *held;
+ };
+ 
+@@ -359,9 +359,10 @@ vkr_shm_create(int fd, uint64_t size, uint64_t alignment)
+    if (fd >= 0) {
+       /* the aligned size must be backed by the existing shm as well */
+       struct stat st;
+-      if (fstat(fd, &st) || st.st_size < 0 || (uint64_t)st.st_size < aligned_size + getpagesize())
++      if (fstat(fd, &st) || st.st_size < 0 || (uint64_t)st.st_size < aligned_size)
+          return NULL;
+-      held_offset = st.st_size - getpagesize();
++      /* a blob of vkr_context_get_blob's own, such as a decoded video picture, has no such page */
++      held_offset = (uint64_t)st.st_size < aligned_size + getpagesize() ? -1 : st.st_size - getpagesize();
+    }
+ 
+    struct vkr_shm *shm = calloc(1, sizeof(*shm));
+@@ -382,7 +383,8 @@ vkr_shm_create(int fd, uint64_t size, uint64_t alignment)
+       return NULL;
+    }
+ 
+-   shm->held = mmap(NULL, getpagesize(), PROT_READ, MAP_SHARED, shm->fd, held_offset);
++   if (held_offset >= 0)
++      shm->held = mmap(NULL, getpagesize(), PROT_READ, MAP_SHARED, shm->fd, held_offset);
+    if (shm->held == MAP_FAILED) {
+       munmap(shm->ptr, aligned_size);
+       close(shm->fd);
+@@ -400,7 +402,8 @@ vkr_shm_destroy(struct vkr_shm *shm)
+    if (!shm)
+       return;
+ 
+-   munmap((void *)shm->held, getpagesize());
++   if (shm->held)
++      munmap((void *)shm->held, getpagesize());
+    munmap(shm->ptr, shm->size);
+    close(shm->fd);
+    free(shm);
