@@ -6,7 +6,7 @@ int main(int c, char **v) { @autoreleasepool { NSPasteboard *b = [NSPasteboard p
     if (*v[1] == 'g') { [NSFileHandle.fileHandleWithStandardOutput writeData:[b dataForType:t] ?: NSData.data]; return 0; }
     [b clearContents]; if (c > 3) [b setString:@"" forType:@(v[3])]; [b setData:[i readDataToEndOfFile] forType:t]; } }
 M
-S=public.utf8-plain-text; bad=0; L="export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=wayland-1;"
+S=public.utf8-plain-text; bad=0; L="export XDG_RUNTIME_DIR=/run/user/1000 WAYLAND_DISPLAY=${WL-wayland-1} PATH=${CLIPBIN-/usr/bin}:/usr/bin:/bin;"
 is() { [ -s $T/a ] && cmp -s $T/a $T/b && echo "$1: ok" || { echo "$1: WRONG ($(wc -c <$T/a) and $(wc -c <$T/b) bytes)"; bad=1; }; }
 printf 'Grüße, 안녕 🎄 %s\nline 2' $RANDOM > $T/a; vm/pb s $S < $T/a; sleep 1.5; ./ssh.sh "$L wl-paste -n" > $T/b; is "text to Linux"
 printf 'Olé 日本 %s' $RANDOM > $T/a; ./ssh.sh "$L wl-copy >/dev/null 2>&1" < $T/a; sleep 1; vm/pb g $S > $T/b; is "text to the Mac"

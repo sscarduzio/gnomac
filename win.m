@@ -8,6 +8,7 @@
 #import <IOSurface/IOSurface.h>
 #import <QuartzCore/QuartzCore.h>
 #include <libkrun.h>
+#include <objc/runtime.h>
 #include <sys/mman.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -51,13 +52,17 @@ static void put(id<MTLTexture> t) { // the newest picture wins; one waits at mos
     } });
 }
 // Linux's memory itself is what the window server shows. REDRAW=1 draws it into a picture of ours first, to compare.
-static CALayer *direct; static NSMutableDictionary<NSNumber *, id> *surfaces; static id on_surface; static _Atomic int same, busy; static _Atomic bool had; // had: there was a desktop
+static CALayer *direct; static __unsafe_unretained id shown_now; static NSMutableDictionary<NSNumber *, id> *surfaces; static id on_surface; static _Atomic int same, busy; static _Atomic bool had; // had: there was a desktop
+// The last page of a picture's memory says "macOS still shows this"; virglrenderer waits for it (at most 40 ms) before Linux's GPU work writes to the picture
+static char held_key; static void hold_it(id surf, uint32_t yes) { id<MTLBuffer> b = objc_getAssociatedObject(surf, &held_key); if (b) atomic_store((_Atomic uint32_t *)((char *)b.contents + b.length - getpagesize()), yes); }
+static void let_go(id old, int ms) { // macOS doesn't tell, so look; now and then it never lets go of one (or only much later), so not longer than two pictures
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ if (old == shown_now) return; if (ms < 34 && IOSurfaceIsInUse((__bridge IOSurfaceRef)old)) let_go(old, ms + 3); else hold_it(old, 0); }); }
 static void show(id surf) {
     static id last; flips++;
     if (splash_up()) { IOSurfaceRef f = (__bridge IOSurfaceRef)surf; if (splash_desktop(IOSurfaceGetBaseAddress(f), IOSurfaceGetBytesPerRow(f), (int)IOSurfaceGetWidth(f), (int)IOSurfaceGetHeight(f))) { had = true; splash_lift(); } }
     if (surf == last && !direct.hidden) { same++; return; } // Linux reports a picture for every refresh, new or not
-    busy += IOSurfaceIsInUse((__bridge IOSurfaceRef)surf); last = surf; // Linux drew over a picture that macOS had not let go of
-    [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = NO; direct.contents = surf; [CATransaction commit]; [CATransaction flush]; shown++;
+    busy += IOSurfaceIsInUse((__bridge IOSurfaceRef)surf); id old = last; last = shown_now = surf; hold_it(surf, 1); // Linux drew over a picture that macOS had not let go of
+    [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = NO; direct.contents = surf; [CATransaction commit]; [CATransaction flush]; shown++; if (old) let_go(old, 3);
 }
 static KrunResult info(void *u, uint32_t i, KrunDisplayInfoWriter w, KrunError *e) {
     krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, Hz); krun_display_info_writer_dpi(w, Dpi); krun_display_info_writer_destroy(w); return 0; }
@@ -87,13 +92,20 @@ static KrunResult imp(void *u, const int fd[4], KrunDmabufInfo i, uint32_t *r, K
     // IOSurfaceAddress is a private key: a surface over memory that exists already
     if (!getenv("REDRAW") && !getenv("TEAR") && !i.planes[0].offset) surfaces[@(*r)] = CFBridgingRelease(IOSurfaceCreate((__bridge CFDictionaryRef)@{@"IOSurfaceWidth": @(i.width), @"IOSurfaceHeight": @(i.height),
         @"IOSurfaceBytesPerRow": @(i.planes[0].stride), @"IOSurfaceBytesPerElement": @4, @"IOSurfacePixelFormat": @(t.pixelFormat == MTLPixelFormatRGBA8Unorm ? 'RGBA' : 'BGRA'), @"IOSurfaceAllocSize": @(n), @"IOSurfaceAddress": @((uint64_t)p)}));
+    if (surfaces[@(*r)]) objc_setAssociatedObject(surfaces[@(*r)], &held_key, b, OBJC_ASSOCIATION_RETAIN);
     return 0; }
 static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectForKey:@(i)]; [surfaces removeObjectForKey:@(i)]; return 0; } // ponytail: macOS may show a freed picture for one refresh; keep the last one if that is ever seen
 static id<MTLTexture> on;
 static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; on_surface = surfaces[@(i)]; return 0; }
 static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { if (on_surface) show(on_surface); else put(on); return 0; }
+static NSCursor *arrow; static NSView *view_; // Linux's own pointer picture on the Mac's pointer, so it never lags. None (no picture sent yet): the Mac's arrow
+static void cur(void *u, uint32_t s, uint32_t cw, uint32_t ch, uint32_t x, uint32_t y, KrunBytes px) {
+    NSImage *m; if (px.len) { CGDataProviderRef d = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:px.data length:px.len]); CGColorSpaceRef c = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
+        CGImageRef i = CGImageCreate(cw, ch, 8, 32, cw * 4, c, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, d, NULL, false, kCGRenderingIntentDefault); m = [[NSImage alloc] initWithCGImage:i size:NSZeroSize]; CGImageRelease(i); CGColorSpaceRelease(c); CGDataProviderRelease(d); }
+    dispatch_async(dispatch_get_main_queue(), ^{ double k = view_.bounds.size.width / W; NSImage *n = m ?: [[NSImage alloc] initWithSize:NSMakeSize(1, 1)]; if (m) n.size = NSMakeSize(cw * k, ch * k);
+        arrow = [[NSCursor alloc] initWithImage:n hotSpot:NSMakePoint(MIN(x, cw) * k, MIN(y, ch) * k)]; [view_.window invalidateCursorRectsForView:view_]; }); }
 static KrunDisplayContextVtable ctx_v = KRUN_VTABLE(KrunDisplayContextVtable, .display_info = info, .configure_scanout_frame = conf, .disable_scanout = off, .alloc_frame = al, .frame_buffer = fb,
-    .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd);
+    .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd, .set_cursor = cur);
 static uint32_t one(void *u) { return 1; }
 static uint64_t feat(void *u) { return 3; }
 static KrunDisplayContext mk(void *u, KrunError *e) { return krun_vtable_handle_new(KRUN_DISPLAY_CONTEXT_TYPE_TAG, &ctx_v, NULL); }
@@ -131,6 +143,7 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 @interface View : NSView @end
 @implementation View
 - (BOOL)acceptsFirstResponder { return YES; }
+- (void)resetCursorRects { if (arrow) [self addCursorRect:self.bounds cursor:arrow]; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 static bool held[256];
 - (void)key:(NSEvent *)e down:(int)d { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (k) { held[k] = d; ev(&kbd, 1, k, d); syn(&kbd); } }
@@ -238,7 +251,7 @@ int main(int ac, char **av) { @autoreleasepool {
     CGFloat k = NSScreen.mainScreen.backingScaleFactor; Dpi = (int)(96 * k); Hz = (int)NSScreen.mainScreen.maximumFramesPerSecond ?: 60; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     w.title = @"Gnomac"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
-    View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
+    View *view = [[View alloc] initWithFrame:rc]; view_ = view; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
     view.layer = layer; view.wantsLayer = YES;
     direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; splash_menu(); splash_show("Getting ready"); if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }
     [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown, %.1f the same again; %d drawn over while on screen\n", f / 5., s / 5., atomic_exchange(&same, 0) / 5., atomic_exchange(&busy, 0));
