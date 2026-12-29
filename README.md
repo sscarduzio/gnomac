@@ -136,7 +136,9 @@ is part of the app, and makes the machine's disk from it. The disk can grow to 1
 **Machines from Gnomac 0.3 and older are in OrbStack.** This version doesn't open, change or delete them: it sets up a new one. OrbStack isn't needed any more.
 
 ### Omarchy
-[Omarchy](https://omarchy.org) is an experiment that can't be chosen yet: Gnomac can't install the Linux it needs (Arch).
+**Desktop** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
+of Omarchy's own installer, in a machine of its own. Two things differ from that installer: the disk isn't encrypted (the Mac's is, with FileVault), and there is no lock
+screen (the Mac has one). Cmd is Omarchy's Super key; as Cmd-Space is Spotlight's, Omarchy's menu also opens with Option-Space. Apps come from Omarchy's own menu, and *Update System* runs its own update.
 
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:

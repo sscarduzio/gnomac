@@ -18,6 +18,9 @@ pub fn machines_dir() -> PathBuf {
     data.unwrap_or_else(|| PathBuf::from(crate::app::mac_home()).join("Library/Application Support/Gnomac")).join("machines")
 }
 
+/// A second disk for Linux (/dev/vdc) in a machine's folder: what Omarchy is installed on, in the machine that does it (first.rs).
+pub const DISK2: &str = "second.img";
+
 /// This Mac's machines, or why there can be none. GNOMAC_ENGINE names another start.sh than the app's own, for a Gnomac
 /// that isn't in an app (tests, `cargo run`).
 pub fn require() -> Result<Vm, String> {
@@ -331,6 +334,7 @@ impl Vm {
         for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic)] {
             cmd.env(k, if on { "1" } else { "0" });
         }
+        cmd.env_remove("DISK2").envs(Some(dir.join(DISK2)).filter(|d| d.exists()).map(|d| ("DISK2", d)));
         cmd.arg(dir).stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
         let child = cmd.spawn().map_err(|e| format!("{}: {e}", self.engine.display()))?;
         // the engine becomes the window's process
@@ -342,6 +346,13 @@ impl Vm {
     pub fn pid(&self, machine: &str) -> Option<i32> {
         self.running(machine).ok().filter(|r| *r)?;
         std::fs::read_to_string(self.root.join(machine).join("pid")).ok()?.trim().parse().ok()
+    }
+
+    /// End the machine's engine at once, as a power cut would. Only for one that nobody uses (first.rs).
+    pub fn kill(&self, machine: &str) {
+        if let Some(pid) = self.pid(machine) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
     }
 
     /// One line to the machine's window: "close", "full", "say TEXT", "camera 1", "mic 0".
@@ -374,7 +385,7 @@ impl Vm {
 
     /// `full`: the window starts in full screen, which brings it to the front.
     pub fn start_in(&self, machine: &str, full: bool) -> Result<(), String> {
-        self.dir(machine)?;
+        let dir = self.dir(machine)?;
         let (tx, ended) = std::sync::mpsc::channel();
         if !self.running(machine)? {
             let mut watch = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
@@ -382,10 +393,12 @@ impl Vm {
             // Ctrl-C in the terminal where `gnomac start` ran is not for Linux
             watch.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             let (vm, name) = (self.clone(), machine.to_string());
+            let installs = dir.join(DISK2).exists();
             std::thread::spawn(move || {
-                // the tests' own program can't watch
-                let code = if cfg!(test) { vm.watch(&name, full).ok().flatten() } else { watch.status().ok().and_then(|s| s.code()) };
-                if !matches!(code, Some(0 | 11)) {
+                // the tests' own program can't watch; and the one that installs Omarchy is in no folder `watch` knows, nor does it restart
+                let code = if cfg!(test) || installs { vm.watch(&name, full).ok().flatten() } else { watch.status().ok().and_then(|s| s.code()) };
+                // the one that installs Omarchy says itself what went wrong (first.rs)
+                if !matches!(code, Some(0 | 11)) && !installs {
                     *ENDED.lock().unwrap() = Some(engine_end(code));
                 }
                 let _ = tx.send(code);
@@ -1035,7 +1048,8 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            assert!(e.contains("wrong host key"), "{e}");
+            let log = std::fs::read_to_string(dir.join("sshd.log")).unwrap();
+            assert!(e.contains("wrong host key"), "ssh: {e}\nsshd: {log}");
             assert!(vm.check("m", "true").is_err(), "not 'no'");
             std::fs::write(dir.join("known_hosts"), "").unwrap();
             assert!(vm.check("m", "true").unwrap_err().contains("wrong host key"), "an unknown key is no better");

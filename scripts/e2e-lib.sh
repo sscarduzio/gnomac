@@ -29,7 +29,7 @@ camera() { # machine
   "$BIN" set camera off; "$BIN" set mic off; "$BIN" stop; "$BIN" start || { echo "FAIL Linux starts"; return 1; }
   p=$(ps -Eww -o command= -p "$(cat "$DATA/$m/pid")")
   [[ $p == *GNOMAC_CAMERA=fake* && $p == *KRUN_SND_MIC=tone* ]] || { echo "FAIL this Linux has the Mac's real devices: not tested"; return 1; }
-  within 60 guest 'systemctl --user is-active -q plasma-plasmashell || pgrep -xu $(id -u) gnome-shell'; sleep 3
+  within 60 desktop_up; sleep 3
   ok "off: there is no camera in Linux" guest '! ls /dev/video*'
   guest 'sudo -n systemctl restart mac-camera'; sleep 2; ok "off: Linux can't plug it in by itself" guest '! ls /dev/video*'
   watch 14 > "$f"; is "off: Chrome finds no camera and hears silence" "camera=none picture=none sound=0" "$(sort -u "$f")"
@@ -58,7 +58,7 @@ opened() { in_state running; }  # Linux and its window come and go together
 closed() { in_state stopped; }
 ssh_() { ssh -q -F /dev/null -i "$DATA/$M/key" -p "$(cat "$DATA/$M/port")" -o BatchMode=yes -o IdentityAgent=none -o ConnectTimeout=4 -o StrictHostKeyChecking=yes -o UserKnownHostsFile="$DATA/$M/known_hosts" t@127.0.0.1 "$@"; }
 copy_scripts() { tar --no-xattrs -cf - scripts guest | ssh_ 'rm -rf /tmp/gnomac-repo; mkdir /tmp/gnomac-repo; tar xf - -C /tmp/gnomac-repo'; }  # Linux has no path to this folder
-desktop_up() { if [ "$GNOMAC_DESKTOP" = kde ]; then guest 'systemctl --user is-active -q plasma-plasmashell'; else guest 'pgrep -xu $(id -u) gnome-shell >/dev/null'; fi; }
+desktop_up() { case $GNOMAC_DESKTOP in kde) guest 'systemctl --user is-active -q plasma-plasmashell';; omarchy) guest 'pgrep -xu $(id -u) quickshell >/dev/null && hyprctl -i 0 version >/dev/null';; *) guest 'pgrep -xu $(id -u) gnome-shell >/dev/null';; esac; }
 boot_id() { ssh_ cat /proc/sys/kernel/random/boot_id </dev/null; }
 rebooted_since() { local b; b=$(boot_id); [ -n "$b" ] && [ "$b" != "$1" ]; }
 # a command in the machine with the user session's buses, its Wayland socket and, on GNOME, our wl-copy and wl-paste
@@ -100,6 +100,7 @@ S
   local d="$DATA/$M"; rm -f "$d/shot.png"; tell shot; within 10 test -s "$d/shot.png" && sleep 1 && cp "$d/shot.png" "$1"
 }
 tell() { [ -p "$DATA/$M/ctl" ] && echo "$*" > "$DATA/$M/ctl"; }  # to the machine's window
+hypr() { guest "hyprctl -i 0 $1"; }
 # Cmd-K twice, a plain K and Ctrl-Cmd-T on the Mac, as Linux's keyboard gives them: "125+ 37+ ..." (evdev's code, + down, - up)
 keys() {
   local f cmd=1048576 l; f=$(mktemp)

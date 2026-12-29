@@ -41,6 +41,7 @@ NOTO_SANS="adlam-vf avestan balinese-vf bamum-vf bassa-vah-vf batak bhaiksuki br
 NOTO_OTHER="music naskh-arabic-vf serif-ahom serif-khojki-vf serif-np-hmong-vf serif-tibetan-vf serif-yezidi-vf"
 noto_pkgs() { printf 'google-noto-sans-%s-fonts ' $NOTO_SANS; printf 'google-noto-%s-fonts ' $NOTO_OTHER; }
 gs() { gsettings "$@"; }
+on_fedora() { [ -e /etc/fedora-release ]; }  # else: Omarchy, on Arch Linux
 same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots
 userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
@@ -77,13 +78,16 @@ apply_fonts() {
 GPU_PKGS="mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-loader"
 GPU_ENV="VK_LOADER_DRIVERS_SELECT=*virtio* MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLES_VERSION_OVERRIDE=3.2"
 check_machine() {
-  local l; rpm -q $GPU_PKGS "kernel-modules-$(uname -r)" >/dev/null || return 1
+  local l; ! on_fedora || rpm -q $GPU_PKGS "kernel-modules-$(uname -r)" >/dev/null || return 1
   set -f; for l in $GPU_ENV; do grep -qxF "$l" /etc/environment || return 1; done; set +f
   for l in service timer; do same $D/units/cache-back.$l /etc/systemd/system/cache-back.$l || return 1; done; systemctl is-enabled -q cache-back.timer
 }
 apply_machine() {
-  local l; dnf_install $GPU_PKGS "kernel-modules-$(uname -r)"
-  sudo -n udevadm trigger --action=add --subsystem-match=virtio; sudo -n udevadm settle  # the sound card, without a restart
+  local l
+  if on_fedora; then
+    dnf_install $GPU_PKGS "kernel-modules-$(uname -r)"
+    sudo -n udevadm trigger --action=add --subsystem-match=virtio; sudo -n udevadm settle  # the sound card, without a restart
+  fi
   set -f; for l in $GPU_ENV; do sudo -n sed -i "/^${l%%=*}=/d" /etc/environment; echo "$l" | sudo -n tee -a /etc/environment >/dev/null; done; set +f
   sudo -n install -m 644 $D/units/cache-back.{service,timer} /etc/systemd/system/; sudo -n systemctl daemon-reload; sudo -n systemctl enable -q --now cache-back.timer
 }
@@ -101,12 +105,15 @@ apply_network() {
 # made for an older one; if it ever doesn't, or finds the engine without this, programs decode by themselves.
 VIDEO=/usr/lib64/dri-freeworld/virtio_gpu_drv_video.so
 FFPREF=/usr/lib64/firefox/defaults/pref/gnomac.js
+video_driver() { # where to
+  local t; t=$(mktemp -d)
+  cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden -o "$t/v.so" $D/gnomac_drv_video.c
+  sudo -n install -D -m 755 "$t/v.so" "$1"; rm -r "$t"
+}
 check_video() { [ -s $VIDEO ] && [ -s $FFPREF ] && rpm -q firefox ffmpeg-free libva-utils >/dev/null; }
 apply_video() {
   dnf_install firefox ffmpeg-free libva-utils gcc libva-devel libdrm-devel
-  local t; t=$(mktemp -d)
-  cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden -o "$t/v.so" $D/gnomac_drv_video.c
-  sudo -n install -D -m 755 "$t/v.so" $VIDEO; rm -r "$t"
+  video_driver $VIDEO
   # Fedora's own libavcodec has no H.264 for the chip. RPM Fusion's goes beside it, and Firefox and every other program take that one.
   # It comes from their servers to this machine, never with Gnomac: H.264 is patented in places
   rpm -q libavcodec-freeworld >/dev/null || {
@@ -115,14 +122,27 @@ apply_video() {
   echo 'pref("gfx.webrender.all", true);' | sudo -n tee $FFPREF >/dev/null  # paint on the GPU, which Firefox does not know
 }
 
+# Omarchy: beside Mesa's, which pacman looks after
+OMAVIDEO=/usr/local/lib/dri/virtio_gpu_drv_video.so
+OMAVIDEO_ENV=LIBVA_DRIVERS_PATH=/usr/local/lib/dri:/usr/lib/dri
+check_omavideo() { [ -s $OMAVIDEO ] && grep -qxF $OMAVIDEO_ENV /etc/environment; }
+apply_omavideo() {
+  video_driver $OMAVIDEO
+  check_omavideo || echo $OMAVIDEO_ENV | sudo -n tee -a /etc/environment >/dev/null
+}
+
 # The Mac's camera, as a USB webcam: every program knows those. Firefox would ask for it through the desktop, which keeps a "no" for ever,
 # also when its question was only closed: this way it asks by itself, for each site
 CAMERA=/etc/systemd/system/mac-camera.service
 CAMPREF=/usr/lib64/firefox/browser/defaults/preferences/00-gnomac.js
-check_camera() { rpm -q "kernel-modules-extra-$(uname -r)" >/dev/null && same $D/camera.service $CAMERA && systemctl is-enabled -q mac-camera && [ -s $CAMPREF ]; }
+check_camera() {
+  same $D/camera.service $CAMERA && systemctl is-enabled -q mac-camera && { ! on_fedora || { rpm -q "kernel-modules-extra-$(uname -r)" >/dev/null && [ -s $CAMPREF ]; }; }
+}
 apply_camera() {
-  dnf_install "kernel-modules-extra-$(uname -r)"
-  echo 'pref("media.webrtc.camera.allow-pipewire", false);' | sudo -n tee $CAMPREF >/dev/null
+  if on_fedora; then
+    dnf_install "kernel-modules-extra-$(uname -r)"
+    echo 'pref("media.webrtc.camera.allow-pipewire", false);' | sudo -n tee $CAMPREF >/dev/null
+  fi
   sudo -n install -m 644 $D/camera.service $CAMERA; sudo -n systemctl daemon-reload
   sudo -n systemctl enable -q mac-camera; sudo -n systemctl restart mac-camera || echo "no camera from the Mac now: Linux tries again at its next start"
 }
@@ -131,12 +151,13 @@ apply_camera() {
 # password so Chrome and other apps never ask for a keyring password (the user has no Linux password).
 KR=~/.local/share/keyrings/login.keyring
 check_trust() {
-  sudo -n cmp -s $D/49-gnomac.rules /etc/polkit-1/rules.d/49-gnomac.rules && [ -f $KR ] &&
-    [ "$(cat ~/.local/share/keyrings/default 2>/dev/null)" = login ]
+  sudo -n cmp -s $D/49-gnomac.rules /etc/polkit-1/rules.d/49-gnomac.rules && { ! on_fedora || { [ -f $KR ] &&
+    [ "$(cat ~/.local/share/keyrings/default 2>/dev/null)" = login ]; }; }
 }
 apply_trust() {
   sudo -n install -m 644 $D/49-gnomac.rules /etc/polkit-1/rules.d/
   sudo -n systemctl try-restart polkit
+  on_fedora || return 0  # Omarchy has made such a keyring itself
   mkdir -p ~/.local/share/keyrings
   # gnome-keyring's textual format = an unencrypted keyring: always unlocked, never asks for a password.
   [ -f $KR ] || printf '[keyring]\ndisplay-name=Login\nctime=0\nmtime=0\nlock-on-idle=false\nlock-after=false\n' > $KR
@@ -267,41 +288,8 @@ apply_files() {
 }
 
 UNITS=~/.config/systemd/user
-# The session, shared by both desktops. $1: the desktop's session unit; the rest: units of the bridges that always
-# listen (they idle until the engine connects with the bridge token, see sinkauth.py).
 PASSKEY_BUS=/etc/dbus-1/system.d/gnomac-passkey.conf
 passkey_bus() { sed "s/@USER@/$(id -un)/" $D/passkey-bus.conf; }
-same_session() {
-  same "$1" $UNITS/gnomac-session.service && shift &&
-  for u in "$@"; do same "$u" $UNITS/"${u##*/}" && systemctl --user is-enabled -q "${u##*/}" || return 1; done &&
-  same $D/units/mac-passkey.service $UNITS/mac-passkey.service && passkey_bus | cmp -s - $PASSKEY_BUS &&
-  [ -s ~/.config/gnomac/session.env ] &&
-  [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
-  sudo -n cmp -s $D/gnomac.sudoers /etc/sudoers.d/gnomac
-}
-install_session() {
-  mkdir -p $UNITS
-  install -m 644 "$1" $UNITS/gnomac-session.service; shift
-  install -m 644 "$@" $D/units/mac-passkey.service $UNITS/
-  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
-  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
-  session_env
-  systemctl --user daemon-reload
-  systemctl --user enable gnomac-session.service "${@##*/}"
-  [ $# = 0 ] || systemctl --user restart "${@##*/}"
-  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
-  sudo -n loginctl enable-linger "$(id -un)"
-  sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
-}
-# The user manager lacks part of OrbStack's GUI env (Mesa/Vulkan/GSK settings): snapshot it from this orb shell.
-# Also run on every open (OrbStack's env can change with its updates). Values with a quote are left out: no
-# quoting that both systemd's EnvironmentFile and bash read the same way.
-session_env() {
-  mkdir -p ~/.config/gnomac
-  env | grep -E '^(MESA_|VK_|GSK_|LIBVA_|GST_VAAPI|ANGLE_|QSG_|ELECTRON_|MOZ_|SDL_|CHROMIUM_|WEBKIT_|BROWSER=|NO_AT_BRIDGE=|WAYLAND_DISPLAY=)' \
-    | grep -v "['\"\\\\]" | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env.tmp &&
-    mv ~/.config/gnomac/session.env.tmp ~/.config/gnomac/session.env
-}
 DESK=/etc/systemd/system/desk.service
 QUIT=/usr/local/bin/gnomac-quit
 GNOME_UNITS="$D/gnome/mac-clip.service $D/units/gnomac-off.service $D/units/mac-passkey.service"
@@ -402,65 +390,33 @@ apply_kdesession() {
   desk $D/kde/desk.service | sudo -n tee $DESK >/dev/null; sudo -n systemctl daemon-reload
 }
 
-# ---------- Omarchy machines: OrbStack's Arch Linux ARM, with Omarchy's packages on top ----------
-OMA=/usr/share/omarchy
-OMA_KEY=40DFB630FF42BCFFB047046CF0134EE680CAC571
-OMA_PKGS="omarchy-dev omarchy-settings-dev vulkan-virtio vulkan-icd-loader vulkan-headers base-devel python-gobject pipewire-pulse
-  pipewire-jack gst-plugin-pipewire rtkit wl-clipboard jq xdg-user-dirs google-chrome"
-# Omarchy's own list of apps, without what drives hardware, boots, prints or guards a computer (the Mac does all that), and
-# bluez, whose place the phone passkeys take. plocate would index the Mac's disk; a vi is there already
-OMA_NOT="asdcontrol|bluez.*|bolt|cups.*|ddcutil|docker.*|podman|crun|gvfs-.*|kernel-modules-hook|kmscon|nss-mdns|omarchy-boot-secure|omarchy-local-ai|omarchy-power-profiles-daemon|plocate|plymouth|qemu-.*|ssh-tpm-agent|system-config-printer|terminus-font|tzupdate|ufw.*|vi|wireless-regdb"
-oma_apps() { grep -vE '^(#|$)' $OMA/install/omarchy-base.packages | grep -vxE "$OMA_NOT" | sort -u | comm -12 - <(pacman -Slq | sort -u); }
-check_omadesktop() { [ -f ~/.local/state/omarchy/done/finalize-user ] && pacman -Q $OMA_PKGS >/dev/null; }
-apply_omadesktop() {
-  # Omarchy's key, which signs its packages, and its servers (Arch Linux ARM's packages as Omarchy tested them)
-  sudo -n pacman-key --add $D/omarchy/omarchy.asc && sudo -n pacman-key --lsign-key $OMA_KEY
-  grep -q '^\[omarchy\]' /etc/pacman.conf ||
-    sudo -n sed -i '0,/^\[core\]/s//[omarchy]\nServer = https:\/\/pkgs.omarchy.org\/edge\/$arch\n\n[core]/' /etc/pacman.conf
-  # and Arch Linux ARM's own server (http only: the packages are signed), for a file Omarchy's lists but doesn't have yet
-  printf 'Server = %s/$arch/$repo\n' https://arm-mirror.omarchy.org http://mirror.archlinuxarm.org | sudo -n tee /etc/pacman.d/mirrorlist >/dev/null
-  grep -q '^en_US.UTF-8' /etc/locale.gen || { echo 'en_US.UTF-8 UTF-8' | sudo -n tee -a /etc/locale.gen >/dev/null; sudo -n locale-gen; }
-  grep -qs UTF-8 /etc/locale.conf || echo LANG=en_US.UTF-8 | sudo -n tee /etc/locale.conf >/dev/null
-  retry sudo -n pacman -Syu --noconfirm --needed $OMA_PKGS
-  [ ! -f ~/.local/state/omarchy/done/finalize-user ] || return 0  # an app removed since stays away
-  # shellcheck disable=SC2046
-  retry sudo -n pacman -S --noconfirm --needed $(oma_apps)
-  cp -RnT /etc/skel ~  # the user is older than Omarchy's files for new users
-  LANG=en_US.UTF-8 OMARCHY_PATH=$OMA omarchy-provision-user --first-install
-}
-
-# What Hyprland is run with, and Cmd as Super
-OMAHYPR=~/.local/state/omarchy/toggles/hypr/gnomac.lua  # Omarchy reads what is there last, and never writes over it
-check_omawindow() { [ -s $OMAHYPR ] && [ -u /usr/lib/libgnomac-window.so ] && [ -x $D/omarchy/keys ] && [ $D/omarchy/keys -nt $D/omarchy/keys.c ]; }
-apply_omawindow() {
-  bash $D/omarchy/build.sh
-  mkdir -p ${OMAHYPR%/*}
-  echo 'hl.config({ render = { direct_scanout = 1 } }) -- Gnomac: a full-screen app draws straight on the Mac, a third less memory traffic for video' > $OMAHYPR
-}
-
+# ---------- Omarchy machines: Omarchy itself is there from the start (omarchy/make.sh) ----------
 OMAWAKE=~/.local/state/omarchy/indicators/stay-awake
 OMALOCK=/etc/pam.d/omarchy-lock-password
-check_oma() { [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && [ -x /usr/libexec/rtkit-daemon ] && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
+check_oma() { [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
 apply_oma() {
   # The Mac locks and sleeps itself. Omarchy's lock screen would ask for a Linux password, which the user doesn't have:
   # without this file it says so, and doesn't lock
   sudo -n rm -f $OMALOCK
   mkdir -p ${OMAWAKE%/*}; touch $OMAWAKE  # no screensaver
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
-  sudo -n systemctl mask -q --now console-getty; sudo -n systemctl reset-failed console-getty  # there is no console: it would fail for ever
-  sudo -n mkdir -p /usr/libexec; sudo -n ln -sfn ../lib/rtkit-daemon /usr/libexec/rtkit-daemon  # where rtkit-orbstack.conf has it from Fedora
 }
 
-OMA_DROPIN=$UNITS/omarchy-hyprland.service.d/gnomac.conf
+OMA_UNITS="$D/omarchy/mac-clip.service $D/omarchy/gnomac-screen.service $D/units/mac-passkey.service"
+OMAMIC=${WPC%/*}/zz-gnomac-mic.conf
+OMAHYPR=~/.local/state/omarchy/toggles/hypr/gnomac.lua  # Omarchy reads what is there late, and never writes over it
 check_omasession() {
-  same_session $D/omarchy/gnomac-session.service $D/omarchy/mac-clip.service && same $D/omarchy/hyprland.conf $OMA_DROPIN &&
-  [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
+  same_units $OMA_UNITS && systemctl --user is-enabled -q mac-clip gnomac-screen && desk $D/omarchy/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/omarchy/quit.sh ] &&
+  same $D/omarchy/gnomac.lua $OMAHYPR && same $D/omarchy/gnomac-mic.conf $OMAMIC
 }
 apply_omasession() {
   userbus
-  install -D -m 644 $D/omarchy/hyprland.conf $OMA_DROPIN
-  install_session $D/omarchy/gnomac-session.service $D/omarchy/mac-clip.service
-  systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
+  install -D -m 644 $D/omarchy/gnomac.lua $OMAHYPR
+  install -D -m 644 $D/omarchy/gnomac-mic.conf $OMAMIC; systemctl --user try-restart wireplumber
+  install_units $OMA_UNITS
+  systemctl --user enable -q mac-clip gnomac-screen; systemctl --user restart mac-clip; systemctl --user try-restart gnomac-screen
+  sudo -n ln -sfn $D/omarchy/quit.sh $QUIT
+  desk $D/omarchy/desk.service | sudo -n tee $DESK >/dev/null; sudo -n systemctl daemon-reload
 }
 
 # Optional extras

@@ -49,7 +49,7 @@ WAYLAND_DISPLAY=e2e-passkey google-chrome-stable --ozone-platform=wayland --user
         run = run.replace('DESKTOP', 'env -u WAYLAND_DISPLAY -u DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c /tmp/e2e-passkey-sway')
     if KDE:  # its buttons are pressed through accessibility
         run = run.replace('DESKTOP', 'KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 XDG_CURRENT_DESKTOP=KDE kwin_wayland --virtual --width 1280 --height 900 --no-lockscreen --socket e2e-passkey')
-        run = run.replace('sleep 5\n', '/usr/libexec/at-spi-bus-launcher --launch-immediately &\nsleep 5; /usr/libexec/at-spi2-registryd &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
+        run = run.replace('sleep 5\n', 'PATH=/usr/libexec:/usr/lib:$PATH; at-spi-bus-launcher --launch-immediately &\nsleep 5; at-spi2-registryd &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
         run = run.replace('--no-first-run', '--force-renderer-accessibility --no-first-run')
     else:
         run = run.replace('DESKTOP', 'gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --wayland-display e2e-passkey')

@@ -1,8 +1,10 @@
 //! A new machine from nothing: Fedora's own cloud image, checked, unpacked into Linux's disk, with an ssh key and a host key
 //! made on this Mac. Only what macOS ships is used (curl, ssh-keygen, hdiutil). The machine's folder appears complete or not
 //! at all: it is built beside its place, in `.new-<name>`, and renamed at the end. Nothing that exists is ever written to.
-use crate::provision::Desktop;
-use crate::vm::{Machine, Vm, human_bytes, run_cmd};
+//! Omarchy has no such image without questions or a password for the disk: there Fedora starts once, for this alone, and installs
+//! Omarchy from its own servers on a second disk, which becomes Linux's (guest/omarchy/make.sh).
+use crate::provision::{Desktop, asset, shq};
+use crate::vm::{DISK2, Machine, SLOW, Vm, human_bytes, run_cmd};
 use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey};
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{DirBuilder, File, Permissions};
@@ -55,13 +57,16 @@ const IMAGE: Image = Image {
     room: 10_000_000_000,
 };
 
+/// What Omarchy needs beside Fedora's image: 3 GB of downloads, 11 GB on the disk, and Fedora's own 3 until it is thrown away.
+const OMARCHY_ROOM: u64 = 25_000_000_000;
+
 const CANCELLED: &str = "cancelled: nothing was kept";
 
 /// Is Linux usable? cloud-init first: it makes the user and lets the disk grow.
 const CHECK: &str = r#"cloud-init status --wait >/dev/null 2>&1 || true
-. /etc/os-release; echo "release ${VERSION_ID:-}"
+. /etc/os-release; echo "release $ID ${VERSION_ID:-}"
 sudo -n true && echo "sudo ok"
-getent hosts dl.fedoraproject.org >/dev/null && echo "network ok"
+getent hosts example.com >/dev/null && echo "network ok"
 [ "$(df -BG --output=size / | tail -1 | tr -dc 0-9)" -ge 90 ] && echo "disk ok"
 true"#;
 
@@ -78,17 +83,16 @@ pub fn refuse(m: &Machine, desktop: Desktop) -> Result<(), String> {
 }
 
 /// Make machine `name`, start it and check that it is usable. The caller holds the setup lock of `name`. Setting `cancel`
-/// stops it within a second or so and leaves nothing; once Linux starts, the machine is complete and stays.
+/// stops it within a second or so and leaves nothing; once it is made and Linux starts, the machine is complete and stays.
 pub fn new_machine(vm: &Vm, name: &str, desktop: Desktop, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> Result<(), String> {
-    if !desktop.on_fedora() {
-        return Err(format!("{} needs {}, which Gnomac can't install yet", desktop.name(), desktop.system()));
-    }
-    make(&vm.root, name, desktop, &IMAGE, MAKE_DISK, cancel, log)?;
+    make(vm, name, desktop, &IMAGE, MAKE_DISK, cancel, log)?;
     log("Starting Linux for the first time");
     vm.start(name)?;
     let got = vm.ask(name, CHECK)?;
     log(&format!("Self-check: {}", got.lines().collect::<Vec<_>>().join(", ")));
-    if [&format!("release {FEDORA}"), "sudo ok", "network ok", "disk ok"].iter().all(|w| got.lines().any(|l| l == *w)) {
+    let release = if desktop.on_fedora() { format!("release fedora {FEDORA}") } else { "release omarchy ".into() };
+    let release = got.lines().any(|l| l.starts_with(&release));
+    if release && ["sudo ok", "network ok", "disk ok"].iter().all(|w| got.lines().any(|l| l == *w)) {
         return Ok(());
     }
     Err(format!(
@@ -98,16 +102,21 @@ pub fn new_machine(vm: &Vm, name: &str, desktop: Desktop, cancel: &AtomicBool, l
 }
 
 /// The machine's folder, complete, or an error and nothing.
-fn make(root: &Path, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+fn make(vm: &Vm, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let root = &vm.root;
     let dir = free_place(root, name)?;
-    let free = room(root)?;
-    if free < image.room {
-        return Err(format!("a new Linux needs {} of free space on this Mac, and there are {}", human_bytes(image.room), human_bytes(free)));
+    let (free, need) = (room(root)?, if desktop.on_fedora() { image.room } else { image.room.max(OMARCHY_ROOM) });
+    if free < need {
+        return Err(format!("a new Linux needs {} of free space on this Mac, and there are {}", human_bytes(need), human_bytes(free)));
     }
     let new = root.join(format!(".new-{name}"));
     let private = |dir: &Path| DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()));
     private(root)?;
-    match std::fs::remove_dir_all(&new) {
+    let clear = || {
+        Vm { root: new.clone(), ..vm.clone() }.kill(HELPER);
+        std::fs::remove_dir_all(&new)
+    };
+    match clear() {
         Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("{}: {e}", new.display())), // of a try that was killed
         _ => {}
     }
@@ -119,10 +128,24 @@ fn make(root: &Path, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk
         let file = work.join("fedora.qcow2");
         download(image, &file, cancel, log)?;
         log("Unpacking Linux's disk");
-        disk(&file, &new, cancel)?;
-        let about = serde_json::json!({"desktop": desktop.id(), "distro": "fedora", "version": FEDORA, "user": USER, "cpus": 0, "memory_mib": 0});
+        let about = |distro, version| {
+            let v = serde_json::json!({"desktop": desktop.id(), "distro": distro, "version": version, "user": USER, "cpus": 0, "memory_mib": 0});
+            format!("{v}\n")
+        };
+        let about = if desktop.on_fedora() {
+            disk(&file, &new, cancel)?;
+            about("fedora", FEDORA)
+        } else {
+            let helper = new.join(HELPER);
+            private(&helper)?;
+            disk(&file, &helper, cancel)?;
+            std::fs::write(helper.join("machine.json"), about("fedora", FEDORA)).map_err(|e| e.to_string())?;
+            omarchy(&Vm { root: new.clone(), ..vm.clone() }, &new, cancel, log)?;
+            std::fs::remove_dir_all(&helper).map_err(|e| e.to_string())?;
+            about("archlinux", "")
+        };
         let done = || -> std::io::Result<()> {
-            std::fs::write(new.join("machine.json"), format!("{about}\n"))?;
+            std::fs::write(new.join("machine.json"), about)?;
             std::fs::remove_dir_all(&work)?;
             for f in std::fs::read_dir(&new)? {
                 std::fs::set_permissions(f?.path(), Permissions::from_mode(0o600))?;
@@ -134,9 +157,67 @@ fn make(root: &Path, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk
         rename_new(&new, &dir).map_err(|e| format!("{}: {e}", dir.display()))
     })();
     if made.is_err() {
-        let _ = std::fs::remove_dir_all(&new);
+        let _ = clear();
     }
     made
+}
+
+/// The Fedora that installs Omarchy: a machine of its own, in the new one's folder. So short because the path of a socket in it may have 104 bytes.
+const HELPER: &str = "i";
+
+/// Linux's disk with Omarchy on it, in `new`. `vm` has the helper, whose keys, user and name the new Linux gets.
+fn omarchy(vm: &Vm, new: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+    let (helper, failed) = (vm.root.join(HELPER), |e: std::io::Error| format!("the disk for Omarchy: {e}"));
+    for f in ["key", "known_hosts", "seed.iso"] {
+        std::fs::copy(new.join(f), helper.join(f)).map_err(failed)?;
+    }
+    std::fs::set_permissions(helper.join("key"), Permissions::from_mode(0o600)).map_err(failed)?;
+    File::create_new(helper.join(DISK2)).and_then(|f| f.set_len(DISK_SIZE)).map_err(failed)?;
+    let install = format!("OMARCHY_KEY={}\nALARM_KEY={}\n{}", shq(asset("omarchy/omarchy.asc")), shq(asset("omarchy/alarm.asc")), asset("omarchy/make.sh"));
+    let done = AtomicBool::new(false);
+    let r = std::thread::scope(|s| {
+        // cancelled: its script ends with it. Nothing in there is worth a polite end
+        s.spawn(|| {
+            while !done.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) {
+                    vm.kill(HELPER);
+                }
+                std::thread::sleep(Duration::from_millis(200));
+            }
+        });
+        let r = (|| {
+            log("Installing Omarchy: starting the installer");
+            vm.start(HELPER)?;
+            vm.script(HELPER, "cloud-init status --wait >/dev/null 2>&1 || true", &mut |_| {})?;
+            log("Installing Omarchy from its servers (3 GB)");
+            vm.script(HELPER, &format!("sudo -n bash -c {}", shq(&install)), &mut |l| match l.strip_prefix("GNOMAC_PROGRESS ") {
+                Some(p) => {
+                    let now = format!("Installing Omarchy: {p}%");
+                    let _ = vm.tell(HELPER, &format!("say {now}"));
+                    log(&now);
+                }
+                None => crate::app::log(l),
+            })
+            .map_err(|e| format!("Omarchy could not be installed ({e}). Check the internet connection and try again."))
+        })();
+        done.store(true, Ordering::Relaxed);
+        r
+    });
+    if r.is_err() {
+        // its folder goes: what it said last, for our log
+        let said = std::fs::read(helper.join("win.log")).unwrap_or_default();
+        String::from_utf8_lossy(&said).lines().rev().take(5).for_each(crate::app::log);
+    }
+    go_on(cancel).and(r)?;
+    vm.exec(HELPER, true, &["systemctl", "poweroff"], b"", SLOW)?;
+    let end = std::time::Instant::now() + SLOW;
+    while vm.running(HELPER)? {
+        if std::time::Instant::now() > end {
+            return Err("the installer of Omarchy does not end".into());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    std::fs::rename(helper.join(DISK2), new.join("disk.img")).map_err(failed)
 }
 
 fn go_on(cancel: &AtomicBool) -> Result<(), String> {
@@ -608,11 +689,12 @@ mod tests {
     fn a_machine_is_complete_or_not_there() {
         let base = scratch("make");
         let root = base.join("machines");
+        let vm = Vm { bin: "ssh".into(), engine: "x".into(), root: root.clone() };
         let (body, want) = small();
         let (sum, (url, _)) = (sha(&body), serve(body.clone(), 0, true));
         let sources = [url.as_str()];
         let image = || Image { sources: &sources, path: "x", size: body.len() as u64, sha256: &sum, room: 0 };
-        let make = |name: &str, image: &Image, cancel: &AtomicBool| make(&root, name, Desktop::Kde, image, raw, cancel, &mut |_| {});
+        let make = |name: &str, image: &Image, cancel: &AtomicBool| make(&vm, name, Desktop::Kde, image, raw, cancel, &mut |_| {});
 
         let e = make("m", &Image { room: u64::MAX, ..image() }, &NO).unwrap_err();
         assert!(e.contains("free space") && !root.exists(), "{e}");
@@ -620,7 +702,7 @@ mod tests {
         assert_eq!(make("m", &image(), &AtomicBool::new(true)).unwrap_err(), CANCELLED);
         let half = AtomicBool::new(false); // in the middle of the download
         let mut log = |l: &str| half.store(l.ends_with('%'), Ordering::Relaxed);
-        assert_eq!(super::make(&root, "m", Desktop::Kde, &image(), raw, &half, &mut log).unwrap_err(), CANCELLED);
+        assert_eq!(super::make(&vm, "m", Desktop::Kde, &image(), raw, &half, &mut log).unwrap_err(), CANCELLED);
         assert!(make("../m", &image(), &NO).is_err());
         assert!(names(&root).is_empty(), "nothing is left");
 
@@ -633,7 +715,6 @@ mod tests {
         let mode = |p: &Path| p.metadata().unwrap().mode() & 0o777;
         assert_eq!(mode(&dir), 0o700);
         assert!(names(&dir).iter().all(|f| mode(&dir.join(f)) == 0o600));
-        let vm = Vm { bin: "ssh".into(), engine: "x".into(), root: root.clone() };
         let m = vm.machine("m").unwrap().unwrap();
         assert_eq!((m.system().as_str(), m.user.as_str(), m.running()), ("Fedora 45", USER, false));
         refuse(&m, Desktop::Kde).unwrap();
@@ -662,7 +743,7 @@ mod tests {
         assert!(make("away", &image(), &NO).unwrap_err().contains("/Volumes/not there/m"));
         let link = base.join("link");
         std::os::unix::fs::symlink(base.join("gone"), &link).unwrap();
-        let e = super::make(&link.join("machines"), "m", Desktop::Kde, &image(), raw, &NO, &mut |_| {}).unwrap_err();
+        let e = super::make(&Vm { root: link.join("machines"), ..vm.clone() }, "m", Desktop::Kde, &image(), raw, &NO, &mut |_| {}).unwrap_err();
         assert!(e.contains("connect it") && !base.join("gone").exists(), "{e}");
         assert_eq!(names(&base), ["link", "machines"]);
         std::fs::remove_dir_all(base).unwrap();

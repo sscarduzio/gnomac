@@ -1,0 +1,19 @@
+# The desktop on the machine's screen. Not enabled: the engine starts it (app-start.sh), once the Mac's folder is there. It is Omarchy's own automatic
+# login (omarchy-system-login) without greetd, whose place this takes
+[Unit]
+Description=Omarchy (gnomac)
+After=systemd-user-sessions.service getty@tty1.service kmsconvt@tty1.service greetd.service
+# Never give up: right after a stop the first starts may find no display yet, and five in 10 s would be systemd's limit
+StartLimitIntervalSec=0
+Conflicts=getty@tty1.service kmsconvt@tty1.service greetd.service
+[Service]
+User=@USER@
+PAMName=omarchy-login
+TTYPath=/dev/tty1
+StandardInput=tty
+StandardOutput=journal
+ExecStartPre=-/usr/bin/omarchy-system-wait-drm
+ExecStart=/usr/share/omarchy/default/splash/login-session
+# after Log Out there would be nothing to log in with
+Restart=always
+RestartSec=1
