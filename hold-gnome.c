@@ -4,7 +4,7 @@
 // next one comes: one at most is held, for Mesa has four and mutter uses three.
 // The other half is CLUTTER_PAINT=disable-dynamic-max-render-time beside it: mutter's guess of its drawing time jumps up with one slow picture, comes down
 // over many seconds, and it shows 40 pictures a second meanwhile. With that it always starts one refresh ahead.
-// If GNOME ends within a minute, its next start is a plain one, without both, until Linux restarts: slower video, but always a desktop. An update that no longer
+// If GNOME crashes within a minute, its next start is a plain one, without both, until Linux restarts: slower video, but always a desktop. An update that no longer
 // uses these functions never calls them; a library that cannot be loaded is left out by the loader with one line in the journal.
 #define _GNU_SOURCE
 #include <dlfcn.h>
@@ -27,6 +27,7 @@ static char trying[128]; // this file is there: a start that has not lasted a mi
 static time_t began;
 static int plain;
 static time_t now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec; }
+static void ended(int status, void *unused) { if (!status && *trying) unlink(trying); } // Log Out is no crash
 __attribute__((constructor)) static void start(void)
 {
     give = (void (*)(void *, void *))dlsym(RTLD_NEXT, "gbm_surface_release_buffer"); destroy = (void (*)(void *))dlsym(RTLD_NEXT, "gbm_surface_destroy");
@@ -34,7 +35,7 @@ __attribute__((constructor)) static void start(void)
     unsetenv("LD_PRELOAD"); // not for the apps it starts
     snprintf(trying, sizeof trying, "%s/gnomac-shell-trying", getenv("XDG_RUNTIME_DIR") ?: "/nowhere");
     int f = open(trying, O_CREAT | O_EXCL | O_WRONLY | O_CLOEXEC, 0600); began = now(); plain = f < 0 || !give || !destroy;
-    if (f >= 0) close(f);
+    if (f >= 0) { close(f); on_exit(ended, NULL); }
     if (plain) { unsetenv("CLUTTER_PAINT"); fprintf(stderr, "gnomac: GNOME runs without our picture timing: %s\n", f < 0 ? "its last start did not last a minute" : "it is not for this version"); }
 }
 static void give_back(void) { if (held) give(held_surface, held); held = NULL; }
