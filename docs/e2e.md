@@ -14,16 +14,15 @@ machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 | `scripts/e2e-camera.sh <machine>` | The switches for the Mac's camera and microphone, seen from real Chrome in Linux, with a picture and tone the engine makes up: off at first, on and off while Linux runs and while Chrome films |
 | `scripts/e2e-swipe.sh <machine>` | Two fingers on the trackpad, made up: a sideways swipe goes back and forward in Linux Chrome, a wide table scrolls instead, scrolling runs on after the fingers lift, a mouse wheel stays a wheel. `STOCK=1` shows the same without Gnomac's fix. Takes no focus: everything runs in a compositor without a screen |
 | `scripts/e2e-screen.sh` | Only what a locked Mac skips in the runs above, on the machines they left, then `e2e-app.sh`. Nobody at the Mac, Gnomac closed |
-| `scripts/e2e-app.sh <GNOME machine> <KDE machine>` | The real app with two running machines: keys, clipboard, camera and microphone follow the selected one; the clipboard is read only with Linux in front; Plasma's Shut Down with the app hidden stays shut down; Log Out |
+| `scripts/e2e-app.sh <machine> <gnome\|kde> <Gnomac.app>` | The real app with a machine that is off: one icon in the Dock in every state, and what it does when Linux restarts, shuts down, or its window is killed |
 
 Each ends with a count and exits non-zero when a check failed **or fewer checks ran than a complete run has**. Logs go to
-`target/e2e/` and start with the commit, the app's version and the binary's checksum. `SKIP` lines name what couldn't run:
-GNOME draws nothing and has no keyboard focus while the Mac's screen is locked, so frame rates, the overview, GNOME's
-clipboard and the front-window checks need an unlocked screen, and the app needs its macOS permissions (camera,
-microphone, Accessibility). They take the focus while they run.
+`target/e2e/` and start with the commit, the app's version and the binary's checksum. `SKIP` lines name what couldn't run.
+Pictures of the window come from the engine, so a locked Mac is no obstacle. `GNOMAC_DATA` and `GNOMAC_SHARE` keep a test's machines and
+shared folder apart from yours. The camera's picture and the microphone's tone are made up, and the clipboard is a private one.
+Not on our own engine yet, and not to be run: `e2e-upgrade.sh`, `e2e-screen.sh`, `e2e-swipe.sh`, `e2e-omarchy.sh`.
 
-Only the checks inside a machine, on one you already have (nothing is deleted):
-`{ echo "GNOMAC_REPO='$PWD'"; cat scripts/e2e-verify.sh; } | orbctl run -m <machine> bash -s`
+Only the checks inside a KDE machine that you already have and that runs (nothing is deleted): `scripts/e2e-verify-kde.sh <machine folder>`
 
 Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth.py`) and clipboard rules
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
