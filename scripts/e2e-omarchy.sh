@@ -23,7 +23,7 @@ if screen_locked; then skip 1 "full screen: the Mac's screen is locked"; else
 fi
 echo "== 4. checks inside the machine"; { echo "GNOMAC_REPO='$PWD' LOCKED=$(screen_locked && echo 1)"; cat scripts/e2e-verify-omarchy.sh; } | $ORB run -m "$M" bash -s
 echo "== 5. clipboard, both ways"; bash scripts/e2e-clip.sh "$M"
-echo "== 5b. the Mac's camera and microphone in Chrome, and their services"; t "$BIN" close; camera "$M"; bridges "$M"; t "$BIN" open; sleep 5
+echo "== 5b. the Mac's camera and microphone in Chrome"; t "$BIN" close; camera "$M"; t "$BIN" open; sleep 5
 echo "== 6. Omarchy's own menu: Restart, Log Out, Shut Down"
 B=$(boot_id); oma "omarchy-system reboot"; ok "Restart: rebooted" within 60 rebooted_since "$B"; ok "Restart: window back by itself" within 120 opened; sleep 8
 oma "omarchy-system logout"; ok "Log Out: window gone" within 40 closed; sleep 5; ok "Log Out: stays closed, machine still runs" closed; t "$BIN" open; ok "Log Out: opens again" opened; sleep 8

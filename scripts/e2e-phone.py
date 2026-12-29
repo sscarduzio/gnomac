@@ -1,10 +1,9 @@
 # The parts of e2e-passkey.sh. In the machine:
-#   chrome <folder>  a GNOME (on a KDE machine: a KWin, on an Omarchy one: a sway) without a screen, with Chrome on a page that asks for a passkey
+#   chrome           a GNOME (on a KDE machine: a KWin, on an Omarchy one: a sway) without a screen, with Chrome on a page that asks for a passkey
 #   phone <picture>  chooses "Use a phone or tablet" there, and takes a picture of the QR code
 #   others           what someone other than Chrome sees of org.bluez
-#   mac              Gnomac's part of the connection
 # On the Mac: advert <QR text>, the advertisement a phone sends after scanning it.
-import hmac, os, socket, struct, subprocess, sys, time
+import hmac, os, struct, subprocess, sys, time
 
 KDE = not os.path.exists('/usr/bin/gnome-shell')
 OMARCHY = os.path.exists('/usr/share/omarchy')
@@ -33,7 +32,7 @@ def advert(qr):
     return 'fff9' + (c + hmac.digest(okm[32:], c, 'sha256')[:4]).hex()
 
 
-def chrome(folder):
+def chrome():
     with open('/tmp/e2e-passkey.html', 'w') as f:
         f.write(PAGE)
     subprocess.run(['systemctl', '--user', 'stop', 'e2e-passkey'], capture_output=True)
@@ -50,7 +49,7 @@ WAYLAND_DISPLAY=e2e-passkey google-chrome-stable --ozone-platform=wayland --user
         run = run.replace('DESKTOP', 'env -u WAYLAND_DISPLAY -u DISPLAY WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 sway -c /tmp/e2e-passkey-sway')
     if KDE:  # its buttons are pressed through accessibility
         run = run.replace('DESKTOP', 'KWIN_SCREENSHOT_NO_PERMISSION_CHECKS=1 XDG_CURRENT_DESKTOP=KDE kwin_wayland --virtual --width 1280 --height 900 --no-lockscreen --socket e2e-passkey')
-        run = run.replace('sleep 5\n', 'sleep 5; $(ls /usr/lib*/at-spi2-registryd) &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
+        run = run.replace('sleep 5\n', '/usr/libexec/at-spi-bus-launcher --launch-immediately &\nsleep 5; /usr/libexec/at-spi2-registryd &\nsleep 1; export ACCESSIBILITY_ENABLED=1; busctl --user set-property org.a11y.Bus /org/a11y/bus org.a11y.Status IsEnabled b true\n')
         run = run.replace('--no-first-run', '--force-renderer-accessibility --no-first-run')
     else:
         run = run.replace('DESKTOP', 'gnome-shell --headless --unsafe-mode --virtual-monitor 1280x900 --wayland-display e2e-passkey')
@@ -65,17 +64,18 @@ WAYLAND_DISPLAY=e2e-passkey google-chrome-stable --ozone-platform=wayland --user
 def press(word):
     import gi
     gi.require_version('Atspi', '2.0')
-    from gi.repository import Atspi
+    from gi.repository import Atspi, GLib
     seen = []
 
     def find(o):
-        if not o:
+        try:
+            if o.get_n_actions() and o.get_name():
+                seen.append(o.get_role_name() + ': ' + o.get_name())
+                if word in o.get_name().lower():
+                    return o
+            return next((f for i in range(o.get_child_count()) if (f := find(o.get_child_at_index(i)))), None)
+        except (AttributeError, GLib.GError):  # none, or it does not answer
             return None
-        if o.get_n_actions() and o.get_name():
-            seen.append(o.get_role_name() + ': ' + o.get_name())
-            if word in o.get_name().lower():
-                return o
-        return next((f for i in range(o.get_child_count()) if (f := find(o.get_child_at_index(i)))), None)
     b = find(Atspi.get_desktop(0))
     if not b:
         raise SystemExit(f'no "{word}" to press in {seen}')
@@ -116,28 +116,7 @@ def others():
     print(bus.call_sync('org.bluez', '/', 'org.freedesktop.DBus.ObjectManager', 'GetManagedObjects', None, None, 0, 5000, None).unpack()[0])
 
 
-def mac():
-    s = socket.create_connection(('127.0.0.1', 5604))
-    s.sendall(open(os.path.expanduser('~/.config/gnomac/bridge.token'), 'rb').read().strip() + b'\n')
-    assert s.recv(3) == b'ok\n'
-    s.settimeout(.2)
-    sent, end = '', time.time() + 300
-    with open('/tmp/e2e-demand', 'wb', buffering=0) as demand:
-        while time.time() < end:
-            try:
-                d = s.recv(64)
-                if not d:
-                    return
-                demand.write(d)
-            except TimeoutError:
-                pass
-            a = open('/tmp/e2e-adverts').read().strip() if os.path.exists('/tmp/e2e-adverts') else ''
-            if a and a != sent:
-                sent = a
-                s.sendall(bytes.fromhex(a))
-
-
 what, args = sys.argv[1], sys.argv[2:]
-r = {'advert': advert, 'chrome': chrome, 'phone': phone, 'others': others, 'mac': mac}[what](*args)
+r = {'advert': advert, 'chrome': chrome, 'phone': phone, 'others': others}[what](*args)
 if r:
     print(r)
