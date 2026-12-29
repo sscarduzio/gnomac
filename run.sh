@@ -8,5 +8,6 @@ dep/pfx/bin/gvproxy -mtu 65520 -ssh-port $p -listen-vfkit unixgram://$S -pid-fil
 trap 'kill $g' EXIT
 for i in $(seq 50); do [ -S $S ] && break; sleep 0.1; done; [ -S $S ] || { cat vm/gv.log; exit 1; }
 ./ports.sh $g 8>&- >vm/ports.log 2>&1 &
+export KRUN_SND_MIC=${KRUN_SND_MIC-tone} GNOMAC_CAMERA=${GNOMAC_CAMERA-fake} # a made-up tone and picture, or tests would record whoever is near. KRUN_SND_MIC= GNOMAC_CAMERA= ./run.sh: the Mac's own
 VK_DRIVER_FILES=${VK_DRIVER_FILES-$PWD/dep/pfx/share/vulkan/icd.d/kosmickrisp_mesa_icd.aarch64.json} DYLD_FALLBACK_LIBRARY_PATH=/opt/homebrew/lib \
     ./win "${DISK:-vm/disk.qcow2}" vm/seed.iso $S "${1:-1920}" "${2:-1200}" 2>&1 | tee vm/win.log

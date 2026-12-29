@@ -8,12 +8,12 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | Works | Where |
 |---|---|
 | Screen, keyboard, mouse, size follows the window | `win.m`, `resize.sh` |
-| Sound | libkrun patch, `sound-check.sh` |
+| Sound, and the microphone, on only while a program records | libkrun patch, `sound-check.sh`, `mic-check.sh` |
 | The Mac's video chip for VP9 and H.264, in Firefox and Chrome as shipped | libkrun patches, `video/` |
 | Clipboard, text and pictures | `clip.m`, `clip.sh` |
 | A Mac folder in Linux | `SHARE=folder ./go.sh`, `files.sh` |
 | Servers in Linux open at the same port of the Mac's `localhost`, by themselves; the Mac's own are at `host.docker.internal` in Linux; the Mac's VPN and name servers | `ports.sh`, `net.sh` (in Linux), `net-check.sh` |
-| Camera and microphone path, with made-up data | `media/` |
+| The Mac's camera as a USB webcam, on only while a program uses it | `camera.m`, `camera-setup.sh`, `camera-check.sh` |
 | The Mac's sleep: Linux carries on, its clock is set right | `clip.m`, `sleep.sh` |
 | Flat-shaded drawing, compared with Mesa's software renderer | Mesa patches, `flat.sh` |
 | Timers on time (0.1 ms) | libkrun patch, `timers.c` |

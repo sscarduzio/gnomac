@@ -2,6 +2,14 @@
 set -e
 # sound: the cloud kernel comes without it
 sudo dnf install -yq kernel-modules-$(uname -r) pipewire-pulseaudio wl-clipboard
+# PipeWire goes in steps of 21 ms, also when a program asks for shorter ones, as calls and games do: those came too late now and then, a hole each.
+# The microphone's own pace leads, and it is off 1 s after the last program, not 5
+sudo mkdir -p /etc/wireplumber/wireplumber.conf.d; sudo tee /etc/wireplumber/wireplumber.conf.d/51-gnomac.conf >/dev/null <<X
+monitor.alsa.rules = [
+  { matches = [ { node.name = "~alsa_.*virtio_mmio.*" } ], actions = { update-props = { node.force-quantum = 1024 } } }
+  { matches = [ { node.name = "~alsa_input.*virtio_mmio.*" } ], actions = { update-props = { api.alsa.disable-tsched = true, api.alsa.period-size = 1024, session.suspend-timeout-seconds = 1 } } }
+]
+X
 # mesa-vulkan-drivers: without it everything still starts, but is drawn in software. The last line is for the tests
 sudo dnf install -yq --setopt=install_weak_deps=False plasma-desktop plasma-workspace plasma-workspace-wallpapers kwin-wayland konsole dolphin kwrite plasma-breeze breeze-icon-theme breeze-cursor-theme xorg-x11-server-Xwayland \
     mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-loader ffmpeg-free firefox google-noto-sans-vf-fonts dejavu-sans-mono-fonts pipewire wireplumber kscreen kde-cli-tools \
@@ -25,6 +33,8 @@ X
 sudo systemctl daemon-reload; sudo gpasswd -a t video >/dev/null; rpm -q kwin plasma-desktop firefox; df -h / | tail -1
 # KDE's splash helper (plasma_waitforname) ignores the request to stop, and shutting down waited 45 s for it
 sudo mkdir -p /etc/systemd/user.conf.d; printf '[Manager]\nDefaultTimeoutStopSec=3s\n' | sudo tee /etc/systemd/user.conf.d/gnomac.conf >/dev/null
+# plasmashell sometimes locks itself up while it closes (KGuiAddons' clipboard), its layout long saved: then it is ended without a core dump
+sudo mkdir -p /etc/systemd/user/plasma-.service.d; printf '[Service]\nTimeoutStopSec=2\nTimeoutStopFailureMode=kill\n' | sudo tee /etc/systemd/user/plasma-.service.d/gnomac.conf >/dev/null
 # the Mac window has a splash of its own
 printf '[KSplash]\nEngine=none\nTheme=None\n' > ~/.config/ksplashrc
 # Linux keeps file cache until it runs short, so the Mac would never see that memory again. Once a minute, when idle (load under 1) and above 1 GB, the 256 MB unused for longest go

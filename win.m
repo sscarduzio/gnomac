@@ -15,6 +15,7 @@
 #include "splash.h"
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
+void camera_start(const char *path); // camera.m
 
 static _Atomic int W, H, Hz = 60, Dpi = 192; // 96 for each step of the Mac's own scale: desktops then choose exactly 2 on Retina, 1 elsewhere
 static _Atomic bool told; // the app says what is going on
@@ -211,6 +212,7 @@ static void machine(char **av) {
     KrunBalloonDevice o; TRY(o = krun_balloon_device_new(&e)); krun_balloon_device_set_free_page_reporting_mode(o, KRUN_FREE_PAGE_REPORTING_MODE_REPLACE); krun_mmio_device_manager_add(m, o); // memory that Linux frees goes back to the Mac; the default mode gives nothing back
     if (getenv("SHARE")) { KrunFsDevice f; TRY(f = krun_fs_device_new(KRUN_STR("mac"), KRUN_PATH(getenv("SHARE")), &e)); // real permissions, and all belongs to Linux's first user
         TRY(krun_fs_device_set_permission_semantics(f, KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED_FIXED_OWNER, &e)); TRY(krun_fs_device_set_fixed_owner(f, 1000, 1000, &e)); TRY(krun_fs_device_set_cache_timeouts(f, 900, 900, &e)); /* what the Mac changes shows within a second */ krun_mmio_device_manager_add(m, f); }
+    if (has("camera")) { KrunVsockDevice v; TRY(v = krun_vsock_device_new(3, 0, &e)); krun_vsock_device_add_unix_port(v, 5610, KRUN_PATH("vm/camera.sock"), false); krun_mmio_device_manager_add(m, v); }
     if (has("snd")) { KrunSndDevice a; TRY(a = krun_snd_device_new(&e)); krun_mmio_device_manager_add(m, a); }
     if (has("gpu")) { KrunGpuDevice g; TRY(g = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &e)); krun_gpu_device_set_shm_size(g, 8ull << 30);
     krun_gpu_device_set_display_backend(g, krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &back_v, NULL)); krun_mmio_device_manager_add(m, g); }
@@ -243,6 +245,6 @@ int main(int ac, char **av) { @autoreleasepool {
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
     signal(SIGTERM, SIG_IGN); static dispatch_source_t term; term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; }); dispatch_resume(term); // as polite as closing the window
     static id busy_; busy_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"Linux is running"]; // else App Nap stops Linux for seconds while its window is covered
-    [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
+    camera_start("vm/camera.sock"); [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
     [app run];
 } }
