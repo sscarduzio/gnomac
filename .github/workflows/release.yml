@@ -26,7 +26,7 @@ jobs:
         run: test "v$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" = "$GITHUB_REF_NAME"
       - run: cargo test --release
       # Everything that downloads or builds third-party code runs before any key is imported
-      - run: cargo build --release
+      - run: scripts/bundle.sh build  # with the engine: engine.sha256 names the file and its checksum
       - run: brew install create-dmg
       - name: Import the Gnomac signing key
         env:
@@ -89,7 +89,10 @@ jobs:
           elif [ -n "${SIGN_IDENTITY:-}" ]; then NOTE="Signed with Developer ID, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."
           else NOTE="Signed with Gnomac's own certificate, not notarized: after the first launch attempt, System Settings → Privacy & Security → Open Anyway."; fi
           scripts/release-notes.sh "${GITHUB_REF_NAME#v}" > "$RUNNER_TEMP/notes.md"
-          printf '\n%s\n' "Requires OrbStack 2.3.0 or newer, Apple Silicon. $NOTE" >> "$RUNNER_TEMP/notes.md"
+          C=dist/Gnomac.app/Contents
+          printf '\n%s\n' "Requires an Apple silicon Mac with macOS $(plutil -extract LSMinimumSystemVersion raw $C/Info.plist) or newer. $NOTE" >> "$RUNNER_TEMP/notes.md"
+          # the licences of what is inside promise the source: this repository, and the engine's commit
+          printf '\nSource: this tag, and %s for the engine.\n' "$(sed -n 's/^source //p' $C/Resources/VERSIONS)" >> "$RUNNER_TEMP/notes.md"
           # --generate-notes adds the link to all changes below ours
           gh release create "$GITHUB_REF_NAME" "$DMG" "$DMG.sha256" \
             --title "Gnomac ${GITHUB_REF_NAME#v}" --generate-notes --notes-file "$RUNNER_TEMP/notes.md"

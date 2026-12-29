@@ -1,13 +1,20 @@
 # Releasing
 
+0. When the engine changed (the window, Linux's virtual machine, graphics, network: branch `open-base`), make its file first. GitHub's Macs are too
+   small and too old to build it, so a Mac with that branch, Homebrew and macOS 27 does (2 GB, about 15 minutes):
+   - Commit and push `open-base`, then run its `./engine.sh`. It builds from the sources pinned in that commit only, and leaves `engine-<commit>.tar.xz`
+     and `.sha256`. The same commit and tools give the same file, so somebody else can check it. `VERSIONS` inside lists every source and tool.
+   - Copy the `.sha256` to `engine.sha256` here and test: `ENGINE=<the file> scripts/bundle.sh`, then `scripts/app-check.sh` with a copy of a machine.
+   - Publish it: `gh release create engine-<commit> engine-<commit>.tar.xz --repo sscarduzio/gnomac --target <commit> --prerelease --latest=false`.
+     **`--latest=false` matters**: every installed Gnomac asks GitHub for the latest release to offer an update. Then commit `engine.sha256`.
 1. Set `version` in `Cargo.toml` and write its section in [CHANGELOG.md](../CHANGELOG.md) (`## <version> - <date>`; CI fails without it), commit, then `git tag v<version> && git push origin v<version>`.
    Run the end-to-end scripts on that commit first ([e2e.md](e2e.md)).
-2. `.github/workflows/release.yml` runs all of CI and the Fedora canary (a red one stops the release), builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
+2. `.github/workflows/release.yml` runs all of CI and the Fedora canary (a red one stops the release), downloads the engine and checks it against `engine.sha256`, builds `Gnomac.app` (arm64), makes `Gnomac-<version>.dmg` and its
    `.sha256`, and publishes a GitHub Release with that section as its text (`scripts/release-notes.sh`), the requirements, how the build is signed, and a link to all changes. Its safety rails:
    - The release **fails** unless the app is signed with the Gnomac certificate (`GNOMAC_REQUIRE_CERT=1` in
      `scripts/bundle.sh`, then a check that the designated requirement names it). An ad-hoc build would reset every
      user's camera, microphone, Accessibility and Full Disk Access permissions.
-   - The signing keys are imported only after `cargo build` and `brew install`, and the temporary keychains are
+   - The signing keys are imported only after the engine's download, `cargo build` and `brew install`, and the temporary keychains are
      deleted at the end even when a step fails. Actions are pinned to commit SHAs.
    - The `.sha256` is computed after the last change to the DMG (signing and stapling modify it), and the release
      note says what was actually done (Gnomac certificate, Developer ID, notarized).
@@ -70,11 +77,11 @@ cask "gnomac" do
 
   url "https://github.com/sscarduzio/gnomac/releases/download/v#{version}/Gnomac-#{version}.dmg"
   name "Gnomac"
-  desc "Full Linux desktop on your Mac, run by OrbStack"
+  desc "Full Linux desktop on your Mac"
   homepage "https://github.com/sscarduzio/gnomac"
 
   depends_on arch: :arm64
-  depends_on macos: :sequoia
+  depends_on macos: :golden_gate
 
   app "Gnomac.app"
 
@@ -83,11 +90,6 @@ cask "gnomac" do
     "~/Library/LaunchAgents/dev.gnomac.login.plist",
     "~/Library/Logs/gnomac.log",
   ]
-
-  caveats <<~EOS
-    Gnomac needs OrbStack 2.3.0 or newer (it never installs it for you):
-      brew install --cask orbstack
-  EOS
 end
 ```
 Submitting to the official `homebrew/cask` is a separate decision (it expects signed, notable apps).
