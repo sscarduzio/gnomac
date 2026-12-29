@@ -3,9 +3,8 @@
 //! the main thread redraws from it, and a poller refreshes the status every 3 s.
 use crate::app::{self, Config, Status};
 use crate::bridge::Kind;
-use crate::orb::{self, Detect, Resources};
 use crate::provision::{self, AGENTS, EXTRAS};
-use crate::{ax, keys};
+use crate::vm::{self, Resources, Vm};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{DefinedClass, MainThreadMarker, MainThreadOnly, Message, define_class, msg_send, sel};
@@ -17,7 +16,6 @@ use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 use std::time::Duration;
 
 mod actions;
-mod hotkey;
 mod pages;
 mod text;
 pub use pages::run;
@@ -31,6 +29,8 @@ struct Shared {
     status: Option<Status>,
     busy: Option<String>,
     progress: Option<f64>,
+    /// a new machine is being made, and the user may stop that
+    cancel: bool,
     message: String,
     /// the row (act tag) the message is about, on the Apps and Import pages. 0: none
     row: isize,
@@ -59,7 +59,9 @@ enum AppState {
 }
 
 static SHARED: Mutex<Shared> =
-    Mutex::new(Shared { update: None, status: None, busy: None, progress: None, message: String::new(), row: 0, marks: vec![], apps: vec![] });
+    Mutex::new(Shared { update: None, status: None, busy: None, progress: None, cancel: false, message: String::new(), row: 0, marks: vec![], apps: vec![] });
+/// Does a Linux window of ours have the Dock's icon? (Controller::follow)
+static LINUX_UP: AtomicBool = AtomicBool::new(false);
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Someone can see Gnomac's window, or part of it (Controller::look): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);
@@ -86,25 +88,6 @@ fn is_busy() -> bool {
 }
 
 use app::log;
-
-/// The clipboard, without waiting for the timer. On the main thread.
-fn clip_now(front: bool) {
-    let c = cfg();
-    let st = current(&c).unwrap_or_default();
-    crate::clip::tick(&c, st.open(), is_busy() || st.locked, front, log);
-}
-
-/// Linux copied something (clip::WAKE), on the reader's thread: the pasteboard is written on the main one.
-fn clip_arrived() {
-    unsafe extern "C" {
-        static _dispatch_main_q: std::ffi::c_void;
-        fn dispatch_async_f(queue: *const std::ffi::c_void, context: *mut std::ffi::c_void, work: extern "C" fn(*mut std::ffi::c_void));
-    }
-    extern "C" fn work(_: *mut std::ffi::c_void) {
-        clip_now(ax::linux_front());
-    }
-    unsafe { dispatch_async_f(&raw const _dispatch_main_q, std::ptr::null_mut(), work) }
-}
 
 /// Run `f` on a worker thread, showing `what` meanwhile; one operation at a time.
 fn work(what: &str, f: impl FnOnce() -> Result<String, String> + Send + 'static) {
@@ -134,7 +117,8 @@ fn work_in(row: isize, what: &str, f: impl FnOnce() -> Result<String, String> + 
         shared(|s| {
             s.busy = None;
             s.progress = None;
-            s.message = r.unwrap_or_else(|e| format!("⚠️ {e}"));
+            s.cancel = false;
+            s.message = r.unwrap_or_else(|e| format!("⚠️ {}", actions::upper(&e)));
         });
         REFRESH.store(true, Ordering::SeqCst);
     });
@@ -148,15 +132,13 @@ fn poller() {
             if ticks % 8 == 0 {
                 crate::bridge::watch_lan();
             }
-            // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs several orbctl
-            // processes (and a shell in the machine).
+            // 3 s while someone looks or something is changing, 30 s otherwise: each poll runs a shell in
+            // the machine.
             let busy = is_busy();
-            let moving = shared(|s| s.status.as_ref().and_then(|p| p.machine.as_ref()).is_some_and(|m| m.state != "running" && m.state != "stopped"));
-            let every = if VISIBLE.load(Ordering::SeqCst) || busy || moving { 12 } else { 120 };
+            let every = if VISIBLE.load(Ordering::SeqCst) || busy { 12 } else { 120 };
             if REFRESH.swap(false, Ordering::SeqCst) || ticks >= every {
                 ticks = 0;
                 let c = cfg();
-                let prev = current(&c);
                 let update = if c.update_check { app::available_update() } else { None }; // cached: one request a day
                 shared(|s| s.update = update);
                 let mut st = app::status(&c, !busy); // takes seconds
@@ -165,11 +147,8 @@ fn poller() {
                     REFRESH.store(true, Ordering::SeqCst); // the desktop was switched meanwhile
                     continue;
                 }
-                if let Some(p) = prev.filter(|p| st.running() && p.about == st.about) {
-                    st.window = st.window.or(p.window);
-                }
                 if !st.unknown() {
-                    app::reconcile_bridges(&c, st.running(), st.open(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
+                    app::reconcile_bridges(&c, st.running(), is_busy() || st.locked); // what the saved setting (GUI or CLI) says
                 }
                 shared(|s| {
                     if busy || st.locked {
@@ -187,15 +166,26 @@ fn poller() {
 }
 
 /// Setup with progress shown in the hero card. Returns whether an open desktop must reopen, and what to tell the user.
-fn set_up(o: &orb::Orb, c: &Config) -> Result<(bool, String), String> {
+fn set_up(o: &Vm, c: &Config) -> Result<(bool, String), String> {
     let done = app::setup(o, c, &mut |ev| match ev {
         provision::Event::Step { index, total, title, skipped } => {
             let p = (index as f64 + if skipped { 1.0 } else { 0.0 }) / total as f64;
             shared(|s| {
                 s.progress = Some(p);
+                s.cancel = false;
                 s.message = format!("Setting up, step {} of {total}: {title}{}", index + 1, if skipped { "" } else { "…" });
             });
             log(&format!("step {}/{total} {title} skipped={skipped}", index + 1));
+            // Linux's window shows it too, until there is a desktop
+            let _ = o.tell(c.machine(), &format!("say Setting up, step {} of {total}: {title}", index + 1));
+        }
+        provision::Event::Making(l) => {
+            log(l);
+            shared(|s| {
+                s.progress = percent(l).or(Some(0.0));
+                s.cancel = !l.starts_with("Starting"); // from then on it is a machine, which stays
+                s.message = format!("{l}…");
+            });
         }
         provision::Event::Line(l) => log(l),
         provision::Event::App(..) => {}
@@ -211,18 +201,24 @@ fn set_up(o: &orb::Orb, c: &Config) -> Result<(bool, String), String> {
     Ok((done.reopen, done.warnings.iter().map(|w| format!("⚠️ {w}")).collect::<Vec<_>>().join(" ")))
 }
 
+/// "Downloading Fedora 45: 35%" is 0.35.
+fn percent(line: &str) -> Option<f64> {
+    line.strip_suffix('%')?.rsplit(' ').next()?.parse::<f64>().ok().map(|p| p / 100.0)
+}
+
 /// Open the desktop, first setting it up if it never was, or if its viewer must be rebuilt. Steps that are only out of
 /// date (a newer Gnomac) wait for the user's yes: see offer_setup_upgrade.
 fn launch() -> Result<String, String> {
-    let (o, c) = (orb::require()?, cfg());
+    let (o, c) = (vm::require()?, cfg());
     let mut note = String::new();
     let ready = match o.machine(c.machine())? {
         None => false,
         Some(m) => {
             if !m.running() {
-                o.run(&["start", c.machine()])?;
+                app::show_soon(&o, c.machine());
+                app::boot(&o, &c)?;
             }
-            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras, orb::SLOW)?;
+            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras, vm::SLOW)?;
             r.installed && !r.viewer_stale
         }
     };
@@ -230,12 +226,12 @@ fn launch() -> Result<String, String> {
         note = set_up(&o, &c)?.1;
     }
     shared(|s| s.message = format!("Opening {}…", c.desktop.name()));
-    let reopen = app::open_window(&o, &c)?;
-    Ok(if reopen.is_empty() { note } else { reopen })
+    app::open_window(&o, &c)?;
+    Ok(note)
 }
 
 fn repair() -> Result<String, String> {
-    let (_, note) = set_up(&orb::require()?, &cfg())?;
+    let (_, note) = set_up(&vm::require()?, &cfg())?;
     Ok(if note.is_empty() { "Setup complete.".into() } else { note })
 }
 
@@ -275,13 +271,12 @@ fn today() -> String {
 mod act {
     pub const LAUNCH: isize = 1;
     pub const CLOSE: isize = 2;
-    pub const START_STOP: isize = 3;
     pub const DELETE: isize = 5;
     pub const FINDER: isize = 6;
     pub const LOG: isize = 7;
     pub const SNAPSHOT: isize = 9;
     pub const RESTORE: isize = 10;
-    pub const EXPORT: isize = 11;
+    pub const CANCEL: isize = 11;
     pub const CAMERA: isize = 12;
     pub const MIC: isize = 13;
     pub const PASSKEY: isize = 14;
@@ -311,18 +306,12 @@ mod lbl {
     pub const MACHINE: isize = 5;
     pub const SNAPSHOTS: isize = 6;
     pub const SETUP: isize = 7;
-    pub const HOST: isize = 8;
-    pub const IP: isize = 9;
-    pub const LINUX_FILES: isize = 10;
-    pub const CMD: isize = 11;
     pub const NEW_VERSION: isize = 12;
     pub const CAMERA: isize = 13;
     pub const MIC: isize = 14;
-    pub const CLIPBOARD: isize = 15;
     pub const APPS: isize = 16;
     pub const IMPORT: isize = 17;
     pub const PASSKEY: isize = 18;
-    pub const LAN: isize = 19;
     pub const AGENTS: isize = 20;
     pub const DARK: isize = 21;
     pub const DONE: isize = 1000; // + act tag: what stands before a row's button
@@ -365,7 +354,6 @@ struct Ui {
     /// the symbol on it: a new picture lays the whole window out again, so only when it changes
     launch_icon: std::cell::Cell<&'static str>,
     logo: Option<Retained<NSImageView>>,
-    linux_windows: RefCell<Vec<i64>>,
     bar: Option<Retained<NSProgressIndicator>>,
     snapshots: Option<Retained<NSPopUpButton>>,
     desktop: Option<Retained<NSPopUpButton>>,
@@ -401,39 +389,19 @@ define_class!(
         #[unsafe(method(tick:))]
         fn tick(&self, _t: &NSTimer) {
             self.look();
+            self.follow();
             let c = cfg();
             let st = current(&c).unwrap_or_default();
-            let busy = is_busy() || st.locked;
-            keys::tap::tick(&c, busy, log);
-            hotkey::lock_key(ax::linux_front(), log);
-            crate::clip::tick(&c, st.open(), busy, ax::linux_front(), log);
             let ask = ACCESS_READY.load(Ordering::SeqCst) != 0 || actions::older_setup(&c, &st).is_some();
             self.draw(c, st);
             static TICKS: AtomicU32 = AtomicU32::new(0);
             let ticks = TICKS.fetch_add(1, Ordering::SeqCst);
-            if !VISIBLE.load(Ordering::SeqCst) && ticks.is_multiple_of(8) {
-                let (now, ui) = (ax::linux_windows(), self.ivars().borrow());
-                if ui.linux_windows.replace(now.clone()) != now {
-                    REFRESH.store(true, Ordering::SeqCst); // perhaps the desktop, opened or closed from Linux
-                }
-            }
             if ticks % 1200 == 1199 {
                 show_logo(self.mtm(), self.ivars().borrow().logo.as_deref()); // every 10 minutes
             }
             if ask && NSApplication::sharedApplication(self.mtm()).modalWindow().is_none() {
-                // not from here: the timer waits for its callback, and with it keys, clipboard and window would freeze
+                // not from here: the timer waits for its callback, and with it the window would freeze
                 unsafe { self.performSelector_withObject_afterDelay(sel!(prompts), None, 0.0) };
-            }
-        }
-
-        /// Another app came to the front. A Linux window: what was copied on the Mac must be there before the user pastes.
-        #[unsafe(method(activated:))]
-        fn activated(&self, n: &NSNotification) {
-            let app = n.userInfo().and_then(|i| i.objectForKey(unsafe { NSWorkspaceApplicationKey })).and_then(|a| a.downcast::<NSRunningApplication>().ok());
-            let linux = app.is_some_and(|a| ax::is_linux_apps(&a));
-            hotkey::lock_key(linux, log);
-            if linux {
-                clip_now(true); // by the notification: NSWorkspace may still name the app before
             }
         }
 
@@ -478,9 +446,7 @@ define_class!(
                     "fullscreen" => self.handle(act::FULLSCREEN),
                     "update" => {
                         self.show();
-                        if confirm(MainThreadMarker::from(self), "Update the Linux system?", "Gnomac takes a snapshot, then updates the Linux system and its apps.", "Update") {
-                            self.handle(act::UPDATE);
-                        }
+                        self.handle(act::UPDATE);
                     }
                     _ => {}
                 }
@@ -553,10 +519,17 @@ fn pref(key: &str) -> isize {
 
 const CPU: &[u64] = &[0, 2, 4, 6, 8];
 const MEM_GB: &[u64] = &[0, 4, 8, 12, 16];
-const DISK_GB: &[u64] = &[0, 64, 128, 256];
+/// 0: as it is; it can only grow
+const DISK_GB: &[u64] = &[0, 128, 256, 512];
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn percent_of_a_download() {
+        assert_eq!(super::percent("Downloading Fedora 45: 35%"), Some(0.35));
+        assert_eq!(super::percent("Unpacking Linux's disk"), None);
+    }
+
     #[test]
     fn the_christmas_logo_has_its_week() {
         assert!(!super::christmas("1219") && super::christmas("1220") && super::christmas("1227") && !super::christmas("1228"));

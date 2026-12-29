@@ -1,8 +1,8 @@
 //! "Import from Mac Chrome": copies a Mac Chrome profile's logins (cookies, saved passwords), bookmarks and history
 //! into Linux Chrome's Default profile. Mac Chrome encrypts secrets with a key from the Keychain; Linux Chrome reads
 //! "v10" secrets with its fixed built-in key. So each secret is decrypted with the Mac key and re-encrypted with the
-//! Linux one, in memory, and sent to the machine over orbctl's stdin; nothing decrypted touches the disk on the Mac.
-use crate::orb::Orb;
+//! Linux one, in memory, and sent to the machine over ssh's stdin; nothing decrypted touches the disk on the Mac.
+use crate::vm::Vm;
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -164,8 +164,8 @@ pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data: t
     Full Disk Access (Import… in the app opens it for you), then try again.";
 
 fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
-    let out = crate::orb::output_within(Command::new("/usr/bin/sqlite3").arg(db).arg(sql), Duration::from_secs(60))?;
-    crate::orb::ok(out, &db.display().to_string())
+    let out = crate::vm::output_within(Command::new("/usr/bin/sqlite3").arg(db).arg(sql), Duration::from_secs(60))?;
+    crate::vm::ok(out, &db.display().to_string())
 }
 
 /// Passwords saved to a Google Account are in a database of their own, which Linux Chrome empties unless it is signed in
@@ -236,11 +236,11 @@ fn major(version: &str) -> u32 {
 }
 
 /// Linux Chrome must be closed and no older than Mac Chrome (an older one can't open newer databases).
-pub fn preflight(o: &Orb, machine: &str) -> Result<(), String> {
+pub fn preflight(o: &Vm, machine: &str) -> Result<(), String> {
     let out = o.script_within(
         machine,
         "pgrep -xu $(id -u) chrome >/dev/null && echo RUNNING; google-chrome-stable --version 2>/dev/null || echo MISSING",
-        Some(crate::orb::SLOW),
+        Some(crate::vm::SLOW),
         &mut |_| {},
     )?;
     if out.contains("MISSING") {
@@ -261,7 +261,7 @@ pub fn preflight(o: &Orb, machine: &str) -> Result<(), String> {
 }
 
 /// Returns e.g. "412 cookies, 37 passwords, bookmarks, history".
-pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
+pub fn import(o: &Vm, machine: &str, profile: &str) -> Result<String, String> {
     preflight(o, machine)?;
     let src = chrome_dir().join(profile);
     if !src.is_dir() {
@@ -323,7 +323,7 @@ pub fn import(o: &Orb, machine: &str, profile: &str) -> Result<String, String> {
 }
 
 /// Header line, then each file's bytes, into the guest script's stdin.
-fn send(o: &Orb, machine: &str, header: &str, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
+fn send(o: &Vm, machine: &str, header: &str, files: &[(&str, Vec<u8>)]) -> Result<(), String> {
     let input: Vec<u8> = [header.as_bytes(), b"\n"].concat().into_iter().chain(files.iter().flat_map(|(_, d)| d.iter().copied())).collect();
     o.python(machine, GUEST, &[], &input, Duration::from_secs(300)).map(drop).map_err(|e| format!("import into Linux Chrome failed: {e}"))
 }

@@ -3,7 +3,7 @@
 //! the same object in ~/.t3/userdata/client-settings.json. Chrome's localStorage is a LevelDB: read just that key
 //! here (log files + snappy-compressed tables) and send only the settings into the machine, merged over what's there.
 //! Settings stored on a T3 server (models, providers) come with the environment, not from here.
-use crate::orb::Orb;
+use crate::vm::Vm;
 use std::path::Path;
 
 const ORIGIN: &[u8] = b"_https://app.t3.codes\x00\x01";
@@ -276,7 +276,7 @@ pub fn find() -> Result<(Json, Json), String> {
 const GUEST: &str = include_str!("../guest/t3-import.py");
 
 /// Settings into client-settings.json (merged; old file kept), the rest into T3's own browser storage.
-pub fn import(o: &Orb, machine: &str) -> Result<String, String> {
+pub fn import(o: &Vm, machine: &str) -> Result<String, String> {
     let (settings, storage) = find()?;
     let (n, m) = (settings.len(), storage.len());
     let input = serde_json::json!({ "settings": settings, "storage": storage }).to_string();

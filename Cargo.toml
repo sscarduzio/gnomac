@@ -2,12 +2,13 @@
 name = "gnomac"
 version = "0.3.2"
 edition = "2024"
-description = "A full Linux desktop on your Mac, with OrbStack as the only backend"
+description = "A full Linux desktop on your Mac"
 publish = false
 license = "GPL-2.0-or-later"
 
 [dependencies]
 serde_json = "1"
+libc = "0.2"
 objc2 = "0.6"
 objc2-foundation = "0.3"
 objc2-app-kit = "0.3"

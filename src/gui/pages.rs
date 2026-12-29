@@ -209,9 +209,10 @@ impl Builder<'_> {
         let bar = NSProgressIndicator::new(mtm);
         bar.setIndeterminate(false);
         bar.setHidden(true);
-        size(&bar, Some(220.0), None);
+        size(&bar, Some(130.0), None); // beside the longest button and Cancel
         self.ui.bar = Some(bar.clone());
-        let texts = vstack(mtm, &[&title, &status, &detail, &hstack(mtm, &[&launch, &bar], 14.0)], 6.0);
+        let cancel = self.button("Cancel", act::CANCEL);
+        let texts = vstack(mtm, &[&title, &status, &detail, &hstack(mtm, &[&launch, &bar, &cancel], 14.0)], 6.0);
         texts.setCustomSpacing_afterView(14.0, &detail);
         let hero = hstack(mtm, &[&icon, &texts], 26.0);
         hero.setEdgeInsets(NSEdgeInsets { top: 24.0, left: 24.0, bottom: 24.0, right: 24.0 });
@@ -238,7 +239,6 @@ impl Builder<'_> {
                 pref("immersive"),
             ),
             self.switch_row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", lbl::KEYBOARD, pref("keyboard_match")),
-            self.switch_row("command", NSColor::systemOrangeColor(), "Cmd as Super in Full Screen", lbl::CMD, pref("cmd_capture")),
             self.row(
                 "rectangle.stack.fill",
                 NSColor::systemIndigoColor(),
@@ -400,7 +400,6 @@ impl Builder<'_> {
             self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", lbl::CAMERA, act::CAMERA),
             self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", lbl::MIC, act::MIC),
             self.switch_row("person.badge.key.fill", NSColor::systemBlueColor(), "Phone Passkeys", lbl::PASSKEY, act::PASSKEY),
-            self.row("network", NSColor::systemBlueColor(), "Local Network", lbl::LAN, None),
             self.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None),
             self.row(
                 "lock.open.fill",
@@ -414,24 +413,23 @@ impl Builder<'_> {
     }
 
     fn sharing(&mut self) -> Views {
-        let home = format!("{} has the same path inside Linux, and is \"Mac Home\" in Files.", app::mac_home());
+        let clip = "What you copy on one side pastes on the other. Takes effect the next time the desktop opens.";
+        let folder = format!("{} is one folder for both, at the same path in Linux. Linux sees no other files of this Mac.", app::shared_dir().display());
         let rows = [
-            self.switch_row("doc.on.clipboard", NSColor::systemIndigoColor(), "Share Clipboard", lbl::CLIPBOARD, pref("clipboard")),
-            self.row("house.fill", NSColor::systemTealColor(), "Mac Home in Linux", home.as_str(), None),
-            self.button_row("externaldrive.fill", NSColor::systemBlueColor(), "Linux Files on the Mac", lbl::LINUX_FILES, "Show in Finder", act::FINDER),
+            self.switch_row("doc.on.clipboard", NSColor::systemIndigoColor(), "Share Clipboard", clip, pref("clipboard")),
+            self.button_row("folder.fill", NSColor::systemBlueColor(), "Shared Folder", folder.as_str(), "Show in Finder", act::FINDER),
         ];
         vec![view(&card(self.mtm, &rows))]
     }
 
     fn network(&mut self) -> Views {
         let rows = [
-            self.row("globe", NSColor::systemBlueColor(), "Hostname", lbl::HOST, None),
-            self.row("point.3.connected.trianglepath.dotted", NSColor::systemIndigoColor(), "Address", lbl::IP, None),
+            self.row("wifi", NSColor::systemGreenColor(), "Internet", "Linux uses the Mac's connection. There is nothing to set up.", None),
             self.row(
-                "wifi",
-                NSColor::systemGreenColor(),
-                "Online for Apps",
-                "Linux uses the Mac's connection; apps always see it as online (NetworkManager is off).",
+                "globe",
+                NSColor::systemBlueColor(),
+                "Linux Servers on the Mac",
+                "A server on port 3000 in Linux is http://localhost:3000 on this Mac. Other devices can't reach it.",
                 None,
             ),
         ];
@@ -444,19 +442,11 @@ impl Builder<'_> {
         size(&snapshots, Some(210.0), None);
         self.ui.snapshots = Some(snapshots.clone());
         let snap = hstack(mtm, &[&snapshots, &self.button("Restore…", act::RESTORE), &self.button("Take", act::SNAPSHOT)], 6.0);
-        let run = hstack(mtm, &[&self.button("Close", act::CLOSE), &self.button("Start", act::START_STOP)], 6.0);
+        let stop = self.button("Shut Down", act::CLOSE);
         let rows = [
-            self.row("cpu.fill", NSColor::systemPurpleColor(), "State", lbl::MACHINE, Some(view(&run))),
+            self.row("cpu.fill", NSColor::systemPurpleColor(), "State", lbl::MACHINE, Some(view(&stop))),
             self.button_row("slider.horizontal.3", NSColor::systemPinkColor(), "Resources", lbl::RESOURCES, "Configure…", act::RESOURCES),
             self.row("clock.arrow.circlepath", NSColor::systemOrangeColor(), "Snapshots", lbl::SNAPSHOTS, Some(view(&snap))),
-            self.button_row(
-                "archivebox.fill",
-                NSColor::systemBrownColor(),
-                "Backup",
-                "A full copy of the machine to ~/gnomac backups (OrbStack can import it).",
-                "Export…",
-                act::EXPORT,
-            ),
             self.button_row("wrench.and.screwdriver.fill", NSColor::systemGrayColor(), "Setup", lbl::SETUP, "Repair", act::REPAIR),
             self.button_row(
                 "trash.fill",
@@ -494,13 +484,6 @@ impl Builder<'_> {
                 pref("update_check"),
             ),
             self.button_row("shippingbox.fill", NSColor::systemIndigoColor(), "Version", lbl::NEW_VERSION, "Download", act::DOWNLOAD),
-            self.switch_row(
-                "power",
-                NSColor::systemGrayColor(),
-                "Desktop Starts with the Machine",
-                "It comes back by itself after OrbStack or the Mac restarts.",
-                pref("autostart"),
-            ),
         ];
         vec![view(&card(self.mtm, &rows))]
     }
@@ -582,8 +565,7 @@ impl Builder<'_> {
         item("Launch", act::LAUNCH, "");
         let fs = item("Full Screen", act::FULLSCREEN, "f");
         fs.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command);
-        hotkey::register(self.target.retain(), fs);
-        item("Close", act::CLOSE, "");
+        item("Shut Down Linux", act::CLOSE, "");
         item("Update System", act::UPDATE, "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         item("Mac Camera in Linux", act::CAMERA, "");
@@ -696,7 +678,7 @@ fn first_page() -> usize {
 
 /// A picture of the page in a file. `clicks` (GNOMAC_CLICK, for tests) come first, comma-separated: an app's id clicks its box,
 /// "install" the button, "undo" the one beside it; "yes" or "no" is the answer to questions from then on, which are printed
-/// (without one: no); "setup" runs setup; "say" prints the Apps page as text; "wait" waits for the work to end; a number waits that many
+/// (without one: no); "launch" is the big button; "cancel" the one that stops a download; "setup" runs setup; "say" prints the Apps page as text; "wait" waits for the work to end; a number waits that many
 /// seconds; "file.png" takes a picture in between.
 fn picture(ctrl: &Controller, root: &NSView, file: &str, clicks: &str) {
     *ANSWER.lock().unwrap() = Some(false);
@@ -721,6 +703,8 @@ fn picture(ctrl: &Controller, root: &NSView, file: &str, clicks: &str) {
             "install" => ctrl.click(act::INSTALL),
             "undo" => ctrl.click(act::UNDO),
             "yes" | "no" => *ANSWER.lock().unwrap() = Some(step == "yes"),
+            "launch" => ctrl.handle(act::LAUNCH),
+            "cancel" => ctrl.click(act::CANCEL),
             "setup" => ctrl.handle(act::REPAIR), // as the first launch does it, without opening the desktop
             id if EXTRAS.iter().any(|e| e.0 == id) => ctrl.click(extra_tag(id)),
             n if n.parse::<u64>().is_ok() => std::thread::sleep(Duration::from_secs(n.parse().unwrap())),
@@ -776,19 +760,16 @@ pub fn run() {
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) }; // alerts don't stop it
-    let events = NSWorkspace::sharedWorkspace().notificationCenter();
     unsafe {
-        events.addObserver_selector_name_object(target, sel!(activated:), Some(NSWorkspaceDidActivateApplicationNotification), None);
         let center = NSNotificationCenter::defaultCenter();
         center.addObserver_selector_name_object(target, sel!(uncovered:), Some(NSWindowDidChangeOcclusionStateNotification), Some(&window));
     }
-    crate::clip::WAKE.get_or_init(|| clip_arrived);
     poller();
     window.center();
     ctrl.redraw();
     ctrl.show();
     let c = cfg();
-    if c.launch_on_open && orb::detect_orb().is_some() {
+    if c.launch_on_open && vm::require().is_ok() {
         work(&format!("Launching {}", c.desktop.name()), launch);
     }
     let _keep = (status_item, ctrl);

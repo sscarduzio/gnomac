@@ -1,13 +1,14 @@
 //! What the GUI and the CLI both do: settings, status, and the machine/window operations.
 use crate::bridge::{self, Kind};
-use crate::orb::{self, Detect, Machine, Orb, Snapshot};
 use crate::provision::{Desktop, Recorded};
-use crate::{ax, image, provision};
+use crate::vm::{self, Machine, Snapshot, Vm};
+use crate::{first, provision};
+use objc2_app_kit::{NSApplicationActivationOptions, NSRunningApplication};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicU64, Ordering::SeqCst};
-use std::time::{Duration, Instant};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::SeqCst};
+use std::time::Duration;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
@@ -17,16 +18,12 @@ pub struct Config {
     pub machines: [String; provision::DESKTOPS.len()],
     /// the optional apps for machines not set up yet (a set-up machine's own record says what it has)
     pub extras: Vec<String>,
-    /// The desktop opens full screen (macOS full screen of OrbStack's window)
+    /// The desktop opens in macOS full screen
     pub immersive: bool,
     /// Linux keyboard layout follows the Mac's (Mac variant of the xkb layout)
     pub keyboard_match: bool,
-    /// Cmd as Super in full screen (needs Accessibility, granted by the user)
-    pub cmd_capture: bool,
     pub dark: bool,
     pub large_text: bool,
-    /// The desktop starts with the machine (systemd user unit enabled)
-    pub autostart: bool,
     /// Launch the desktop when the app opens
     pub launch_on_open: bool,
     /// Bridges the user turned on: resumed whenever the desktop opens (after a logout, reboot or machine stop)
@@ -34,7 +31,7 @@ pub struct Config {
     pub mic: bool,
     /// Phone passkeys: Linux Chrome hears the passkey advertisements the Mac hears
     pub passkey: bool,
-    /// Text and images copied on the Mac paste in Linux and back (KDE Plasma)
+    /// Text and images copied on the Mac paste in Linux and back
     pub clipboard: bool,
     /// once a day, ask GitHub whether a newer Gnomac exists
     pub update_check: bool,
@@ -51,10 +48,8 @@ impl Default for Config {
             extras: vec![],
             immersive: false,
             keyboard_match: true,
-            cmd_capture: true,
             dark: false,
             large_text: false,
-            autostart: true,
             launch_on_open: false,
             camera: false,
             mic: false,
@@ -80,12 +75,10 @@ const fn pref(key: &'static str, cli: &'static str, in_guest: bool, field: fn(&m
     Pref { key, cli, field, in_guest }
 }
 pub const PREFS: &[Pref] = &[
-    pref("immersive", "immersive", true, |c| &mut c.immersive),
+    pref("immersive", "immersive", false, |c| &mut c.immersive),
     pref("keyboard_match", "keyboard", true, |c| &mut c.keyboard_match),
-    pref("cmd_capture", "cmd-capture", false, |c| &mut c.cmd_capture),
     pref("dark", "dark", true, |c| &mut c.dark),
     pref("large_text", "large-text", true, |c| &mut c.large_text),
-    pref("autostart", "autostart", true, |c| &mut c.autostart),
     pref("launch_on_open", "launch-on-open", false, |c| &mut c.launch_on_open),
     pref("camera", "camera", false, |c| &mut c.camera),
     pref("mic", "mic", false, |c| &mut c.mic),
@@ -244,12 +237,10 @@ fn prefs_script(cfg: &Config, now: &str) -> String {
     let b = |x: bool| if x { "1" } else { "0" };
     let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
     format!(
-        "P_FULLSCREEN={} P_DARK={} P_XKB={} P_LARGE_TEXT={} P_AUTOSTART={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
-        b(cfg.immersive && cfg.desktop.fills_screen_itself(ax::trusted())),
+        "P_FULLSCREEN=0 P_AUTOSTART=0 P_DARK={} P_XKB={} P_LARGE_TEXT={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
         b(cfg.dark),
         provision::shq(xkb),
         b(cfg.large_text),
-        b(cfg.autostart),
         provision::shq(&cfg.switched.join(" ")),
         provision::asset("pref.sh"),
         provision::asset(cfg.desktop.prefs())
@@ -257,17 +248,8 @@ fn prefs_script(cfg: &Config, now: &str) -> String {
 }
 
 /// Push the preferences into the running machine, live while the desktop runs. `now`: the one just switched, or "".
-/// Returns what the user should know.
-pub fn apply_prefs(o: &Orb, cfg: &Config, now: &str) -> Result<String, String> {
-    o.peek(cfg.machine(), &prefs_script(cfg, now), orb::SLOW).map(|out| reopen_note(cfg, &out))
-}
-
-/// Immersive is read when the desktop starts, and an open one is never restarted behind the user's back.
-fn reopen_note(cfg: &Config, out: &str) -> String {
-    if !out.contains("GNOMAC_REOPEN") || (cfg.immersive && ax::trusted()) {
-        return String::new(); // Gnomac switches the open window to full screen itself
-    }
-    format!("Immersive Mode is now {}: close and reopen {} to see it.", if cfg.immersive { "on" } else { "off" }, cfg.desktop.name())
+pub fn apply_prefs(o: &Vm, cfg: &Config, now: &str) -> Result<(), String> {
+    o.peek(cfg.machine(), &prefs_script(cfg, now), vm::SLOW).map(drop)
 }
 
 /// "Open Gnomac at login": a LaunchAgent that opens the app bundle.
@@ -299,17 +281,9 @@ pub fn set_login_item(on: bool) -> Result<(), String> {
     std::fs::write(login_plist(), p).map_err(|e| e.to_string())
 }
 
-/// Machine names become hostnames (<name>.orb.local) and appear in shell commands.
+/// Machine names are folders on the Mac and appear in shell commands.
 pub fn valid_machine_name(n: &str) -> bool {
     !n.is_empty() && n.len() <= 63 && n.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-') && !n.starts_with('-')
-}
-
-/// The GNOME window's title is this + the machine name (set by guest/gnome-session.sh via the patched viewer).
-pub const WINDOW_TITLE: &str = "GNOME — ";
-
-/// How the open desktop's window is found (see Desktop::window_rule).
-fn window_rule(cfg: &Config) -> String {
-    cfg.desktop.window_rule(cfg.machine())
 }
 
 pub fn mac_home() -> String {
@@ -328,14 +302,14 @@ pub fn log_path() -> PathBuf {
 pub struct Status {
     /// the machine this is about: dropped when the settings name another one
     pub about: String,
-    pub orb: Option<Detect>,
+    /// the part of Gnomac that runs Linux, or why it can't
+    pub vm: Option<Result<Vm, String>>,
     /// None: it doesn't exist, or (with `error`) unknown
     pub machine: Option<Machine>,
     /// What setup recorded in the machine. None: not running, or unknown.
     pub setup: Option<Recorded>,
-    pub window: Option<bool>,
     pub snapshots: Option<Vec<Snapshot>>,
-    pub resources: Option<orb::Resources>,
+    pub resources: Option<vm::Resources>,
     /// The Mac's keyboard layout name, e.g. "Finnish"
     pub mac_layout: Option<String>,
     pub login_item: bool,
@@ -346,19 +320,13 @@ pub struct Status {
 }
 
 impl Status {
-    pub fn orb(&self) -> Option<Orb> {
-        match &self.orb {
-            Some(Detect::Ready { orbctl, .. }) => Some(Orb { bin: orbctl.clone() }),
-            _ => None,
-        }
+    pub fn vm(&self) -> Option<Vm> {
+        self.vm.clone()?.ok()
     }
     pub fn running(&self) -> bool {
         self.machine.as_ref().is_some_and(Machine::running)
     }
-    pub fn open(&self) -> bool {
-        self.window == Some(true)
-    }
-    /// OrbStack didn't say whether the machine exists.
+    /// Nobody could say whether the machine exists.
     pub fn unknown(&self) -> bool {
         self.machine.is_none() && self.error.is_some()
     }
@@ -375,15 +343,9 @@ impl Status {
 /// (setup steps, the desktop's version); off while an action runs.
 pub fn status(cfg: &Config, probe: bool) -> Status {
     let m = cfg.machine();
-    let mut s = Status {
-        about: m.into(),
-        orb: Some(orb::detect()),
-        mac_layout: mac_layout(),
-        login_item: login_item(),
-        locked: setup_running(m),
-        ..Default::default()
-    };
-    let Some(o) = s.orb() else { return s };
+    let mut s =
+        Status { about: m.into(), vm: Some(vm::require()), mac_layout: mac_layout(), login_item: login_item(), locked: setup_running(m), ..Default::default() };
+    let Some(o) = s.vm() else { return s };
     match o.machine(m) {
         Ok(m) => s.machine = m,
         Err(e) => {
@@ -392,34 +354,47 @@ pub fn status(cfg: &Config, probe: bool) -> Status {
         }
     }
     if s.machine.is_none() {
-        s.window = Some(false);
         return s;
     }
     let mut keep = |e: String| s.error = Some(e);
     s.snapshots = o.snapshots(m).map_err(&mut keep).ok();
     s.resources = o.resources(m).map_err(&mut keep).ok();
-    if !s.machine.as_ref().is_some_and(Machine::running) {
-        s.window = Some(false);
-        return s;
-    }
-    s.window = find_window(&o, cfg).map(|w| w.is_some()).map_err(&mut keep).ok();
-    if probe && !s.locked {
-        s.setup = provision::recorded(&o, m, cfg.desktop, &cfg.extras, orb::QUICK).map_err(&mut keep).ok();
+    if s.machine.as_ref().is_some_and(Machine::running) && probe && !s.locked {
+        s.setup = provision::recorded(&o, m, cfg.desktop, &cfg.extras, vm::QUICK).map_err(&mut keep).ok();
     }
     s
 }
 
-/// The open desktop's window id. Only our titled window counts: the stock viewer's "Mutter Development Kit" could be
-/// another machine's.
-pub fn find_window(o: &Orb, cfg: &Config) -> Result<Option<u64>, String> {
-    if let Some(id) = o.window_ids(&window_rule(cfg))?.into_iter().next() {
-        return Ok(Some(id));
-    }
-    // KWin's own title: this machine's only if its KWin runs without our library (opened by an older Gnomac)
-    let old = if cfg.desktop == provision::Desktop::Kde { o.window_ids(provision::KWIN_OUTPUT)?.into_iter().next() } else { None };
-    let Some(id) = old.filter(|_| o.running(cfg.machine()).unwrap_or(true)) else { return Ok(None) };
-    let ours = r#"p=$(pgrep -xu "$(id -u)" kwin_wayland_wr | head -1); [ -z "$p" ] || grep -qa libgnomac-title "/proc/$p/environ" || echo ours"#;
-    Ok(o.peek(cfg.machine(), ours, orb::QUICK)?.contains("ours").then_some(id))
+/// Start Linux, in its window, in full screen with Immersive Mode.
+pub fn boot(o: &Vm, cfg: &Config) -> Result<(), String> {
+    o.start_in(cfg.machine(), cfg.immersive)
+}
+
+/// Bring the desktop's window to the front. macOS lets only the app in front do that. (GNOMAC_BACKGROUND: tests take nobody's
+/// keyboard.) False: there is no window yet.
+pub fn show_window(o: &Vm, machine: &str) -> bool {
+    let app = o.pid(machine).and_then(NSRunningApplication::runningApplicationWithProcessIdentifier);
+    app.is_some_and(|a| background() || a.activateWithOptions(NSApplicationActivationOptions::empty()))
+}
+
+/// The same for a window that is about to open: Linux takes some seconds more than its window.
+pub fn show_soon(o: &Vm, machine: &str) {
+    let (o, m) = (o.clone(), machine.to_string());
+    std::thread::spawn(move || {
+        (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(100));
+            show_window(&o, &m)
+        })
+    });
+}
+
+pub fn background() -> bool {
+    std::env::var_os("GNOMAC_BACKGROUND").is_some()
+}
+
+/// The one folder of the Mac that Linux sees, at the same path. (GNOMAC_SHARE: in tests)
+pub fn shared_dir() -> PathBuf {
+    std::env::var_os("GNOMAC_SHARE").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(mac_home()).join("Gnomac"))
 }
 
 fn lock_file(machine: &str) -> PathBuf {
@@ -444,38 +419,39 @@ pub fn setup_running(machine: &str) -> bool {
 }
 
 /// Create the machine if needed, then provision it. `on` gets progress events.
-pub fn setup(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<provision::Done, String> {
+pub fn setup(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<provision::Done, String> {
     let _held = lock_setup(cfg.machine())?;
     setup_locked(o, cfg, on)
 }
 
-fn setup_locked(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<provision::Done, String> {
+fn setup_locked(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<provision::Done, String> {
     let machine = cfg.machine();
-    // A machine still being created (by another click, or an interrupted run) finishes on OrbStack's side.
-    let deadline = Instant::now() + Duration::from_secs(600);
-    while o.machine(machine)?.is_some_and(|m| m.state == "creating") && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_secs(2));
-    }
     match o.machine(machine)? {
         None => {
-            image::new_machine(o, machine, cfg.desktop, &mut |l| on(provision::Event::Line(l)))?;
+            CANCEL.store(false, SeqCst);
+            first::new_machine(o, machine, cfg.desktop, &CANCEL, &mut |l| on(provision::Event::Making(l)))?;
         }
         Some(m) => {
-            image::refuse(&m, cfg.desktop)?;
-            if !m.running() {
-                o.run(&["start", machine])?;
-            }
+            first::refuse(&m, cfg.desktop)?;
+            o.start(machine)?;
         }
     }
     let done = provision::run(o, machine, cfg.desktop, &mac_home(), &cfg.extras, on)?;
     apply_prefs(o, cfg, "")?;
+    // a new machine started without a desktop
+    o.exec(machine, true, &["systemctl", "start", DESKTOP_UNIT], b"", vm::SLOW)?;
     Ok(done)
 }
+
+/// Set: a new machine's download and unpacking stop, and nothing of it stays.
+pub static CANCEL: AtomicBool = AtomicBool::new(false);
+/// Linux's service that is the desktop; the engine starts it with Linux.
+const DESKTOP_UNIT: &str = "desk";
 
 /// Remove optional apps, then install others: how each went. For a machine not set up yet it is a choice, followed at setup:
 /// no outcomes then.
 pub fn set_extras(
-    o: &Orb,
+    o: &Vm,
     remove: &[&str],
     install: &[&str],
     on: &mut dyn FnMut(provision::Event),
@@ -485,9 +461,9 @@ pub fn set_extras(
     if let Some(there) = o.machine(m)? {
         let _held = lock_setup(m)?;
         if !there.running() {
-            o.run(&["start", m])?;
+            boot(o, &cfg)?;
         }
-        if provision::recorded(o, m, cfg.desktop, &[], orb::SLOW)?.installed {
+        if provision::recorded(o, m, cfg.desktop, &[], vm::SLOW)?.installed {
             let mut change = |ids: &[&str], install| match ids {
                 [] => Ok(vec![]),
                 _ => provision::set_extras(o, m, cfg.desktop, &mac_home(), ids, install, on),
@@ -504,7 +480,7 @@ pub fn set_extras(
 
 /// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
 /// A stopped machine is left stopped: the setting is saved and its unit follows at the next open_window.
-pub fn set_bridge(o: &Orb, cfg: &Config, kind: Kind, on: bool) -> Result<(), String> {
+pub fn set_bridge(o: &Vm, cfg: &Config, kind: Kind, on: bool) -> Result<(), String> {
     if o.running(cfg.machine())? {
         bridge::guest(o, cfg.machine(), kind, on)?;
         if kind == Kind::Camera && on && !cfg.camera {
@@ -522,10 +498,9 @@ pub fn set_bridge(o: &Orb, cfg: &Config, kind: Kind, on: bool) -> Result<(), Str
 }
 
 /// Capture exactly the bridges the saved setting has on, into the current machine, while it runs. Called by the app's
-/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started. Passkeys: only while the
-/// desktop is open.
-pub fn reconcile_bridges(cfg: &Config, machine_running: bool, open: bool, busy: bool) {
-    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic), (Kind::Passkey, cfg.passkey && open)] {
+/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started.
+pub fn reconcile_bridges(cfg: &Config, machine_running: bool, busy: bool) {
+    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic), (Kind::Passkey, cfg.passkey)] {
         let want = on && machine_running;
         let current = bridge::capturing(k);
         if current.as_deref().is_some_and(|m| !want || m != cfg.machine() || bridge::state(k) == bridge::State::Refused) {
@@ -541,61 +516,35 @@ fn pause_bridges() {
     Kind::ALL.into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
 }
 
-pub fn stop_machine(o: &Orb, machine: &str) -> Result<(), String> {
+pub fn stop_machine(o: &Vm, machine: &str) -> Result<(), String> {
     pause_bridges();
-    o.run(&["stop", machine]).map(drop)
+    o.stop(machine)
 }
 
-/// Returns what the user should know.
-pub fn open_window(o: &Orb, cfg: &Config) -> Result<String, String> {
+/// Start Linux if it is off, bring what was changed meanwhile in line, and show its window.
+pub fn open_window(o: &Vm, cfg: &Config) -> Result<(), String> {
     let machine = cfg.machine();
-    if !o.running(machine)? {
-        o.run(&["start", machine])?;
-    }
+    show_soon(o, machine);
+    boot(o, cfg)?;
     provision::refuse_other_desktop(o, machine, cfg.desktop)?;
     // an older Gnomac's machine, its upgrade put off, may not have them all: it opens all the same
     let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {} || true\n", if on { "enable" } else { "disable" }, k.unit());
-    let viewer = if cfg.desktop.has_viewer() { provision::viewer_current() } else { "true".into() };
-    // Before the desktop starts: OrbStack's environment. Then, also when it started with the machine, the preferences
-    // changed since they were last applied (the machine was stopped, or the other desktop selected) and the bridges.
-    let start = format!(
-        "{viewer} || {{ echo VIEWER_STALE; exit 0; }}\nuserbus\nsystemctl --user is-active -q gnomac-session || session_env\n(set +e; trap - ERR\n{}\n)\n{}{}{}systemctl --user start gnomac-session",
+    // The preferences changed since they were last applied (the machine was off, or the other desktop selected) and the bridges.
+    // The desktop runs already, unless someone stopped it
+    let script = format!(
+        "userbus\n(set +e; trap - ERR\n{}\n)\n{}{}{}sudo -n systemctl start {DESKTOP_UNIT}",
         prefs_script(cfg, ""),
         unit(cfg.camera, Kind::Camera),
         unit(cfg.mic, Kind::Mic),
         unit(cfg.passkey, Kind::Passkey)
     );
-    // the unit itself waits up to 120 s for OrbStack's display
-    let out = o.script_within(machine, &provision::step_script(&start, &mac_home()), Some(orb::SLOW * 2), &mut |_| {})?;
-    if out.contains("VIEWER_STALE") {
-        return Err("Fedora updated mutter since GNOME's window viewer was built: click Set up / Repair to rebuild it (about 20 s).".into());
-    }
-    let deadline = Instant::now() + Duration::from_secs(90);
-    loop {
-        if let Ok(Some(id)) = find_window(o, cfg) {
-            o.run(&["apps", "show", &id.to_string()])?;
-            // Immersive: the window opens maximized; real full screen when Gnomac may do it
-            if cfg.immersive && ax::trusted() {
-                std::thread::sleep(Duration::from_millis(500));
-                let _ = ax::fullscreen(&window_rule(cfg), Some(true));
-            }
-            return Ok(reopen_note(cfg, &out));
-        }
-        if Instant::now() > deadline {
-            return Err(format!(
-                "{} did not open a window within 90 s. If {} updated it, click Set up / Repair. Log in the machine: /run/user/<uid>/gnomac-session.log",
-                cfg.desktop.name(),
-                cfg.desktop.system()
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(500));
-    }
+    o.script_within(machine, &provision::step_script(&script, &mac_home()), Some(vm::SLOW), &mut |_| {}).map(drop)
 }
 
 // rpm -q fails when one of the packages isn't installed: each desktop has only its own
 const UPDATE_SCRIPT: &str = r#"set -euo pipefail
 pk() { { rpm -q gnome-shell mutter mutter-devkit kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null || true; } | sort; }
-# GNOME Software's offline updates need a reboot through a session manager that --devkit doesn't have.
+# no update of GNOME Software's own at the next start, on top of this one
 sudo -n dnf5 offline clean >/dev/null 2>&1 || true
 B=$(pk)
 # GNOME can't open without a viewer built for its mutter: build the new one first, or leave GNOME as it is this time
@@ -621,17 +570,15 @@ bash -lc 'omarchy-update -y' </dev/null
 "#;
 
 /// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to the next Fedora), after a
-/// `pre-update-*` snapshot, then rerun setup so the viewer and Flatpak's GPU driver follow. Once that worked, only
+/// `pre-update-*` snapshot, for which Linux shuts down, then rerun setup so the viewer and Flatpak's GPU driver follow. Once that worked, only
 /// the last 2 of those snapshots are kept. Returns what the user should know.
-pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
+pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
     let machine = cfg.machine();
     let _held = lock_setup(machine)?;
-    if !o.running(machine)? {
-        o.run(&["start", machine])?;
-    }
+    stop_machine(o, machine)?;
+    let name = o.snapshot(machine, Some(&format!("pre-update-{}", stamp())))?;
+    boot(o, cfg)?;
     provision::refuse_other_desktop(o, machine, cfg.desktop)?;
-    let name = format!("pre-update-{}", stamp());
-    o.run(&["snapshot", "create", machine, &name])?;
     on(provision::Event::Line(&format!("snapshot {name}")));
     let hint = |e: String| {
         format!(
@@ -644,7 +591,7 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
     let out = o.script(machine, if cfg.desktop.on_fedora() { UPDATE_SCRIPT } else { OMARCHY_UPDATE }, &mut |l| on(provision::Event::Line(l))).map_err(hint)?;
     let done = setup_locked(o, cfg, on).map_err(hint)?;
     for n in old_updates(o.snapshots(machine).unwrap_or_default().into_iter().map(|s| s.name).collect()) {
-        if let Err(e) = o.run(&["snapshot", "delete", machine, &n]) {
+        if let Err(e) = o.delete_snapshot(machine, &n) {
             on(provision::Event::Line(&format!("snapshot {n} not deleted: {e}")));
         }
     }
@@ -659,8 +606,8 @@ pub fn update(o: &Orb, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Re
         );
     }
     note.extend(done.warnings);
-    if (done.reopen || out.contains("GNOMAC_SHELL_CHANGED")) && matches!(find_window(o, cfg), Ok(Some(_))) {
-        note.push("Close and reopen the desktop to use what changed.".into());
+    if done.reopen || out.contains("GNOMAC_SHELL_CHANGED") {
+        note.push("Restart Linux to use what changed.".into());
     }
     Ok(note.join(" "))
 }
@@ -673,66 +620,39 @@ fn old_updates(mut names: Vec<String>) -> Vec<String> {
     names
 }
 
-/// Switch the open desktop's window in or out of macOS full screen, live, through Accessibility (OrbStack's own full
-/// screen leaves a see-through title strip). Without that permission the caller explains how to do it by hand.
-pub fn toggle_fullscreen(o: &Orb, cfg: &Config) -> Result<(), String> {
-    let id = find_window(o, cfg)?.ok_or("The desktop is not open")?;
-    if !ax::trusted() {
-        return Err(NEEDS_AX.into());
-    }
-    let rule = window_rule(cfg);
-    if let Ok(()) = ax::fullscreen(&rule, None) {
-        return Ok(());
-    }
-    // Accessibility only sees windows on the current Space: bring the desktop's Space up, then try again.
-    o.run(&["apps", "show", &id.to_string()])?;
-    let mut r = Err(String::new());
-    for _ in 0..10 {
-        std::thread::sleep(Duration::from_millis(300));
-        r = ax::fullscreen(&rule, None);
-        if r.is_ok() {
-            break;
-        }
-    }
-    r
-}
-
-pub const NEEDS_AX: &str = "needs-accessibility";
-
-/// End the desktop's session. On a stopped machine there is none: nothing to do.
-pub fn close_window(o: &Orb, cfg: &Config) -> Result<(), String> {
+/// Switch the open desktop's window in or out of macOS full screen.
+pub fn toggle_fullscreen(o: &Vm, cfg: &Config) -> Result<(), String> {
     if !o.running(cfg.machine())? {
-        return Ok(());
+        return Err("The desktop is not open".into());
     }
-    o.peek(cfg.machine(), "systemctl --user stop gnomac-session", orb::SLOW).map(drop)
+    show_window(o, cfg.machine());
+    o.tell(cfg.machine(), "full")
 }
 
-pub fn backup_dir() -> PathBuf {
-    PathBuf::from(mac_home()).join("gnomac backups")
-}
-
-/// Full copy of the machine to a file (OrbStack pauses the machine meanwhile). Returns the file.
-pub fn export(o: &Orb, machine: &str) -> Result<PathBuf, String> {
-    let dir = backup_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let file = dir.join(format!("{machine}-{}.tar.zst", stamp()));
-    o.run(&["export", machine, &file.to_string_lossy()])?;
-    Ok(file)
-}
-
-/// Put a snapshot back; the machine is stopped afterwards.
-pub fn restore(o: &Orb, machine: &str, snapshot: &str) -> Result<(), String> {
-    pause_bridges();
+/// Put a snapshot back; Linux is off afterwards. Returns the name of the snapshot that keeps what was replaced.
+pub fn restore(o: &Vm, machine: &str, snapshot: &str) -> Result<String, String> {
+    stop_machine(o, machine)?;
     bridge::forget_token(machine); // the snapshot may hold an older one
-    o.run(&["snapshot", "restore", "-f", machine, snapshot]).map(drop)
+    o.restore(machine, snapshot)
 }
 
-pub fn delete(o: &Orb, machine: &str) -> Result<(), String> {
-    pause_bridges();
+pub fn delete(o: &Vm, machine: &str) -> Result<(), String> {
+    stop_machine(o, machine)?;
     bridge::forget_token(machine); // a new machine with this name makes its own
-    o.run(&["delete", "-f", machine])?;
+    o.delete(machine)?;
     let _ = std::fs::remove_file(lock_file(machine));
     Ok(())
+}
+
+/// A snapshot of the disk needs Linux off: it shuts down for it and comes back.
+pub fn snapshot(o: &Vm, cfg: &Config, name: Option<&str>) -> Result<String, String> {
+    let was = o.running(cfg.machine())?;
+    stop_machine(o, cfg.machine())?;
+    let name = o.snapshot(cfg.machine(), name);
+    if was {
+        boot(o, cfg)?;
+    }
+    name
 }
 
 pub const RELEASES: &str = "https://github.com/sscarduzio/gnomac/releases/latest";
@@ -780,7 +700,7 @@ fn parse_release_cache(text: &str) -> (u64, String) {
 fn latest_release() -> Option<String> {
     let mut curl = Command::new("/usr/bin/curl");
     curl.args(["-fsS", "--max-time", "15", "https://api.github.com/repos/sscarduzio/gnomac/releases/latest"]);
-    let out = orb::output_within(&mut curl, Duration::from_secs(20)).ok().filter(|o| o.status.success())?;
+    let out = vm::output_within(&mut curl, Duration::from_secs(20)).ok().filter(|o| o.status.success())?;
     parse_tag(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -975,10 +895,6 @@ mod tests {
             let out = apply_in(&home, &c, "");
             assert!(out.contains(dark) && !out.contains(text), "{out}");
             assert!(!apply_in(&home, &c, "").contains("SET"));
-            // Immersive needs a restart of the open session: said once, not done
-            c.immersive = true;
-            assert_eq!(apply_in(&home, &c, "").contains("GNOMAC_REOPEN"), desktop.fills_screen_itself(ax::trusted()));
-            assert!(!apply_in(&home, &c, "").contains("GNOMAC_REOPEN"));
             std::fs::remove_dir_all(&home).unwrap();
         }
     }

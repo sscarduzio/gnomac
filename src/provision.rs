@@ -5,7 +5,7 @@
 //! A step is skipped only when its recorded version is the current one *and* its check passes, so a failed
 //! run resumes where it stopped, a newer app (bumped version or changed asset) redoes just what changed, and
 //! drift inside the machine (a mutter update, NetworkManager re-enabled) is repaired on the next run.
-use crate::orb::Orb;
+use crate::vm::Vm;
 use std::collections::BTreeMap;
 use std::time::Duration;
 
@@ -165,29 +165,12 @@ impl Desktop {
             Desktop::Omarchy => "sed -nE 's/^VERSION_ID=\"?([0-9]+(\\.[0-9]+)*).*/VERSION=\\1/p' /etc/os-release",
         }
     }
-    /// How the desktop's Mac window is found (`title_matches`). GNOME: our patched viewer names it after the machine.
-    /// KDE and Omarchy: our library names KWin's and Hyprland's (guest/kde/window-title.c, guest/omarchy/window.c).
-    pub fn window_rule(self, machine: &str) -> String {
-        match self {
-            Desktop::Gnome => format!("{}{machine}", crate::app::WINDOW_TITLE),
-            Desktop::Kde => format!("{KDE_TITLE}{machine}"),
-            Desktop::Omarchy => format!("{OMARCHY_TITLE}{machine}"),
-        }
-    }
     /// The script that applies the app's preferences.
     pub fn prefs(self) -> &'static str {
         match self {
             Desktop::Gnome => "prefs.sh",
             Desktop::Kde => "kde/prefs.sh",
             Desktop::Omarchy => "omarchy/prefs.sh",
-        }
-    }
-    /// What a tap of Option opens, if anything.
-    pub fn launcher(self) -> Option<&'static str> {
-        match self {
-            Desktop::Gnome => Some("overview"),
-            Desktop::Kde => Some("launcher"),
-            Desktop::Omarchy => None,
         }
     }
     /// The step that makes the machine one that can be opened.
@@ -202,26 +185,6 @@ impl Desktop {
     pub fn has_viewer(self) -> bool {
         self == Desktop::Gnome
     }
-    /// Immersive Mode: should the desktop's own window fill the screen when it opens? `trusted`: Gnomac may switch it to
-    /// real macOS full screen. KWin's and Hyprland's own full screen leaves a see-through title strip: only without that.
-    pub fn fills_screen_itself(self, trusted: bool) -> bool {
-        self == Desktop::Gnome || !trusted
-    }
-    /// GNOME's viewer shares the Mac's clipboard itself; nested KWin and Hyprland have no path to it (src/clip.rs).
-    pub fn needs_clipboard_bridge(self) -> bool {
-        self != Desktop::Gnome
-    }
-}
-
-const KDE_TITLE: &str = "KDE Plasma — ";
-const OMARCHY_TITLE: &str = "Omarchy — ";
-/// In KWin's own title, "KDE Wayland Compositor WL-0 — Press right control...", all but this is translated to Plasma's
-/// language. A Plasma opened by Gnomac 0.2.1 or older has it.
-pub const KWIN_OUTPUT: &str = "WL-0";
-
-/// `rule`: Desktop::window_rule, or KWIN_OUTPUT. A window with KWin's own title could be any KDE machine's.
-pub fn title_matches(rule: &str, title: &str) -> bool {
-    title == rule || ((rule == KWIN_OUTPUT || rule.starts_with(KDE_TITLE)) && title.contains(KWIN_OUTPUT))
 }
 
 pub struct Step {
@@ -560,6 +523,8 @@ pub enum Event<'a> {
         skipped: bool,
     },
     Line(&'a str),
+    /// a new machine is being made: what is going on, like "Downloading Fedora 45: 35%"
+    Making(&'a str),
     /// An app of `set_extras`: starting (None), or how it went
     App(&'static str, Option<&'a Result<(), String>>),
 }
@@ -599,8 +564,8 @@ fn desktop_of(text: &str) -> Option<Desktop> {
 }
 
 /// An error when the running machine was set up for another desktop than `want`.
-pub fn refuse_other_desktop(orb: &Orb, machine: &str, want: Desktop) -> Result<(), String> {
-    match desktop_of(&orb.peek(machine, LOOK, crate::orb::SLOW)?).filter(|d| *d != want) {
+pub fn refuse_other_desktop(vm: &Vm, machine: &str, want: Desktop) -> Result<(), String> {
+    match desktop_of(&vm.peek(machine, LOOK, crate::vm::SLOW)?).filter(|d| *d != want) {
         None => Ok(()),
         Some(d) => Err(other_desktop(machine, d, want)),
     }
@@ -622,14 +587,14 @@ pub struct Done {
 }
 
 /// Desktop files written by this Gnomac, for what runs before setup does (Update System builds the viewer).
-pub fn refresh_files(orb: &Orb, machine: &str, desktop: Desktop) -> Result<(), String> {
-    if orb.check(machine, &assets_check(desktop))? { Ok(()) } else { orb.ask(machine, &assets_script(desktop)).map(drop) }
+pub fn refresh_files(vm: &Vm, machine: &str, desktop: Desktop) -> Result<(), String> {
+    if vm.check(machine, &assets_check(desktop))? { Ok(()) } else { vm.ask(machine, &assets_script(desktop)).map(drop) }
 }
 
 /// Run a step and see that it worked.
-fn apply_step(orb: &Orb, machine: &str, s: &Step, (check, apply): (&str, &str), on: &mut dyn FnMut(Event)) -> Result<(), String> {
-    orb.script(machine, apply, &mut |l| on(Event::Line(l))).map_err(|e| format!("{}: {e}", s.title))?;
-    if orb.check(machine, check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) }
+fn apply_step(vm: &Vm, machine: &str, s: &Step, (check, apply): (&str, &str), on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    vm.script(machine, apply, &mut |l| on(Event::Line(l))).map_err(|e| format!("{}: {e}", s.title))?;
+    if vm.check(machine, check)? { Ok(()) } else { Err(format!("{}: finished, but its check still fails", s.title)) }
 }
 
 /// How it went with one app.
@@ -685,7 +650,7 @@ pub fn choose(list: &mut Vec<String>, id: &str, install: bool) {
 /// another; one that fails holds up only what needs it.
 /// ponytail: no parallel downloads: most use dnf, which takes turns anyway; split download from install if this is too slow.
 pub fn set_extras(
-    orb: &Orb,
+    vm: &Vm,
     machine: &str,
     desktop: Desktop,
     mac_home: &str,
@@ -693,12 +658,12 @@ pub fn set_extras(
     install: bool,
     on: &mut dyn FnMut(Event),
 ) -> Result<Vec<Outcome>, String> {
-    refuse_other_desktop(orb, machine, desktop)?;
+    refuse_other_desktop(vm, machine, desktop)?;
     if !desktop.on_fedora() {
         return Err(format!("{} has an installer of its own for apps: use that", desktop.name()));
     }
     if install {
-        refresh_files(orb, machine, desktop)?; // set up by an older Gnomac, it lacks what a newer step uses
+        refresh_files(vm, machine, desktop)?; // set up by an older Gnomac, it lacks what a newer step uses
     }
     let mut all: Vec<Outcome> = vec![];
     let mut steps: Vec<_> = STEPS.iter().filter(|s| ids.iter().any(|id| along_with(id, install).any(|e| e == s.id))).collect();
@@ -707,17 +672,17 @@ pub fn set_extras(
     }
     for s in steps {
         let script = |f: &str| step_script(&format!("{f}_{}", s.id), mac_home);
-        if !install && !ids.contains(&s.id) && orb.check(machine, &script("has")) == Ok(false) {
+        if !install && !ids.contains(&s.id) && vm.check(machine, &script("has")) == Ok(false) {
             continue; // would go along, but isn't there
         }
         let check = script("check");
-        let there = install && orb.check(machine, &check) == Ok(true);
+        let there = install && vm.check(machine, &check) == Ok(true);
         on(Event::App(s.id, None));
         let r = match all.iter().find(|(e, r)| install && r.is_err() && needs(s.id, e)) {
             Some((e, _)) => Err(format!("it needs {}, which failed", name_of(e))),
-            None if !install => remove_extra(orb, machine, mac_home, s.id, on),
-            None => if there { Ok(()) } else { apply_step(orb, machine, s, (&check, &script("apply")), on) }
-                .and_then(|_| orb.ask(machine, &record_script(s.id, &step_version(s, desktop))).map(drop)),
+            None if !install => remove_extra(vm, machine, mac_home, s.id, on),
+            None => if there { Ok(()) } else { apply_step(vm, machine, s, (&check, &script("apply")), on) }
+                .and_then(|_| vm.ask(machine, &record_script(s.id, &step_version(s, desktop))).map(drop)),
         };
         let r = r.map_err(|e| e.strip_prefix(&format!("{}: ", s.title)).unwrap_or(&e).trim().to_string());
         if let Err(e) = &r {
@@ -731,17 +696,17 @@ pub fn set_extras(
     Ok(all)
 }
 
-fn remove_extra(orb: &Orb, machine: &str, mac_home: &str, id: &str, on: &mut dyn FnMut(Event)) -> Result<(), String> {
-    orb.script(machine, &step_script(&format!("remove_{id}"), mac_home), &mut |l| on(Event::Line(l)))?;
-    orb.ask(machine, &format!("sed -i '/^{id} /d' {STATE_FILE}")).map(drop)
+fn remove_extra(vm: &Vm, machine: &str, mac_home: &str, id: &str, on: &mut dyn FnMut(Event)) -> Result<(), String> {
+    vm.script(machine, &step_script(&format!("remove_{id}"), mac_home), &mut |l| on(Event::Line(l)))?;
+    vm.ask(machine, &format!("sed -i '/^{id} /d' {STATE_FILE}")).map(drop)
 }
 
 /// Run every selected step in order. Stops at the first failure (a rerun resumes there), except for two that never hold
 /// up the rest. A viewer that can't be built: a warning while the one there matches the installed mutter, else an error
 /// at the end (GNOME can't open). An extra: a warning, and as it isn't recorded, no later run tries it again unasked.
 /// `chose`: the extras for a machine that was never set up.
-pub fn run(orb: &Orb, machine: &str, desktop: Desktop, mac_home: &str, chose: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
-    refuse_other_desktop(orb, machine, desktop)?;
+pub fn run(vm: &Vm, machine: &str, desktop: Desktop, mac_home: &str, chose: &[String], on: &mut dyn FnMut(Event)) -> Result<Done, String> {
+    refuse_other_desktop(vm, machine, desktop)?;
     // A machine without a finished session is new: an empty record has every preference applied (guest/pref.sh)
     let mark = format!(
         "mkdir -p ~/.config/gnomac ~/.local/state/gnomac && echo {} > ~/.config/gnomac/desktop
@@ -749,13 +714,13 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
         desktop.id(),
         look_for_extras()
     );
-    let there = orb.ask(machine, &mark)?;
+    let there = vm.ask(machine, &mark)?;
     let state = parse_state(&there);
     let (gone, extras) = extras_of(&there, desktop, chose);
     for id in gone {
         // removed inside Linux: that stands, and what it left behind (a launcher) goes too
         on(Event::Line(&format!("{id} was removed in Linux")));
-        remove_extra(orb, machine, mac_home, id, on)?;
+        remove_extra(vm, machine, mac_home, id, on)?;
     }
     let steps = selected(desktop, &extras);
     let total = steps.len();
@@ -770,16 +735,16 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
         };
         let recorded = state.get(s.id).map(String::as_str);
         // Skip the check when the version is stale anyway: it saves a round trip.
-        let check_ok = recorded == Some(want.as_str()) && orb.check(machine, &check)?;
+        let check_ok = recorded == Some(want.as_str()) && vm.check(machine, &check)?;
         if decide(recorded, &want, check_ok) == Action::Skip {
             on(Event::Step { index, total, title: s.title, skipped: true });
             continue;
         }
         on(Event::Step { index, total, title: s.title, skipped: false });
-        match apply_step(orb, machine, s, (&check, &apply), on) {
+        match apply_step(vm, machine, s, (&check, &apply), on) {
             Err(e) if s.id == "viewer" => {
                 on(Event::Line(&e));
-                if orb.check(machine, &viewer_current())? {
+                if vm.check(machine, &viewer_current())? {
                     done.warnings.push(format!("The window viewer was not rebuilt and stays as it was (Repair tries again). {e}"));
                 } else {
                     no_viewer = Some(e);
@@ -799,14 +764,14 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
             }
             r => r?,
         }
-        orb.ask(machine, &record_script(s.id, &want))?;
+        vm.ask(machine, &record_script(s.id, &want))?;
         done.reopen |= !s.extra && !QUIET.contains(&s.id);
     }
     if let Some(e) = no_viewer {
         return Err(format!("{e}\nEverything else is set up, but {} can't open without its window viewer: Repair tries again.", desktop.name()));
     }
     // which Gnomac last set the machine up: the app offers a setup upgrade only when this differs from itself
-    orb.ask(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")))?;
+    vm.ask(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")))?;
     Ok(done)
 }
 
@@ -843,10 +808,10 @@ impl Recorded {
 }
 
 /// `chose`: the extras for a machine that was never set up.
-pub fn recorded(orb: &Orb, machine: &str, desktop: Desktop, chose: &[String], limit: Duration) -> Result<Recorded, String> {
+pub fn recorded(vm: &Vm, machine: &str, desktop: Desktop, chose: &[String], limit: Duration) -> Result<Recorded, String> {
     let stale = if desktop.has_viewer() { format!("{} || echo VIEWER_STALE", viewer_current()) } else { "true".into() };
     let look = format!("{LOOK}; {}; {stale}\n{}", desktop.look_for_version(), look_for_extras());
-    Ok(parse_recorded(&orb.peek(machine, &look, limit)?, desktop, chose))
+    Ok(parse_recorded(&vm.peek(machine, &look, limit)?, desktop, chose))
 }
 
 fn parse_recorded(out: &str, desktop: Desktop, chose: &[String]) -> Recorded {
@@ -953,7 +918,7 @@ mod tests {
         for (fedora, gnome) in [("44", "50"), ("45", "51")] {
             assert!(meta.contains(&format!("\"{gnome}\"")), "extension's shell-version lacks GNOME {gnome} (Fedora {fedora})");
         }
-        assert!(["44", "45"].contains(&crate::image::FEDORA), "add the image's Fedora to the list above");
+        assert!(["44", "45"].contains(&crate::first::FEDORA), "add the image's Fedora to the list above");
     }
 
     #[test]
@@ -977,14 +942,6 @@ mod tests {
         let oma: Vec<_> = selected(Desktop::Omarchy, &["chrome".into(), "claude".into()]).iter().map(|s| s.id).collect();
         assert_eq!(oma, ["assets", "omadesktop", "layer", "omawindow", "media", "trust", "network", "oma", "audio", "files", "omasession"]);
         assert!(oma.iter().all(|id| *id == "assets" || !step_code(id).unwrap().lines().any(|l| l.contains("dnf") || l.contains("rpm "))));
-        assert!(title_matches(&Desktop::Omarchy.window_rule("m"), "Omarchy — m") && !title_matches(&Desktop::Omarchy.window_rule("m"), "Omarchy — m2"));
-        assert!(asset("omarchy/window.c").contains(&format!("\"{OMARCHY_TITLE}%s\"")));
-        let kde = Desktop::Kde.window_rule("m");
-        assert!(title_matches(&kde, "KDE Wayland Compositor WL-0 — Press right control key to grab pointer"));
-        assert!(title_matches(&kde, "KDE-Wayland-Compositor WL-0 — Drücken sie die rechte Strg-Taste, um den Mauszeiger einzufangen"));
-        assert!(title_matches(&kde, "KDE Plasma — m") && !title_matches(&kde, "KDE Plasma — m2") && !title_matches(&kde, "GNOME — gnome"));
-        assert!(asset("kde/window-title.c").contains(&format!("u\"{KDE_TITLE}\"")));
-        assert!(title_matches("GNOME — gnome", "GNOME — gnome") && !title_matches("GNOME — gnome", "GNOME — gnome2"));
     }
 
     #[test]
@@ -1038,7 +995,7 @@ mod tests {
                    case "$s" in *$'\n'apply_telegram$'\n'*|*$'\n'check_telegram$'\n'*) echo no network; exit 1;; esac"#,
                 log.display()
             );
-            crate::orb::fake_orb(name, "running", &format!("{body}; true"))
+            crate::vm::fake_vm(name, "running", &format!("{body}; true"))
         };
         // a first setup: the desktop is there all the same, and the user is told
         let o = orb("apps-new", r"DESKTOP=\n");
@@ -1053,7 +1010,7 @@ mod tests {
         let seen = std::fs::read_to_string(&log).unwrap();
         assert!(seen.contains("remove_t3code\n") && seen.contains("/^t3code /d"), "{seen}");
         assert!(!seen.contains("apply_t3code\n") && !seen.contains("apply_telegram\n"), "{seen}");
-        [log, o.bin, o2.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
+        [log, o.root, o2.root].iter().for_each(|f| drop(std::fs::remove_file(f).or_else(|_| std::fs::remove_dir_all(f))));
     }
 
     #[test]
@@ -1066,11 +1023,11 @@ mod tests {
                ! grep -qx has_whatsapp <<<"$s" || ! grep -qx remove_chrome $L"#,
             log.display()
         );
-        let o = crate::orb::fake_orb("along", "running", &body);
+        let o = crate::vm::fake_vm("along", "running", &body);
         let all = set_extras(&o, "m", Desktop::Gnome, "/Users/me", &["chrome"], false, &mut |_| {}).unwrap();
         assert_eq!(all.iter().map(|a| (a.0, a.1.is_ok())).collect::<Vec<_>>(), [("whatsapp", true), ("chrome", true)]);
         assert_eq!(std::fs::read_to_string(&log).unwrap(), "remove_whatsapp\nremove_chrome\n");
-        [log, o.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
+        [log, o.root].iter().for_each(|f| drop(std::fs::remove_file(f).or_else(|_| std::fs::remove_dir_all(f))));
     }
 
     #[test]
@@ -1084,7 +1041,7 @@ mod tests {
                [ -z "$c" ] || grep -qx "apply_${{c#check_}}" $L || exit 1; true"#,
             log.display()
         );
-        let o = crate::orb::fake_orb("several", "running", &body);
+        let o = crate::vm::fake_vm("several", "running", &body);
         let seen = std::cell::RefCell::new(vec![]);
         let mut on = |ev: Event| {
             if let Event::App(id, r) = ev {
@@ -1106,7 +1063,7 @@ mod tests {
         let no = |id| (id, Err("no".to_string()));
         assert_eq!(summary(&[("omp", Ok(()))], &[("claude", Ok(())), no("codex")]), "1 removed, 1 installed, Codex terminal command failed: no");
         assert_eq!(summary(&[no("omp")], &[("claude", Ok(()))]), "1 installed, removing Oh My Pi terminal command failed: no");
-        [log, o.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
+        [log, o.root].iter().for_each(|f| drop(std::fs::remove_file(f).or_else(|_| std::fs::remove_dir_all(f))));
     }
 
     #[test]
@@ -1178,8 +1135,8 @@ mod tests {
                grep -oE "^apply_[a-z0-9]+$|echo '[a-z0-9]+ [^']*'" <<<"$s" | grep -v '()' >> {}"#,
             log.display()
         );
-        let orb = crate::orb::fake_orb("steps", "running", &format!("{body}; true"));
-        let err = run(&orb, "m", Desktop::Gnome, "/Users/me", &[], &mut |_| {}).unwrap_err();
+        let vm = crate::vm::fake_vm("steps", "running", &format!("{body}; true"));
+        let err = run(&vm, "m", Desktop::Gnome, "/Users/me", &[], &mut |_| {}).unwrap_err();
         assert!(err.contains("no source") && err.contains("Everything else is set up"), "{err}");
         let seen = std::fs::read_to_string(&log).unwrap();
         let after: Vec<_> = STEPS.iter().filter(|s| !s.extra && s.desktops.contains(&Desktop::Gnome)).skip_while(|s| s.id != "viewer").skip(1).collect();
@@ -1189,6 +1146,6 @@ mod tests {
         }
         // neither the viewer nor the whole setup counts as done
         assert!(!seen.contains("echo 'viewer ") && !seen.contains("echo 'gnomac "), "{seen}");
-        [log, orb.bin].iter().for_each(|f| drop(std::fs::remove_file(f)));
+        [log, vm.root].iter().for_each(|f| drop(std::fs::remove_file(f).or_else(|_| std::fs::remove_dir_all(f))));
     }
 }

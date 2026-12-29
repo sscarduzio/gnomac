@@ -3,13 +3,12 @@
 //! into this binary) and gives it to the machine's helper (guest/mac-media.c), which dials in and is a PipeWire camera
 //! ("Mac Camera") or source ("Mac Microphone") there. Same process: macOS asks permission for Gnomac.
 //! The capture lives as long as the app; the poller keeps it in line with the saved setting (`app::reconcile_bridges`).
-use crate::orb::{self, Orb};
+use crate::vm::{self, Vm};
 use std::collections::BTreeMap;
 use std::ffi::{CStr, CString};
-use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, ToSocketAddrs};
 use std::path::PathBuf;
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
 
 unsafe extern "C" {
     fn gnomac_capture_start(kind: i32, host: *const std::ffi::c_char, port: u16, token: *const std::ffi::c_char);
@@ -61,8 +60,6 @@ pub enum Kind {
 /// Where Gnomac waits for the machine's camera and microphone helpers, on the Mac's 127.0.0.1 only.
 pub const MEDIA_PORT: u16 = 5610;
 /// TCP ports of the guest's other bridge services (their units pass the same number; a test checks).
-pub const KEYS_PORT: u16 = 5602;
-pub const CLIP_PORT: u16 = 5603;
 pub const PASSKEY_PORT: u16 = 5604;
 /// The bridges' shared secret in the machine, relative to the user's home (guest/sinkauth.py makes it).
 pub const TOKEN_PATH: &str = ".config/gnomac/bridge.token";
@@ -175,7 +172,7 @@ pub fn capturing(kind: Kind) -> Option<String> {
 }
 static CAPTURING: Mutex<[Option<String>; 3]> = Mutex::new([None, None, None]);
 
-/// Bridge tokens by machine, read once: later connections need no `orbctl run`.
+/// Bridge tokens by machine, read once: later connections need no look inside Linux.
 static TOKENS: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
 
 pub fn forget_token(machine: &str) {
@@ -188,69 +185,12 @@ fn token(machine: &str) -> Result<String, String> {
     if let Some(t) = TOKENS.lock().unwrap().get(machine) {
         return Ok(t.clone());
     }
-    let t = orb::require()?.peek(machine, &format!("cat ~/{TOKEN_PATH}"), orb::QUICK)?.trim().to_string();
+    let t = vm::require()?.peek(machine, &format!("cat ~/{TOKEN_PATH}"), vm::QUICK)?.trim().to_string();
     if t.is_empty() {
         return Err("no bridge token in the machine yet (run Repair)".into());
     }
     TOKENS.lock().unwrap().insert(machine.into(), t.clone());
     Ok(t)
-}
-
-/// Wait (5 s at most) for the service's "ok" after the token.
-fn await_ack(s: &mut TcpStream) -> Result<(), String> {
-    use std::io::Read;
-    s.set_read_timeout(Some(Duration::from_secs(5))).ok();
-    let mut b = [0u8; 3];
-    let r = s.read_exact(&mut b).map_err(|e| format!("no answer from the machine's helper ({e})"));
-    s.set_read_timeout(None).ok();
-    r?;
-    if &b == b"ok\n" { Ok(()) } else { Err("the machine's helper refused the connection".into()) }
-}
-
-/// Connect to a bridge service in the machine: token sent, "ok" received. A failure may be an old token (a machine
-/// made again under the same name): the next try reads it afresh.
-pub fn dial(machine: &str, port: u16) -> Result<TcpStream, String> {
-    use std::io::Write;
-    let token = token(machine)?;
-    let addr = address(machine, port)?;
-    let mut s = TcpStream::connect_timeout(&addr, Duration::from_secs(2)).map_err(|e| {
-        if e.kind() == std::io::ErrorKind::HostUnreachable {
-            ask_lan(addr);
-            if lan_denied() {
-                return LAN_DENIED.into();
-            }
-        }
-        e.to_string()
-    })?;
-    set_lan_denied(None);
-    s.set_nodelay(true).ok();
-    let r = writeln!(s, "{token}").map_err(|e| e.to_string()).and_then(|_| await_ack(&mut s));
-    r.inspect_err(|_| forget_token(machine))?;
-    Ok(s)
-}
-
-/// When to try a connection again: at once for another machine, else after a pause that doubles with each failure.
-pub struct Retry {
-    machine: String,
-    pause: Duration,
-    at: Option<Instant>,
-}
-
-impl Retry {
-    const FIRST: Duration = Duration::from_secs(1);
-    pub const fn new() -> Self {
-        Retry { machine: String::new(), pause: Self::FIRST, at: None }
-    }
-    pub fn due(&mut self, machine: &str) -> bool {
-        if self.machine != machine {
-            *self = Retry { machine: machine.into(), ..Self::new() };
-        }
-        self.at.is_none_or(|t| Instant::now() >= t)
-    }
-    pub fn failed(&mut self, most: Duration) {
-        self.at = Some(Instant::now() + self.pause);
-        self.pause = (self.pause * 2).min(most);
-    }
 }
 
 /// Start capturing into the machine. macOS asks for camera/mic permission the first time.
@@ -276,20 +216,20 @@ pub fn pause(kind: Kind) {
 }
 
 /// Is Chrome open in the machine? (It looks for Bluetooth only when it starts.)
-pub fn chrome_runs(o: &Orb, machine: &str) -> bool {
-    o.peek(machine, "pgrep -cxu $(id -u) chrome || true", orb::QUICK).is_ok_and(|n| n.trim() != "0")
+pub fn chrome_runs(o: &Vm, machine: &str) -> bool {
+    o.peek(machine, "pgrep -cxu $(id -u) chrome || true", vm::QUICK).is_ok_and(|n| n.trim() != "0")
 }
 
 /// Mac Camera was switched from off to on: if the desktop keeps a "no" about Chrome and the camera, it asks again
 /// (guest/chrome-camera.py). Not worth failing the switch for.
-pub fn ask_again(o: &Orb, machine: &str) {
-    let _ = o.peek(machine, &format!("python3 {}/chrome-camera.py ask-again", crate::provision::GUEST_DIR), orb::QUICK);
+pub fn ask_again(o: &Vm, machine: &str) {
+    let _ = o.peek(machine, &format!("python3 {}/chrome-camera.py ask-again", crate::provision::GUEST_DIR), vm::QUICK);
 }
 
 /// The machine side: enabled units come back with the machine.
-pub fn guest(o: &Orb, machine: &str, kind: Kind, on: bool) -> Result<(), String> {
+pub fn guest(o: &Vm, machine: &str, kind: Kind, on: bool) -> Result<(), String> {
     let verb = if on { "enable" } else { "disable" };
-    o.peek(machine, &format!("systemctl --user {verb} --now {}", kind.unit()), orb::SLOW).map(drop)
+    o.peek(machine, &format!("systemctl --user {verb} --now {}", kind.unit()), vm::SLOW).map(drop)
 }
 
 #[cfg(test)]
@@ -300,17 +240,14 @@ mod tests {
     #[test]
     fn mac_and_guest_agree() {
         use crate::provision::asset;
-        for (unit, sink, port) in [("mac-keys", "key-sink", KEYS_PORT), ("mac-passkey", "passkey-sink", PASSKEY_PORT)] {
-            let u = asset(&format!("units/{unit}.service"));
-            assert!(u.contains(&format!("{}/{sink}.py {port}\n", crate::provision::GUEST_DIR)), "{unit}: {u}");
-        }
+        let u = asset("units/mac-passkey.service");
+        assert!(u.contains(&format!("{}/passkey-sink.py {PASSKEY_PORT}\n", crate::provision::GUEST_DIR)), "{u}");
         for what in ["camera", "mic"] {
             let u = asset(&format!("units/mac-{what}.service"));
             assert!(u.contains(&format!("GNOMAC_PORT={MEDIA_PORT}\n")) && u.contains(&format!("{}/mac-media {what} ", crate::provision::GUEST_DIR)), "{u}");
         }
-        assert!(asset("kde/mac-clip.service").contains(&format!("clip-sink.py {CLIP_PORT}\n")));
+        assert!(asset("kde/mac-clip.service").contains("clip-sink.py 5603\n")); // the engine dials it (clip.m)
         assert!(asset("sinkauth.py").contains(&format!("'~/{TOKEN_PATH}'")));
-        assert!(asset("gnome-session.sh").contains(&format!("MDK_WINDOW_TITLE=\"{}$(hostname -s)\"", crate::app::WINDOW_TITLE)));
     }
 
     #[test]
@@ -327,15 +264,5 @@ mod tests {
     fn an_allowed_address_is_not_called_forbidden() {
         ask_lan("127.0.0.1:9".parse().unwrap());
         assert!(!lan_denied());
-    }
-
-    #[test]
-    fn retries_back_off_and_start_over_for_another_machine() {
-        let mut r = Retry::new();
-        assert!(r.due("a"));
-        r.failed(Duration::from_secs(3));
-        r.failed(Duration::from_secs(3));
-        assert!(!r.due("a") && r.pause == Duration::from_secs(3), "{:?}", r.pause);
-        assert!(r.due("b") && r.pause == Retry::FIRST);
     }
 }
