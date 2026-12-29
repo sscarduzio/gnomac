@@ -9,17 +9,18 @@ export PATH=$W/dep/venv/bin:/opt/homebrew/opt/bison/bin:/opt/homebrew/opt/flex/b
 say() { echo "$(date +%T) $*"; }
 
 build() {
-    mkdir -p dep; [ -x dep/venv/bin/mako-render ] || { python3 -m venv dep/venv; dep/venv/bin/pip -q install mako pyyaml packaging; }
+    export MACOSX_DEPLOYMENT_TARGET=26.0 # as in the Makefile
+    mkdir -p dep; [ -x dep/venv/bin/mako-render ] || { python3 -m venv dep/venv; dep/venv/bin/pip -q install mako==1.4.3 markupsafe==3.0.4 pyyaml==6.0.5 packaging==26.4; }
     for d in libkrun virglrenderer mesa gvproxy; do
         [ -e dep/$d ] && continue
         say "$d: sources and patches"; read -r url base < patches/$d/BASE; rm -rf dep/$d.new; git init -q dep/$d.new; git -C dep/$d.new remote add origin "$url"
         git -C dep/$d.new fetch -q --depth 1 origin "$base"; git -C dep/$d.new checkout -q -b open-base FETCH_HEAD
-        git -C dep/$d.new -c user.name=gnomac -c user.email=gnomac@localhost am -q --keep-cr "$W"/patches/$d/*.patch; mv dep/$d.new dep/$d
+        git -C dep/$d.new -c user.name=gnomac -c user.email=gnomac@localhost am -q --keep-cr --committer-date-is-author-date "$W"/patches/$d/*.patch; mv dep/$d.new dep/$d
     done
     [ -e dep/virglrenderer/build/build.ninja ] || meson setup dep/virglrenderer/build dep/virglrenderer --prefix="$W/dep/pfx" -Dbuildtype=release -Dvenus=true -Drender-server-worker=thread >/dev/null
     [ -e dep/mesa/build/build.ninja ] || meson setup dep/mesa/build dep/mesa --prefix="$W/dep/pfx" --buildtype=debugoptimized -Db_ndebug=true -Dplatforms=macos -Dvulkan-drivers=kosmickrisp -Dgallium-drivers= -Dopengl=false -Dzstd=disabled --prefer-static >/dev/null
     for d in virglrenderer mesa; do say "$d: build"; ninja -C dep/$d/build install >dep/$d.log 2>&1 || { tail -30 dep/$d.log; exit 1; }; done
-    say "gvproxy: build"; (cd dep/gvproxy && go build -trimpath -ldflags "-s -w" -o ../pfx/bin/gvproxy ./cmd/gvproxy) >dep/gvproxy.log 2>&1 || { tail -30 dep/gvproxy.log; exit 1; }
+    say "gvproxy: build"; (cd dep/gvproxy && go build -trimpath -buildvcs=false -ldflags "-s -w" -o ../pfx/bin/gvproxy ./cmd/gvproxy) >dep/gvproxy.log 2>&1 || { tail -30 dep/gvproxy.log; exit 1; }
     say "libkrun and the window: build"; make >dep/win.log 2>&1 || { tail -30 dep/win.log; exit 1; }
 }
 

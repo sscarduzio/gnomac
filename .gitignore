@@ -4,3 +4,4 @@ win
 *.log
 toy/share.dylib
 *.app/
+engine-*

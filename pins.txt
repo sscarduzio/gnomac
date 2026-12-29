@@ -1,0 +1,4 @@
+b6b93f3e18a09a60f0a2e7b6f91eef274d0a34840d5141446535f6ef949377b4 https://ghcr.io/v2/homebrew/core/libepoxy/blobs/sha256:b6b93f3e18a09a60f0a2e7b6f91eef274d0a34840d5141446535f6ef949377b4 libepoxy 1.5.10
+f1b075c2a107e314872144082b0ae49c18c15d7002e818fb60fe62f2d1c72e5a https://ghcr.io/v2/homebrew/core/spirv-tools/blobs/sha256:f1b075c2a107e314872144082b0ae49c18c15d7002e818fb60fe62f2d1c72e5a spirv-tools 1.4.363.0
+6d5ee00d4104774f3ae56e5e9441a59a6a6f5d800f937f4e926a8f9e01ed046f https://ghcr.io/v2/homebrew/core/vulkan-loader/blobs/sha256:6d5ee00d4104774f3ae56e5e9441a59a6a6f5d800f937f4e926a8f9e01ed046f vulkan-loader 1.4.363.0
+9ba725c245f634c86d9cc0850ddcb60b7efe05c6abb53f7ebabf9cd0b070d3de https://github.com/containers/krunkit/raw/v1.3.2/edk2/KRUN_EFI.silent.fd krunkit 1.3.2
