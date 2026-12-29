@@ -4,6 +4,8 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <stdatomic.h>
+#include <sys/socket.h>
+#include <sys/un.h>
 #include "splash.h"
 #define PREF @"showBootMessages"
 
@@ -49,6 +51,17 @@ static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = [NSTask new]
 static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to reach it, then 60 s for it to finish
     ssh(@"sudo poweroff", ^(bool ok) { if (!ok && CACurrentMediaTime() < end) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ force(end); }); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ok ? 60 * NSEC_PER_SEC : 0), dispatch_get_main_queue(), ^{ fprintf(stderr, "Linux did not %s, closing anyway\n", ok ? "finish" : "answer"); exit(1); }); }); }
+// "Gnomac Settings", here or in Linux, is a word for the app, which listens on vm/open.sock. No Gnomac beside us (plain Gnomac Next): no button, no menu item
+static NSString *gnomac(void) { return [NSBundle.mainBundle pathForAuxiliaryExecutable:@"Gnomac"]; }
+static bool ask(void) { struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = "vm/open.sock"}; int s = socket(AF_UNIX, SOCK_STREAM, 0), on = 1; setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
+    bool ok = !connect(s, (struct sockaddr *)&a, sizeof a) && write(s, "settings", 8) == 8; close(s); return ok; }
+static void ask_until(CFTimeInterval end) { if (ask() || CACurrentMediaTime() > end) return; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ ask_until(end); }); }
+static void launch(void) { NSTask *t = [NSTask new]; t.launchPath = @"/usr/bin/open"; NSString *me = NSBundle.mainBundle.bundlePath; bool quiet = getenv("GNOMAC_BACKGROUND");
+    t.arguments = quiet ? @[@"-n", @"-g", me] : @[@"-n", me]; // -n: we are the same app to macOS, which would only bring us to the front
+    NSMutableDictionary *env = [NSMutableDictionary new]; // it gets ours, but not what start.sh and the app set for this Linux (TITLE, CPUS, FULL); GNOMAC_...: where tests keep their machines
+    [NSProcessInfo.processInfo.environment enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { if ([k hasPrefix:@"GNOMAC_"] || [@[@"HOME", @"USER", @"LOGNAME", @"PATH", @"SHELL", @"TMPDIR", @"LANG"] containsObject:k]) env[k] = v; }];
+    t.environment = env; [t launch]; }
+
 @interface Menu : NSObject <NSApplicationDelegate> @end
 @implementation Menu
 - (void)force { static bool going; if (going) return; going = true; splash_show("Closing your desktop"); say(@"Closing your desktop"); force(CACurrentMediaTime() + 15); }
@@ -60,12 +73,22 @@ static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to 
     else if (last && now - last < 30) [self still];
     else { last = now; ssh(@"gnomac-quit", ^(bool ok) { if (!ok) [self still]; }); }
     return NSTerminateCancel; }
+- (void)settings:(id)s { static CFTimeInterval end; CFTimeInterval now = CACurrentMediaTime(); if (ask() || now < end) return; end = now + 20; // the app takes a moment to listen
+    bool runs = false; for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier]) runs |= [a.executableURL.lastPathComponent isEqual:@"Gnomac"];
+    if (!runs) launch(); ask_until(end); }
 - (void)licences:(id)s { [NSWorkspace.sharedWorkspace openURL:[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"licences"]]; }
 - (void)boot:(NSMenuItem *)i { NSUserDefaults *d = NSUserDefaults.standardUserDefaults; bool on = ![d boolForKey:PREF]; [d setBool:on forKey:PREF]; over.hidden = on; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i { if (i.action == @selector(boot:)) i.state = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; return YES; }
 @end
-void splash_toggle(void) { static Menu *m; if (!m) m = [Menu new]; [m boot:nil]; }
-void splash_menu(void) { NSWindow.allowsAutomaticWindowTabbing = NO; static Menu *m; m = [Menu new]; NSMenu *bar = [NSMenu new], *app = [NSMenu new], *view = [[NSMenu alloc] initWithTitle:@"View"]; // no shortcuts: the keys are Linux's
+static Menu *m; static NSButton *gear;
+void splash_toggle(void) { [m boot:nil]; }
+void splash_settings(void) { [gear performClick:nil]; }
+void splash_button(NSWindow *w) { if (!gnomac()) return; // in the title bar, which in full screen comes down at the top
+    gear = [NSButton buttonWithImage:[NSImage imageWithSystemSymbolName:@"gearshape" accessibilityDescription:nil] target:m action:@selector(settings:)]; gear.bordered = NO; gear.refusesFirstResponder = YES; // the keys stay Linux's
+    gear.toolTip = gear.accessibilityLabel = @"Gnomac Settings"; gear.frameSize = NSMakeSize(36, 28);
+    NSTitlebarAccessoryViewController *c = [NSTitlebarAccessoryViewController new]; c.view = gear; c.layoutAttribute = NSLayoutAttributeRight; [w addTitlebarAccessoryViewController:c]; }
+void splash_menu(void) { NSWindow.allowsAutomaticWindowTabbing = NO; m = [Menu new]; NSMenu *bar = [NSMenu new], *app = [NSMenu new], *view = [[NSMenu alloc] initWithTitle:@"View"]; // no shortcuts: the keys are Linux's
+    if (gnomac()) { [app addItemWithTitle:@"Gnomac Settings…" action:@selector(settings:) keyEquivalent:@""].target = m; [app addItem:NSMenuItem.separatorItem]; }
     [app addItemWithTitle:@"About Gnomac Next" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""]; [app addItemWithTitle:@"Licences" action:@selector(licences:) keyEquivalent:@""].target = m; [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@""]; [app addItem:NSMenuItem.separatorItem]; [app addItemWithTitle:@"Shut Down Linux and Quit" action:@selector(terminate:) keyEquivalent:@""]; NSApp.delegate = m;
     [view addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand; [view addItem:NSMenuItem.separatorItem];

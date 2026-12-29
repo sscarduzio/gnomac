@@ -223,7 +223,7 @@ static double at_[2], owed[2], sent; static int stage; static bool over; enum { 
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "settings", "front PID" (lets that program come to the front), "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -241,6 +241,9 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
             if ([cmd isEqual:@"about"]) [NSApp orderFrontStandardAboutPanel:nil];
             if ([cmd isEqual:@"say"]) { told = true; splash_say(rest); } // the app sets Linux up: what it is doing
+            if ([cmd isEqual:@"settings"]) splash_settings();
+            if ([cmd isEqual:@"front"] && NSApp.active) { NSRunningApplication *p = [NSRunningApplication runningApplicationWithProcessIdentifier:(pid_t)a]; // "Gnomac Settings": macOS lets no program to the front unless the one there agrees
+                if (p) { [NSApp yieldActivationToApplication:p]; [p activateFromApplication:NSRunningApplication.currentApplication options:0]; } }
             if ([cmd isEqual:@"boot"]) splash_toggle(); // as the menu does
             if ([cmd isEqual:@"shot"] && direct.contents) { IOSurfaceRef f = (__bridge IOSurfaceRef)direct.contents; int x = (int)IOSurfaceGetWidth(f), y = (int)IOSurfaceGetHeight(f); // vm/shot.png, also while the Mac is locked
                 CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGContextRef g = CGBitmapContextCreate(IOSurfaceGetBaseAddress(f), x, y, 8, IOSurfaceGetBytesPerRow(f), rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
@@ -304,7 +307,7 @@ int main(int ac, char **av) { @autoreleasepool {
     w.title = getenv("TITLE") ? @(getenv("TITLE")) : [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Gnomac"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; view_ = view; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
     view.layer = layer; view.wantsLayer = YES;
-    direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; splash_menu(); splash_show("Getting ready"); if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }
+    direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; splash_menu(); splash_button(w); splash_show("Getting ready"); if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }
     [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown, %.1f the same again; %d drawn over while on screen\n", f / 5., s / 5., atomic_exchange(&same, 0) / 5., atomic_exchange(&busy, 0));
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
     signal(SIGTERM, SIG_IGN); static dispatch_source_t term; term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; }); dispatch_resume(term); // as polite as closing the window
