@@ -9,3 +9,4 @@
 /org/gnome/software/allow-updates
 /org/gnome/software/download-updates
 /org/gnome/software/download-updates-notify
+/org/gnome/shell/disable-user-extensions

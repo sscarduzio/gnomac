@@ -16,14 +16,17 @@ sleep-inactive-ac-type='nothing'
 sleep-inactive-battery-type='nothing'
 
 # Updates run through Gnomac (Update System): GNOME Software's offline updates and Fedora upgrade banner need a
-# reboot through a session manager that --devkit doesn't have. App installs keep working.
+# restart that the app doesn't know of, without its snapshot. App installs keep working.
 [org/gnome/software]
 allow-updates=false
 download-updates=false
 download-updates-notify=false
 
-# One user, but Log Out closes GNOME (the machine keeps running); reopen it from Gnomac
+# One user, but Log Out starts GNOME anew
 [org/gnome/shell]
+enabled-extensions=['gnomac@gnomac']
+# locked: after a Shell that ended badly GNOME turns all extensions off, and with ours go the clipboard and closing
+disable-user-extensions=false
 always-show-log-out=true
 # No Fedora welcome tour (shown when this is older than the Shell's last tour change)
 welcome-dialog-last-shown-version='999'

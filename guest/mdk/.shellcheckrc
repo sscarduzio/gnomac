@@ -1,2 +1,0 @@
-# build.sh splits pkg-config flags into words on purpose (not a guest asset: the viewer hash stays the same)
-disable=SC2046

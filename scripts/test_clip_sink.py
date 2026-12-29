@@ -51,8 +51,10 @@ board.start({}); mac, ours = connect(); board.report(); assert [f[0] for f in fr
 with tempfile.TemporaryDirectory(dir='/tmp') as run:  # a short path: a socket's may have 104 characters
     def compositor(name):
         s = socket.socket(socket.AF_UNIX); s.bind(f'{run}/{name}'); s.listen(); return s
+    sink.sinkauth.desktop = lambda: 'kde'
     orbstack, kwin = compositor('wayland-0'), compositor('wayland-1'); open(f'{run}/wayland-1.lock', 'w').close()
     assert sink.listening(run)
     kwin.close(); assert os.path.exists(f'{run}/wayland-1') and not sink.listening(run), 'killed: its socket stays, nobody answers'
     again = compositor('wayland-2'); assert sink.listening(run)
+    again.close(); sink.sinkauth.desktop = lambda: 'gnome'; assert sink.listening(run), 'GNOME is wayland-0'
 print('clip-sink: ok')

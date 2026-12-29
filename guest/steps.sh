@@ -6,13 +6,15 @@
 set -euo pipefail
 trap 'echo "steps.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 D=/opt/gnomac
-# gsettings under dbus-run-session would activate gvfs, whose FUSE daemon keeps our output open (hang)
+# gsettings would activate gvfs, whose FUSE daemon keeps our output open (hang)
 export GIO_USE_VFS=local
-DESKTOP_PKGS="gnome-shell mutter-devkit gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
+DESKTOP_PKGS="gnome-shell gnome-session-wayland-session gnome-control-center nautilus gnome-software gnome-text-editor ptyxis gnome-backgrounds xdg-user-dirs
+  loupe papers showtime xdg-utils
   xdg-desktop-portal-gnome adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
-  gnome-settings-daemon wl-clipboard"
+  gnome-settings-daemon"
+# loupe, papers and showtime: images, PDFs and video, which the browser would open else.
 # KDE Plasma machines (gnomac setup --desktop kde): Plasma 6, the tools Gnomac drives it with (kwriteconfig6,
 # qdbus), viewers for images, PDFs, video and archives (without them the browser opens everything), and what hold.cpp builds with.
 KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsettings plasma-discover plasma-discover-flatpak
@@ -38,9 +40,7 @@ NOTO_SANS="adlam-vf avestan balinese-vf bamum-vf bassa-vah-vf batak bhaiksuki br
   tai-tham-vf tai-viet takri tamil-supplement tifinagh tirhuta ugaritic vai wancho warang-citi"
 NOTO_OTHER="music naskh-arabic-vf serif-ahom serif-khojki-vf serif-np-hmong-vf serif-tibetan-vf serif-yezidi-vf"
 noto_pkgs() { printf 'google-noto-sans-%s-fonts ' $NOTO_SANS; printf 'google-noto-%s-fonts ' $NOTO_OTHER; }
-BUILD_PKGS="gcc patch cpio dnf5-plugins vulkan-headers vulkan-loader-devel glib2-devel gtk4-devel libadwaita-devel
-  pipewire-devel libdrm-devel libei-devel libxkbcommon-devel libepoxy-devel wayland-devel wayland-protocols-devel"
-gs() { dbus-run-session gsettings "$@"; }
+gs() { gsettings "$@"; }
 same() { [ -f "$2" ] && cmp -s "$1" "$2"; }
 # The user's systemd manager comes up a few seconds after a fresh machine boots
 userbus() { for _ in $(seq 60); do systemctl --user show-environment >/dev/null 2>&1 && return; sleep 1; done; }
@@ -68,9 +68,6 @@ apply_fonts() {
   # fontconfig keeps what it read from a font, whatever the rules say since: read them again
   sudo -n fc-cache -f; fc-cache -f
 }
-
-check_buildtools() { rpm -q $BUILD_PKGS >/dev/null; }
-apply_buildtools() { dnf_install $BUILD_PKGS; }
 
 # assets: written by the app itself (it knows the hash); nothing to do here
 
@@ -119,11 +116,6 @@ apply_camera() {
   sudo -n install -m 644 $D/camera.service $CAMERA; sudo -n systemctl daemon-reload
   sudo -n systemctl enable -q mac-camera; sudo -n systemctl restart mac-camera || echo "no camera from the Mac now: Linux tries again at its next start"
 }
-
-check_viewer() {
-  [ -x $D/mdk/mutter-devkit ] && [ "$(cat $D/mdk/mutter-devkit.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]
-}
-apply_viewer() { sudo -n bash $D/mdk/build.sh; }
 
 # Trust the Mac user (the Mac is the security boundary): no polkit prompts, and a login keyring with an empty
 # password so Chrome and other apps never ask for a keyring password (the user has no Linux password).
@@ -186,43 +178,30 @@ apply_flatpak() {
   busctl --user call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
 }
 
-EXT=gnomac@gnomac
 APPS=~/.local/share/applications
+EXT=/usr/share/gnome-shell/extensions/gnomac@gnomac
 check_gnome() {
-  [ "$(readlink ~/.local/share/gnome-shell/extensions/$EXT)" = $D/gnome-ext/$EXT ] &&
-  cmp -s $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
+  [ "$(readlink $EXT)" = $D/gnome-ext/gnomac@gnomac ] &&
+  same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   [ -f ~/.local/share/gnome-shell/lock-warning-shown ] &&
-  ! systemctl is-enabled -q gdm 2>/dev/null &&
-  [ "$(gs get org.gnome.mutter overlay-key)" = "'Alt_L'" ] &&
-  grep -q "'$EXT'" <<<"$(gs get org.gnome.shell enabled-extensions)" &&
+  [ "$(systemctl is-enabled gdm 2>/dev/null)" != enabled ] && [ "$(systemctl --global is-enabled oo7-daemon 2>/dev/null)" = masked ] &&
+  grep -q "'gnomac@gnomac'" <<<"$(gs get org.gnome.shell enabled-extensions)" &&
   sudo -n cmp -s $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac &&
   sudo -n cmp -s $D/dconf/00-gnomac.locks /etc/dconf/db/local.d/locks/00-gnomac &&
   grep -qx system-db:local /etc/dconf/profile/user &&
   [ "$(gs get org.gnome.desktop.screensaver lock-enabled)" = false ] &&
-  [ "$(gs get org.gnome.desktop.session idle-delay)" = "uint32 0" ] &&
-  [ "$(gs get org.gnome.settings-daemon.plugins.power idle-dim)" = false ] &&
   [ "$(gs writable org.gnome.desktop.screensaver lock-enabled)" = false ]
 }
 apply_gnome() {
-  mkdir -p ~/.local/share/gnome-shell/extensions
-  rm -f ~/.local/share/gnome-shell/extensions/libgl-unleak@gnomac  # merged into gnomac@gnomac
-  ln -sfn $D/gnome-ext/$EXT ~/.local/share/gnome-shell/extensions/$EXT
+  sudo -n mkdir -p ${EXT%/*}; sudo -n ln -sfn $D/gnome-ext/gnomac@gnomac $EXT
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
-  # gdm comes with gnome-shell but GNOME runs as gnomac-session, not through a display manager. While gdm runs, the
-  # Shell sets up its lock screen (unlocking needs gdm's greeter) and deletes lock-warning-shown on every start.
+  # gdm comes with gnome-shell, but the desktop starts by itself (desk.service): there is one user, without a password
   sudo -n systemctl mask --now gdm >/dev/null 2>&1
+  # Fedora's new keeper of passwords encrypts the login keyring that has no password (trust step), and asks for one from the second
+  # start on. gnome-keyring, which D-Bus starts in its place, leaves it open
+  userbus; sudo -n systemctl --global mask -q oo7-daemon; systemctl --user daemon-reload; systemctl --user stop oo7-daemon
   # The Shell says "Screen Lock disabled" once unless this exists; the lock is off on purpose
-  touch ~/.local/share/gnome-shell/lock-warning-shown
-  python3 - "$(gs get org.gnome.shell enabled-extensions)" "$EXT" > /tmp/og-ext <<'PY'
-import ast, sys
-cur = sys.argv[1].replace('@as ', '')
-l = [e for e in (ast.literal_eval(cur) if cur.strip() else []) if e != 'libgl-unleak@gnomac']
-print(repr(l + [sys.argv[2]] if sys.argv[2] not in l else l))
-PY
-  # Cmd never reaches Linux (OrbStack swallows it); a lone tap of Option opens the overview instead.
-  dbus-run-session sh -c "gsettings set org.gnome.shell enabled-extensions \"\$(cat /tmp/og-ext)\" &&
-    gsettings set org.gnome.mutter overlay-key Alt_L"
-  rm -f /tmp/og-ext
+  mkdir -p ~/.local/share/gnome-shell; touch ~/.local/share/gnome-shell/lock-warning-shown
   # The Mac is the security boundary and locks and sleeps itself: GNOME's lock screen would ask for a Linux
   # password the user doesn't have, and there is one user. System defaults with locks, so nothing turns them back on.
   sudo -n install -D -m 644 $D/dconf/00-gnomac /etc/dconf/db/local.d/00-gnomac
@@ -313,10 +292,36 @@ session_env() {
     | grep -v "['\"\\\\]" | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env.tmp &&
     mv ~/.config/gnomac/session.env.tmp ~/.config/gnomac/session.env
 }
-check_session() { same_session $D/units/gnomac-session.service; }
-apply_session() { userbus; install_session $D/units/gnomac-session.service; }
+DESK=/etc/systemd/system/desk.service
+QUIT=/usr/local/bin/gnomac-quit
+GNOME_UNITS="$D/gnome/mac-clip.service $D/units/gnomac-off.service $D/units/mac-passkey.service"
+KDE_UNITS="$D/kde/mac-clip.service $D/units/gnomac-off.service $D/units/mac-passkey.service"
+desk() { sed "s/@USER@/$(id -un)/" "$1"; }
+same_units() {
+  local u; for u in "$@"; do same "$u" $UNITS/"${u##*/}" || return 1; done
+  passkey_bus | cmp -s - $PASSKEY_BUS
+}
+install_units() {
+  mkdir -p $UNITS
+  install -m 644 "$@" $UNITS/
+  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
+  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
+  systemctl --user daemon-reload
+  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
+}
+check_session() {
+  same_units $GNOME_UNITS && systemctl --user is-enabled -q mac-clip && desk $D/gnome/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/gnome/quit.sh ] &&
+  [ -L $D/gnome/wl-copy ] && [ -L $D/gnome/wl-paste ]
+}
+apply_session() {
+  userbus; install_units $GNOME_UNITS
+  sudo -n ln -sfn clip.py $D/gnome/wl-copy; sudo -n ln -sfn clip.py $D/gnome/wl-paste
+  systemctl --user enable -q mac-clip; systemctl --user restart mac-clip
+  sudo -n ln -sfn $D/gnome/quit.sh $QUIT
+  desk $D/gnome/desk.service | sudo -n tee $DESK >/dev/null; sudo -n systemctl daemon-reload
+}
 
-# ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, buildtools, viewer, gnome, session) ----------
+# ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, gnome, session) ----------
 check_kdedesktop() { rpm -q $KDE_PKGS >/dev/null; }
 apply_kdedesktop() { dnf_install $KDE_PKGS; }
 
@@ -373,22 +378,6 @@ PY
 
 KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
 STOP_DROPIN=$UNITS/plasma-.service.d/gnomac.conf
-DESK=/etc/systemd/system/desk.service
-QUIT=/usr/local/bin/gnomac-quit
-KDE_UNITS="$D/kde/mac-clip.service $D/kde/gnomac-off.service $D/units/mac-passkey.service"
-desk() { sed "s/@USER@/$(id -un)/" "$1"; }
-same_units() {
-  local u; for u in "$@"; do same "$u" $UNITS/"${u##*/}" || return 1; done
-  passkey_bus | cmp -s - $PASSKEY_BUS
-}
-install_units() {
-  mkdir -p $UNITS
-  install -m 644 "$@" $UNITS/
-  passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
-  sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
-  systemctl --user daemon-reload
-  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
-}
 check_kdesession() {
   same_units $KDE_UNITS && systemctl --user is-enabled -q mac-clip && desk $D/kde/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/kde/quit.sh ] &&
   same $D/kde/kwin.conf $KWIN_DROPIN && same $D/kde/stop.conf $STOP_DROPIN

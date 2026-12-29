@@ -32,7 +32,6 @@ pub fn status_text(st: &Status, d: Desktop) -> String {
         None => format!("{name} is open"),
         Some(r) if r.other.is_some() => provision::other_desktop(&st.about, r.other.unwrap(), d),
         Some(r) if !r.installed => "Setup incomplete: click to finish it".into(),
-        Some(r) if r.viewer_stale => format!("Fedora updated {name}'s window system: click to rebuild the viewer"),
         Some(r) if !r.complete() => format!("{name} is open. Some setup steps are out of date: Repair, in Machine, runs them"),
         Some(_) => format!("{name} is open"),
     }
@@ -58,9 +57,7 @@ pub fn detail_text(st: &Status, d: Desktop, update: Option<&str>) -> String {
 /// (what the big button does, its symbol)
 pub fn launch_button(st: &Status) -> (&'static str, &'static str) {
     match &st.vm {
-        Some(Ok(_)) if !st.unknown() && (st.machine.is_none() || st.setup.as_ref().is_some_and(|r| !r.installed || r.viewer_stale)) => {
-            ("Set Up", "arrow.down.circle.fill")
-        }
+        Some(Ok(_)) if !st.unknown() && (st.machine.is_none() || st.setup.as_ref().is_some_and(|r| !r.installed)) => ("Set Up", "arrow.down.circle.fill"),
         Some(Ok(_)) if st.running() => ("Show", "macwindow"),
         _ => ("Launch", "play.fill"),
     }
@@ -231,8 +228,6 @@ mod tests {
         assert!(look(&with("running", rec(false, 1))).0.starts_with("Setup incomplete") && look(&with("running", rec(false, 1))).1 == "Set Up");
         assert_eq!(look(&with("running", rec(true, 3))), ("GNOME is open".into(), "Show"));
         assert!(look(&with("running", rec(true, 2))).0.contains("out of date") && look(&with("running", rec(true, 2))).1 == "Show");
-        let stale = with("running", Some(Recorded { viewer_stale: true, ..rec(true, 3).unwrap() }));
-        assert!(look(&stale).0.contains("rebuild") && look(&stale).1 == "Set Up");
         let other = with("running", Some(Recorded { other: Some(Desktop::Kde), ..rec(false, 0).unwrap() }));
         assert!(look(&other).0.contains("is set up for KDE Plasma"));
         let locked = Status { locked: true, ..with("running", None) };

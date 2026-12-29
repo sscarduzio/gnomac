@@ -203,7 +203,7 @@ fn percent(line: &str) -> Option<f64> {
     line.strip_suffix('%')?.rsplit(' ').next()?.parse::<f64>().ok().map(|p| p / 100.0)
 }
 
-/// Open the desktop, first setting it up if it never was, or if its viewer must be rebuilt. Steps that are only out of
+/// Open the desktop, first setting it up if it never was. Steps that are only out of
 /// date (a newer Gnomac) wait for the user's yes: see offer_setup_upgrade.
 fn launch() -> Result<String, String> {
     let (o, c) = (vm::require()?, cfg());
@@ -215,8 +215,7 @@ fn launch() -> Result<String, String> {
                 app::show_soon(&o, c.machine());
                 app::boot(&o, &c)?;
             }
-            let r = provision::recorded(&o, c.machine(), c.desktop, &c.extras, vm::SLOW)?;
-            r.installed && !r.viewer_stale
+            provision::recorded(&o, c.machine(), c.desktop, &c.extras, vm::SLOW)?.installed
         }
     };
     if !ready {

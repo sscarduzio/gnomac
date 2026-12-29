@@ -334,9 +334,6 @@ impl Status {
     pub fn installed(&self) -> bool {
         self.setup.as_ref().is_some_and(|r| r.installed)
     }
-    pub fn viewer_stale(&self) -> bool {
-        self.setup.as_ref().is_some_and(|r| r.viewer_stale)
-    }
 }
 
 /// Gather everything shown in the window. Never starts a stopped machine. `probe`: also look inside a running machine
@@ -540,20 +537,11 @@ pub fn open_window(o: &Vm, cfg: &Config) -> Result<(), String> {
 
 // rpm -q fails when one of the packages isn't installed: each desktop has only its own
 const UPDATE_SCRIPT: &str = r#"set -euo pipefail
-pk() { { rpm -q gnome-shell mutter mutter-devkit kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null || true; } | sort; }
+pk() { { rpm -q gnome-shell mutter kwin plasma-workspace mesa-dri-drivers mesa-vulkan-drivers 2>/dev/null || true; } | sort; }
 # no update of GNOME Software's own at the next start, on top of this one
 sudo -n dnf5 offline clean >/dev/null 2>&1 || true
 B=$(pk)
-# GNOME can't open without a viewer built for its mutter: build the new one first, or leave GNOME as it is this time
-V=/opt/gnomac/mdk/mutter-devkit HOLD=
-if [ -x $V ]; then
-  NEW=$(sudo -n dnf -q repoquery --refresh --upgrades --latest-limit=1 --qf '%{version}-%{release}\n' mutter-devkit | tail -1)
-  if [ -n "$NEW" ] && ! sudo -n bash /opt/gnomac/mdk/build.sh "$NEW"; then HOLD='--exclude=mutter*,gnome-shell*'; echo GNOMAC_GNOME_HELD; fi
-fi
-sudo -n dnf upgrade --refresh -y $HOLD
-if [ -x $V.next ] && [ "$(cat $V.next.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]; then
-  sudo -n mv $V.next $V; sudo -n mv $V.next.version $V.version
-fi
+sudo -n dnf upgrade --refresh -y
 flatpak update -y --noninteractive || echo GNOMAC_FLATPAK_FAILED
 [ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
 "#;
@@ -567,7 +555,7 @@ bash -lc 'omarchy-update -y' </dev/null
 "#;
 
 /// Update Fedora and Flatpak apps in the machine (same release: dnf upgrade never moves to the next Fedora), after a
-/// `pre-update-*` snapshot, for which Linux shuts down, then rerun setup so the viewer and Flatpak's GPU driver follow. Once that worked, only
+/// `pre-update-*` snapshot, for which Linux shuts down, then rerun setup so Flatpak's GPU driver follows. Once that worked, only
 /// the last 2 of those snapshots are kept. Returns what the user should know.
 pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Result<String, String> {
     let machine = cfg.machine();
@@ -582,9 +570,6 @@ pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
             "{e}\nThe machine was saved as snapshot '{name}' before the update: if the desktop no longer opens, restore it (Machine > Snapshots, or `gnomac restore {name}`)."
         )
     };
-    if cfg.desktop.has_viewer() {
-        provision::refresh_files(o, machine, cfg.desktop)?;
-    }
     let out = o.script(machine, if cfg.desktop.on_fedora() { UPDATE_SCRIPT } else { OMARCHY_UPDATE }, &mut |l| on(provision::Event::Line(l))).map_err(hint)?;
     let done = setup_locked(o, cfg, on).map_err(hint)?;
     for n in old_updates(o.snapshots(machine).unwrap_or_default().into_iter().map(|s| s.name).collect()) {
@@ -595,12 +580,6 @@ pub fn update(o: &Vm, cfg: &Config, on: &mut dyn FnMut(provision::Event)) -> Res
     let mut note = vec!["Updated.".to_string()];
     if out.contains("GNOMAC_FLATPAK_FAILED") {
         note.push("Some Flatpak apps could not be updated (details in the log).".into());
-    }
-    if out.contains("GNOMAC_GNOME_HELD") {
-        note.push(
-            "GNOME itself was left at its version: Gnomac can't build its window viewer for the new one yet (details in the log). The next update tries again."
-                .into(),
-        );
     }
     note.extend(done.warnings);
     if done.reopen || out.contains("GNOMAC_SHELL_CHANGED") {
@@ -853,7 +832,7 @@ mod tests {
     /// `panel`: the Plasma style in the machine's settings
     fn run_prefs(home: &Path, script: &str, panel: &str) -> String {
         let stubs = "pgrep() { false; }; dbus-send() { :; }; kreadconfig6() { case $* in *plasmarc*) echo $PANEL;; esac; }
-            dbus-run-session() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
+            gsettings() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
             plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x
             systemctl() { [ \"$2\" = is-active ] && [ \"$4\" = gnomac-session ]; }\n";
         let mut c = Command::new("/bin/bash");
@@ -956,33 +935,6 @@ mod tests {
         assert_eq!(parse_release_cache("garbage").0, 0);
         assert_eq!(parse_tag(r#"{"id": 1, "tag_name": "v0.3.0", "name": "x"}"#).as_deref(), Some("v0.3.0"));
         assert_eq!(parse_tag(r#"{"message": "API rate limit exceeded"}"#), None);
-    }
-
-    #[test]
-    fn update_leaves_gnome_alone_when_its_next_viewer_does_not_build() {
-        let dir = std::env::temp_dir().join(format!("gnomac-mdk-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let viewer = dir.join("mutter-devkit");
-        let script = UPDATE_SCRIPT.replace("/opt/gnomac/mdk", dir.to_str().unwrap());
-        for (builds, held) in [("true", false), ("false", true)] {
-            std::fs::write(&viewer, "old").unwrap();
-            std::fs::set_permissions(&viewer, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
-            // the build leaves its result next to the viewer in use
-            std::fs::write(
-                dir.join("build.sh"),
-                format!("{builds} || exit 1; cd {}; cp -p mutter-devkit mutter-devkit.next; echo \"$1\" > mutter-devkit.next.version", dir.display()),
-            )
-            .unwrap();
-            let stub = "dnf() { case $* in *repoquery*) echo 51-2;; *) echo \"dnf $*\";; esac; }; flatpak() { :; }
-                rpm() { echo 51-2; }; sudo() { shift; \"$@\"; }\n";
-            let out = Command::new("bash").arg("-c").arg(format!("{stub}{script}")).output().unwrap();
-            let text = String::from_utf8_lossy(&out.stdout);
-            assert!(out.status.success(), "{text}{}", String::from_utf8_lossy(&out.stderr));
-            assert_eq!((text.contains("GNOMAC_GNOME_HELD"), text.contains("--exclude=mutter*")), (held, held), "{text}");
-            assert_eq!(dir.join("mutter-devkit.version").exists(), !held);
-            let _ = std::fs::remove_file(dir.join("mutter-devkit.version"));
-        }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

@@ -46,11 +46,11 @@ def pid_of(name):
 
 
 def wayland_env():
-    """Environment for a Wayland client of the running Plasma or Omarchy session (their startup puts the socket's name in
+    """Environment for a Wayland client of the running session (their startup puts the socket's name in
     the user manager's environment)."""
     out = subprocess.run(['systemctl', '--user', 'show-environment'], capture_output=True, text=True).stdout
     m = re.search(r'^WAYLAND_DISPLAY=(\S+)$', out, re.M)
-    if not m or not pid_of('Hyprland' if desktop() == 'omarchy' else 'plasmashell'):
+    if not m or not pid_of({'gnome': 'gnome-shell', 'omarchy': 'Hyprland'}.get(desktop(), 'plasmashell')):
         raise RuntimeError('the desktop is not running')
     return dict(os.environ, WAYLAND_DISPLAY=m.group(1), XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}')
 

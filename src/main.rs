@@ -174,9 +174,6 @@ fn print_status(cfg: &Config) {
             println!("setup: {}", provision::other_desktop(cfg.machine(), d, cfg.desktop));
         }
     }
-    if s.viewer_stale() {
-        println!("viewer: built for an older mutter: run `gnomac setup` to rebuild it");
-    }
     s.snapshots.iter().flatten().for_each(|x| println!("snapshot: {} ({})", x.name, x.created));
     if let Some(e) = s.error {
         println!("error: {e}");
