@@ -94,8 +94,8 @@ pub enum Desktop {
 }
 
 pub const DESKTOPS: [Desktop; 3] = [Desktop::Gnome, Desktop::Kde, Desktop::Omarchy];
-/// The desktops on Fedora. Omarchy brings its own: Arch Linux.
-const FEDORA: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
+/// The desktops on Fedora, which are those to choose from. Omarchy brings its own, Arch Linux: Gnomac can't install that on its engine yet.
+pub const FEDORA: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
 
 impl Desktop {
     pub fn id(self) -> &'static str {
@@ -121,10 +121,6 @@ impl Desktop {
             Desktop::Kde => "gnomac-kde",
             Desktop::Omarchy => "gnomac-omarchy",
         }
-    }
-    /// Its name in the app's list of desktops.
-    pub fn listed(self) -> &'static str {
-        if self == Desktop::Omarchy { "Omarchy (experimental)" } else { self.name() }
     }
     pub fn on_fedora(self) -> bool {
         FEDORA.contains(&self)

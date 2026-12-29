@@ -41,7 +41,9 @@ pub fn status_text(st: &Status, d: Desktop) -> String {
 pub fn detail_text(st: &Status, d: Desktop, update: Option<&str>) -> String {
     let name = d.name();
     let mut parts = match &st.machine {
-        None => vec![format!("{name} on {}", d.system())],
+        None => {
+            vec![format!("{name} on {}", d.system()), "Machines from Gnomac 0.3 and older stay in OrbStack, untouched: this version sets up a new one".into()]
+        }
         Some(m) => {
             let version = st.setup.as_ref().and_then(|r| r.desktop_version.as_ref()).map(|v| format!("{name} {v}"));
             version.into_iter().chain([m.system(), format!("machine '{}'", m.name)]).collect()
@@ -223,6 +225,10 @@ mod tests {
     #[test]
     fn each_state_has_its_words() {
         assert!(look(&ready()).0.starts_with("Not set up yet") && look(&ready()).1 == "Set Up");
+        assert!(
+            detail_text(&ready(), Desktop::Gnome, None).contains("stay in OrbStack")
+                && !detail_text(&with("stopped", None), Desktop::Gnome, None).contains("OrbStack")
+        );
         assert_eq!(snapshots_text(&Status { snapshots: Some(vec![]), ..with("running", None) }), "Copies of Linux to go back to, made in a moment. None yet.");
         assert_eq!(look(&with("stopped", None)), ("Ready to launch".into(), "Launch"));
         assert!(look(&with("running", rec(false, 1))).0.starts_with("Setup incomplete") && look(&with("running", rec(false, 1))).1 == "Set Up");

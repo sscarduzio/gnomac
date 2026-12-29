@@ -248,7 +248,7 @@ impl Controller {
 
     fn choose_desktop(&self) {
         let i = self.ivars().borrow().desktop.as_ref().map(|p| p.indexOfSelectedItem()).unwrap_or(-1);
-        let Some(d) = usize::try_from(i).ok().and_then(|i| provision::DESKTOPS.get(i)).copied() else { return };
+        let Some(d) = usize::try_from(i).ok().and_then(|i| provision::FEDORA.get(i)).copied() else { return };
         let Some(c) = save(|c| c.set_desktop(d)) else { return };
         shared(|s| {
             s.status = None;
@@ -608,7 +608,7 @@ impl Ui {
             it.setState(state(v.on(*k)));
         }
         if let Some(p) = &self.desktop {
-            p.selectItemAtIndex(v.c.desktop as isize);
+            p.selectItemAtIndex(provision::FEDORA.iter().position(|d| *d == v.c.desktop).map_or(-1, |i| i as isize)); // -1: none of them
             p.setEnabled(v.idle());
         }
         if let Some(p) = &self.snapshots {

@@ -135,7 +135,7 @@ is part of the app, and makes the machine's disk from it. The disk can grow to 1
 **Machines from Gnomac 0.3 and older are in OrbStack.** This version doesn't open, change or delete them: it sets up a new one. OrbStack isn't needed any more.
 
 ### Omarchy
-**Desktop** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac can't install the Linux it needs (Arch) yet, and says so.
+[Omarchy](https://omarchy.org) is an experiment that can't be chosen yet: Gnomac can't install the Linux it needs (Arch).
 
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:
