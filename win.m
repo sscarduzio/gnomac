@@ -224,7 +224,7 @@ static void machine(char **av) {
     KrunRngDevice r; TRY(r = krun_rng_device_new(&e)); krun_mmio_device_manager_add(m, r);
     KrunBalloonDevice o; TRY(o = krun_balloon_device_new(&e)); krun_balloon_device_set_free_page_reporting_mode(o, KRUN_FREE_PAGE_REPORTING_MODE_REPLACE); krun_mmio_device_manager_add(m, o); // memory that Linux frees goes back to the Mac; the default mode gives nothing back
     if (getenv("SHARE")) { KrunFsDevice f; TRY(f = krun_fs_device_new(KRUN_STR("mac"), KRUN_PATH(getenv("SHARE")), &e)); // real permissions, and all belongs to Linux's first user
-        TRY(krun_fs_device_set_permission_semantics(f, KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED_FIXED_OWNER, &e)); TRY(krun_fs_device_set_fixed_owner(f, 1000, 1000, &e)); TRY(krun_fs_device_set_cache_timeouts(f, 900, 900, &e)); /* what the Mac changes shows within a second */ krun_mmio_device_manager_add(m, f); }
+        TRY(krun_fs_device_set_permission_semantics(f, KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED_FIXED_OWNER, &e)); TRY(krun_fs_device_set_fixed_owner(f, 1000, 1000, &e)); TRY(krun_fs_device_set_cache_timeouts(f, 900, 900, &e)); TRY(krun_fs_device_set_cache_policy(f, KRUN_CACHE_POLICY_KEEP_UNCHANGED, &e)); /* what the Mac changes shows within a second */ krun_mmio_device_manager_add(m, f); }
     if (has("camera")) { KrunVsockDevice v; TRY(v = krun_vsock_device_new(3, 0, &e)); krun_vsock_device_add_unix_port(v, 5610, KRUN_PATH("vm/camera.sock"), false); krun_mmio_device_manager_add(m, v); }
     if (has("snd")) { KrunSndDevice a; TRY(a = krun_snd_device_new(&e)); krun_mmio_device_manager_add(m, a); }
     if (has("gpu")) { KrunGpuDevice g; TRY(g = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &e)); krun_gpu_device_set_shm_size(g, 8ull << 30);
