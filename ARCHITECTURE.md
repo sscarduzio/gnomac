@@ -78,6 +78,8 @@ Branch `open-base` of this repository, with its own history. `scripts/bundle.sh`
 - **Keys:** as they are pressed; Cmd is Linux's Super key. Control-Cmd combinations stay with the Mac, and macOS keeps what it takes first (Cmd-Tab, Cmd-Space).
 - **Closing:** the window runs `gnomac-quit` in Linux. Every program is asked to close; once none is left, Linux shuts down. A second close within 30 s brings the
   Mac's own question, whether to shut down anyway.
+- **Restart:** the engine ends with exit code 10 when Linux asks for a restart. `gnomac watch`, a process that the app and `gnomac open` leave behind while Linux
+  runs, then starts it again, in a new window with the settings of that moment. It ends with Linux.
 - **Machine folder** (`~/Library/Application Support/Gnomac/machines/<name>/`): `disk.img`, `seed.iso` (user and ssh key for the first start), `key`, `known_hosts`, `machine.json`,
   `lock` (held while Linux runs), `snapshots/`, and logs (`win.log`, `start.log`, `ports.log`). `ctl` takes commands for the window, one a line: `full`, `say TEXT`, and for the tests `shot`, `size W H`,
   `click X Y`, `key CODE`.
@@ -96,7 +98,7 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 | Preferences | `prefs.sh` (gsettings) | `kde/prefs.sh` (kwriteconfig6 `--notify`, plasma-apply-colorscheme) |
 | Default wallpaper (`guest/wallpaper/`) | dconf system default, not locked: a wallpaper the user set wins | a wallpaper package; `kde-default.js` runs once in Plasma (`contents/updates`) and sets it where no picture was ever saved |
 | No lock, no sleep | locked dconf defaults | `kwin_wayland --no-lockscreen`, immutable `/etc/xdg/{kscreenlockerrc,powerdevilrc}` |
-| Power menu | GNOME's own (gnome-session, logind) | Plasma's own |
+| Power menu | GNOME's own (gnome-session, logind) | Plasma's own; Log Out brings a new desktop in 2 to 3 s |
 | Clipboard | `clip-sink.py` too, through our Shell extension (`gnome/clip.py` stands in for wl-copy and wl-paste): mutter lets no program watch the clipboard | `clip-sink.py`, with `wl-copy` and `wl-paste` |
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 

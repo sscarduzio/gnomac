@@ -160,13 +160,19 @@ fn python_error(said: &str) -> String {
     said.trim().to_string()
 }
 
+/// What `gnomac watch` says of a Linux that was killed, as a shell would.
+pub const KILLED: i32 = 137;
+
 /// How the engine ended (start.sh's exit codes).
 fn engine_end(code: Option<i32>) -> String {
     match code {
         Some(0) => "Linux shut down".into(),
         Some(11) => "Linux is already running".into(),
         Some(12) => "Linux's disk or its key is missing".into(),
-        c => format!("Linux ended unexpectedly ({}): win.log in the machine's folder says why", c.map_or("killed".into(), |c| c.to_string())),
+        c => format!(
+            "Linux ended unexpectedly ({}): win.log in the machine's folder says why",
+            c.filter(|c| *c != KILLED).map_or("killed".into(), |c| c.to_string())
+        ),
     }
 }
 
@@ -326,8 +332,7 @@ impl Vm {
             cmd.env(k, if on { "1" } else { "0" });
         }
         cmd.arg(dir).stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
-        // Ctrl-C in the terminal where `gnomac start` ran is not for Linux
-        let child = cmd.process_group(0).spawn().map_err(|e| format!("{}: {e}", self.engine.display()))?;
+        let child = cmd.spawn().map_err(|e| format!("{}: {e}", self.engine.display()))?;
         // the engine becomes the window's process
         std::fs::write(dir.join("pid"), child.id().to_string()).map_err(|e| e.to_string())?;
         Ok(child)
@@ -347,28 +352,39 @@ impl Vm {
         said.map_err(|e| format!("the window of '{machine}' does not answer: {e}"))
     }
 
-    /// Start Linux and wait until it answers. It is started again whenever it asks for a restart, as long as Gnomac runs.
+    /// Run Linux until it is off, and start it again whenever it asks for a restart. How it ended; None: killed.
+    pub fn watch(&self, machine: &str, full: bool) -> Result<Option<i32>, String> {
+        let dir = self.dir(machine)?;
+        loop {
+            match self.spawn(&dir, full)?.wait().map_err(|e| e.to_string())?.code() {
+                Some(10) => {}
+                code => {
+                    crate::app::log(&format!("'{machine}': {}", engine_end(code)));
+                    return Ok(code);
+                }
+            }
+        }
+    }
+
+    /// Start Linux and wait until it answers. A process of its own watches it and ends with it: Linux can restart even when
+    /// this one is gone, as `gnomac open` is.
     pub fn start(&self, machine: &str) -> Result<(), String> {
         self.start_in(machine, false)
     }
 
     /// `full`: the window starts in full screen, which brings it to the front.
     pub fn start_in(&self, machine: &str, full: bool) -> Result<(), String> {
-        let dir = self.dir(machine)?;
+        self.dir(machine)?;
         let (tx, ended) = std::sync::mpsc::channel();
         if !self.running(machine)? {
-            let (mut child, vm, name) = (self.spawn(&dir, full)?, self.clone(), machine.to_string());
+            let mut watch = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
+            watch.args(["watch", machine]).args(full.then_some("full"));
+            // Ctrl-C in the terminal where `gnomac start` ran is not for Linux
+            watch.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+            let (vm, name) = (self.clone(), machine.to_string());
             std::thread::spawn(move || {
-                let code = loop {
-                    match child.wait().ok().and_then(|s| s.code()) {
-                        Some(10) => match vm.spawn(&dir, full) {
-                            Ok(c) => child = c,
-                            Err(e) => return crate::app::log(&format!("'{name}' did not restart: {e}")),
-                        },
-                        code => break code,
-                    }
-                };
-                crate::app::log(&format!("'{name}': {}", engine_end(code)));
+                // the tests' own program can't watch
+                let code = if cfg!(test) { vm.watch(&name, full).ok().flatten() } else { watch.status().ok().and_then(|s| s.code()) };
                 if !matches!(code, Some(0 | 11)) {
                     *ENDED.lock().unwrap() = Some(engine_end(code));
                 }

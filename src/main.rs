@@ -131,6 +131,11 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["t3-import"] => println!("imported {}", t3::import(&vm()?, cfg.machine())?),
         ["chrome-import", profile] => println!("imported {}. {}", chrome::import(&vm()?, cfg.machine(), profile)?, chrome::GOOGLE_NOTE),
         ["start"] => app::boot(&vm()?, &cfg)?,
+        // not for people: what `start` leaves behind, until Linux is off
+        ["watch", machine, full @ ..] => {
+            let code = vm()?.watch(machine, full == ["full"]).inspect_err(|e| app::log(&format!("'{machine}' did not start: {e}")))?;
+            std::process::exit(code.unwrap_or(vm::KILLED))
+        }
         ["stop" | "close"] => app::stop_machine(&vm()?, cfg.machine())?,
         ["snapshot"] => println!("{}", app::snapshot(&vm()?, &cfg, None)?),
         ["snapshot", name] => println!("{}", app::snapshot(&vm()?, &cfg, Some(name))?),
