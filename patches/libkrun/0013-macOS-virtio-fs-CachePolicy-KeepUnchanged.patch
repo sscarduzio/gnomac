@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 05:11:57 +0100
+Subject: [PATCH] macOS virtio-fs: CachePolicy::KeepUnchanged
+
+As on Linux: at an open the guest keeps what it cached of a file or directory
+if the host's mtime, ctime and size are those of the previous open.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 37 +++++++++++++++++++
+ 1 file changed, 37 insertions(+)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index c35368b..7166b02 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -61,6 +61,8 @@ struct InodeData {
+     // Each guest process that maps a file keeps its own handle open, so the read-only handles of
+     // an inode share one host file instead of holding one descriptor each.
+     read_only_file: Mutex<Weak<RwLock<File>>>,
++    // mtime, ctime and size at the last open, for `CachePolicy::KeepUnchanged`.
++    open_key: Mutex<Option<[i64; 5]>>,
+ }
+ 
+ enum InodeHandle {
+@@ -1057,6 +1059,9 @@ impl PassthroughFs {
+             }
+         }
+ 
++        let unchanged = self.cfg.cache_policy == CachePolicy::KeepUnchanged
++            && self.unchanged_since_last_open(inode, &file.read().unwrap());
++
+         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
+         let data = HandleData {
+             inode,
+@@ -1067,6 +1072,12 @@ impl PassthroughFs {
+         self.handles.write().unwrap().insert(handle, Arc::new(data));
+ 
+         let opts = match self.cfg.cache_policy {
++            CachePolicy::KeepUnchanged => {
++                let mut opts = OpenOptions::empty();
++                opts.set(OpenOptions::CACHE_DIR, directory);
++                opts.set(OpenOptions::KEEP_CACHE, unchanged);
++                opts
++            }
+             CachePolicy::Never if !directory => OpenOptions::DIRECT_IO,
+             CachePolicy::Always if directory => OpenOptions::CACHE_DIR,
+             CachePolicy::Always => OpenOptions::KEEP_CACHE,
+@@ -1076,6 +1087,30 @@ impl PassthroughFs {
+         Ok((Some(handle), opts))
+     }
+ 
++    /// Whether the guest may keep what it cached of a file or directory: the host's copy still
++    /// has the mtime, ctime and size it had at the previous open.
++    fn unchanged_since_last_open(&self, inode: Inode, file: &File) -> bool {
++        let Some(data) = self.inodes.read().unwrap().get(&inode).cloned() else {
++            return false;
++        };
++        let mut st = MaybeUninit::<bindings::stat64>::zeroed();
++        // Safe because the kernel only writes to `st`, and the result is checked.
++        if unsafe { libc::fstat(file.as_raw_fd(), st.as_mut_ptr()) } < 0 {
++            *data.open_key.lock().unwrap() = None;
++            return false;
++        }
++        // Safe because fstat succeeded.
++        let st = unsafe { st.assume_init() };
++        let key = [
++            st.st_mtime,
++            st.st_mtime_nsec,
++            st.st_ctime,
++            st.st_ctime_nsec,
++            st.st_size,
++        ];
++        data.open_key.lock().unwrap().replace(key) == Some(key)
++    }
++
+     fn open_file(
+         &self,
+         inode: Inode,
+@@ -1579,6 +1614,7 @@ impl FileSystem for PassthroughFs {
+                 refcount: AtomicU64::new(2),
+                 unlinked_fd: AtomicI64::new(-1),
+                 read_only_file: Mutex::new(Weak::new()),
++                open_key: Mutex::new(None),
+             }),
+         );
+ 
+@@ -1688,6 +1724,7 @@ impl FileSystem for PassthroughFs {
+                     refcount: AtomicU64::new(1),
+                     unlinked_fd: AtomicI64::new(-1),
+                     read_only_file: Mutex::new(Weak::new()),
++                    open_key: Mutex::new(None),
+                 }),
+             );
+ 

@@ -1,0 +1,677 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 05:11:57 +0100
+Subject: [PATCH] macOS virtio-blk: a queue per vCPU, served by the vCPU itself
+
+A request for data the host has in memory takes a few microseconds; waking the
+worker thread for it and the vCPU again afterwards took ten times that. Small
+reads and writes now run on the thread of the vCPU that asks, one queue each.
+Flushes and larger requests go to a thread per queue.
+
+The interrupt goes to the vCPU whose request it is, which takes it as it
+resumes. A shared interrupt that is raised again while a vCPU handles it comes
+once more after the end of interrupt: Linux drops one that reaches another CPU
+in the meantime.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/legacy/gicv3.rs        |  16 ++-
+ src/devices/src/legacy/mod.rs          |   2 +-
+ src/devices/src/legacy/vcpu.rs         |  92 +++++++++++-
+ src/devices/src/virtio/block/device.rs |  82 ++++++++---
+ src/devices/src/virtio/block/mod.rs    |   5 +-
+ src/devices/src/virtio/block/worker.rs | 186 ++++++++++++++++++++++++-
+ src/devices/src/virtio/file_traits.rs  |   3 +-
+ src/libkrun/src/api/device_builders.rs |   6 +
+ src/libkrun/src/vmm/macos/vstate.rs    |   1 +
+ 9 files changed, 358 insertions(+), 35 deletions(-)
+
+diff --git a/src/devices/src/legacy/gicv3.rs b/src/devices/src/legacy/gicv3.rs
+index b26b227..1ca6b95 100644
+--- a/src/devices/src/legacy/gicv3.rs
++++ b/src/devices/src/legacy/gicv3.rs
+@@ -166,7 +166,7 @@ impl GicV3 {
+     fn deliver(&self, irq_line: u32) {
+         // TODO(p1-0tr): extract full MPID, but for now Aff0 will do
+         let mpid = self.gicd_irouter[irq_line as usize] & 0xff;
+-        self.vcpu_list.set_irq_common(mpid, irq_line);
++        self.vcpu_list.send_spi(mpid, irq_line);
+     }
+ 
+     fn handle_dist_read32(&self, _vcpuid: u64, offset: u64, data: &mut [u8]) {
+@@ -278,7 +278,10 @@ impl GicV3 {
+                 self.pending[word].fetch_and(!val, Ordering::Relaxed);
+             }
+             _ if (GICD_ISACTIVER..GICD_ISACTIVER + 0x7f).contains(&offset) => {}
+-            _ if (GICD_ICACTIVER..GICD_ICACTIVER + 0x7f).contains(&offset) => {}
++            _ if (GICD_ICACTIVER..GICD_ICACTIVER + 0x7f).contains(&offset) => {
++                let first = (offset - GICD_ICACTIVER) as u32 * 8;
++                self.vcpu_list.clear_active_spis(first, val);
++            }
+             _ if (GICD_IPRIORITYR..GICD_IPRIORITYR + 0x3ff).contains(&offset) => {}
+             _ if (GICD_ITARGETSR..GICD_ITARGETSR + 0x3ff).contains(&offset) => {
+                 panic!("[GICv3] only affinity routing is implemented");
+@@ -558,6 +561,7 @@ fn extract32(value: u32, start: u32, length: u32) -> u32 {
+ #[cfg(test)]
+ mod tests {
+     use super::*;
++    use arch::aarch64::sysreg::SYSREG_ICC_EOIR1_EL1;
+     use hvf::Vcpus;
+ 
+     #[test]
+@@ -575,9 +579,15 @@ mod tests {
+         assert_eq!(vcpus.get_pending_irq(0), 34);
+         assert!(!vcpus.has_pending_irq(0));
+ 
+-        assert!(vcpus.should_wait(0));
++        // Raised again while the vCPU has it: delivered once more, after the end of interrupt.
+         gic.set_irq(Some(34), None).unwrap();
++        gic.set_irq(Some(34), None).unwrap();
++        assert!(vcpus.should_wait(0));
++        let end = || vcpus.handle_sysreg_write(0, SYSREG_ICC_EOIR1_EL1, 34);
++        assert!(end());
+         assert_eq!(vcpus.get_pending_irq(0), 34);
++        assert!(end());
++        assert!(!vcpus.has_pending_irq(0));
+ 
+         gic.handle_dist_write32(0, GICD_ICENABLER + 4, &bit);
+         gic.set_irq(Some(34), None).unwrap();
+diff --git a/src/devices/src/legacy/mod.rs b/src/devices/src/legacy/mod.rs
+index 42018fd..d3e625a 100644
+--- a/src/devices/src/legacy/mod.rs
++++ b/src/devices/src/legacy/mod.rs
+@@ -84,7 +84,7 @@ pub use self::kvmioapic::KvmIoapic;
+ pub use self::rtc_pl031::RTC;
+ pub use self::serial::Serial;
+ #[cfg(target_os = "macos")]
+-pub use self::vcpu::VcpuList;
++pub use self::vcpu::{VcpuList, run_inline, set_current_vcpu};
+ #[cfg(target_arch = "x86_64")]
+ pub use self::x86_64::pit::Pit;
+ 
+diff --git a/src/devices/src/legacy/vcpu.rs b/src/devices/src/legacy/vcpu.rs
+index 201c40c..60338b0 100644
+--- a/src/devices/src/legacy/vcpu.rs
++++ b/src/devices/src/legacy/vcpu.rs
+@@ -1,6 +1,8 @@
+ use crossbeam_channel::Sender;
++use std::cell::Cell;
+ use std::collections::VecDeque;
+ use std::sync::Mutex;
++use std::sync::atomic::{AtomicU8, Ordering};
+ 
+ use arch::aarch64::layout::VTIMER_IRQ;
+ use arch::aarch64::sysreg::*;
+@@ -13,6 +15,38 @@ use hvf::{Vcpus, vcpu_request_exit};
+ // See https://developer.arm.com/documentation/ddi0595/2020-12/AArch64-Registers/ICC-IAR0-EL1--Interrupt-Controller-Interrupt-Acknowledge-Register-0
+ const GIC_INTID_SPURIOUS: u32 = 1023;
+ 
++const FIRST_SPI: u32 = 32;
++const MAX_IRQ: usize = 1020;
++/// State of a shared interrupt: a CPU has it, from being sent until its EOI.
++const TAKEN: u8 = 1;
++/// It was raised again in the meantime.
++const AGAIN: u8 = 2;
++
++thread_local! {
++    /// The vCPU whose thread this is.
++    static VCPU: Cell<Option<u64>> = const { Cell::new(None) };
++    /// Set while that vCPU's own request is carried out on its thread.
++    static INLINE: Cell<bool> = const { Cell::new(false) };
++}
++
++/// Says that the calling thread runs `vcpuid`.
++pub fn set_current_vcpu(vcpuid: u64) {
++    VCPU.set(Some(vcpuid));
++}
++
++/// Runs a device request on the thread of the vCPU that made it. Interrupts it raises go to that
++/// vCPU, which takes them as soon as it resumes, instead of waking the one they are routed to.
++pub fn run_inline<R>(request: impl FnOnce() -> R) -> R {
++    INLINE.set(true);
++    let result = request();
++    INLINE.set(false);
++    result
++}
++
++fn inline_vcpu() -> Option<u64> {
++    if INLINE.get() { VCPU.get() } else { None }
++}
++
+ enum VcpuStatus {
+     Running,
+     Waiting,
+@@ -42,6 +76,8 @@ impl PerCPUInterruptControllerState {
+                     .unwrap();
+                 self.status = VcpuStatus::Running;
+             }
++            // On its own thread it looks at the pending interrupts anyway before it resumes.
++            VcpuStatus::Running if VCPU.get() == Some(self.vcpuid) => (),
+             VcpuStatus::Running => {
+                 vcpu_request_exit(self.vcpuid).unwrap();
+             }
+@@ -68,6 +104,7 @@ impl PerCPUInterruptControllerState {
+ pub struct VcpuList {
+     cpu_count: u64,
+     vcpus: Vec<Mutex<PerCPUInterruptControllerState>>,
++    spis: Vec<AtomicU8>,
+ }
+ 
+ impl VcpuList {
+@@ -82,7 +119,12 @@ impl VcpuList {
+             }));
+         }
+ 
+-        Self { cpu_count, vcpus }
++        let spis = (0..MAX_IRQ).map(|_| AtomicU8::new(0)).collect();
++        Self {
++            cpu_count,
++            vcpus,
++            spis,
++        }
+     }
+ 
+     pub fn get_cpu_count(&self) -> u64 {
+@@ -97,6 +139,47 @@ impl VcpuList {
+             .set_irq_common(irq);
+     }
+ 
++    /// Sends a shared interrupt to the vCPU it is routed to, or to the one whose request the
++    /// calling thread is carrying out. While a vCPU has it, it goes to no other: Linux drops a
++    /// shared interrupt that arrives while another CPU handles it. It comes again after the EOI.
++    pub fn send_spi(&self, routed_to: u64, irq: u32) {
++        let had = self.spis[irq as usize]
++            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
++                Some(if state & TAKEN != 0 {
++                    TAKEN | AGAIN
++                } else {
++                    TAKEN
++                })
++            })
++            .unwrap();
++        if had & TAKEN == 0 {
++            self.set_irq_common(inline_vcpu().unwrap_or(routed_to), irq);
++        }
++    }
++
++    /// The guest forgets what is in progress, as Linux does when it starts.
++    pub fn clear_active_spis(&self, first: u32, mask: u32) {
++        for bit in (0..32).filter(|bit| mask & (1 << bit) != 0) {
++            if let Some(spi) = self.spis.get((first + bit) as usize) {
++                spi.store(0, Ordering::Release);
++            }
++        }
++    }
++
++    fn end_of_interrupt(&self, vcpuid: u64, irq: u32) {
++        if irq < FIRST_SPI || irq as usize >= MAX_IRQ {
++            return;
++        }
++        let had = self.spis[irq as usize]
++            .fetch_update(Ordering::AcqRel, Ordering::Acquire, |state| {
++                Some(if state & AGAIN != 0 { TAKEN } else { 0 })
++            })
++            .unwrap();
++        if had & AGAIN != 0 {
++            self.set_irq_common(vcpuid, irq);
++        }
++    }
++
+     pub fn set_sgi_irq(&self, vcpuid: u64, irq: u32) {
+         assert!(vcpuid < self.cpu_count);
+         assert!(irq < 16);
+@@ -241,8 +324,11 @@ impl Vcpus for VcpuList {
+                 };
+                 ret == HV_SUCCESS
+             }
+-            SYSREG_ICC_EOIR1_EL1
+-            | SYSREG_ICC_IGRPEN1_EL1
++            SYSREG_ICC_EOIR1_EL1 => {
++                self.end_of_interrupt(vcpuid, val as u32 & 0xff_ffff);
++                true
++            }
++            SYSREG_ICC_IGRPEN1_EL1
+             | SYSREG_ICC_PMR_EL1
+             | SYSREG_ICC_BPR1_EL1
+             | SYSREG_ICC_CTLR_EL1
+diff --git a/src/devices/src/virtio/block/device.rs b/src/devices/src/virtio/block/device.rs
+index cd4f4b2..78c0076 100644
+--- a/src/devices/src/virtio/block/device.rs
++++ b/src/devices/src/virtio/block/device.rs
+@@ -42,8 +42,10 @@ use windows_sys::Win32::Storage::FileSystem::{
+ use super::worker::BlockWorker;
+ use super::{
+     super::{ActivateResult, DeviceQueue, DeviceState, QueueConfig, TYPE_BLOCK, VirtioDevice},
+-    Error, NUM_QUEUES, QUEUE_CONFIG, SECTOR_SHIFT, SECTOR_SIZE,
++    Error, QUEUE_CONFIG, SECTOR_SHIFT, SECTOR_SIZE,
+ };
++#[cfg(target_os = "macos")]
++use super::{MAX_QUEUES, worker::InlineQueue};
+ 
+ use crate::virtio::{
+     ActivateError, InterruptTransport,
+@@ -112,6 +114,14 @@ impl DiskProperties {
+         })
+     }
+ 
++    /// Carries out a flush by the guest. Reads and writes by other queues may go on meanwhile:
++    /// a flush only covers requests completed before it.
++    pub fn flush(&self) -> io::Result<()> {
++        let file = self.file.read().unwrap();
++        file.flush()?;
++        file.sync()
++    }
++
+     pub fn nsectors(&self) -> u64 {
+         self.nsectors
+     }
+@@ -251,6 +261,10 @@ pub struct Block {
+     disk_image_id: Vec<u8>,
+     worker_thread: Option<JoinHandle<()>>,
+     worker_stopfd: EventFd,
++    queue_configs: Vec<QueueConfig>,
++    /// The queues the vCPUs serve themselves, by index; none if there is a worker thread.
++    #[cfg(target_os = "macos")]
++    inline: Vec<Arc<InlineQueue>>,
+     parallel_reads: bool,
+     read_pool_size: Option<NonZeroUsize>,
+ 
+@@ -345,6 +359,7 @@ impl Block {
+         };
+ 
+         let config = VirtioBlkConfig {
++            num_queues: 1,
+             capacity: disk_properties.nsectors(),
+             size_max: 0,
+             // QUEUE_SIZE - 2
+@@ -371,11 +386,29 @@ impl Block {
+             device_state: DeviceState::Inactive,
+             worker_thread: None,
+             worker_stopfd: EventFd::new(EFD_NONBLOCK)?,
++            queue_configs: vec![QUEUE_CONFIG],
++            #[cfg(target_os = "macos")]
++            inline: Vec::new(),
+             parallel_reads,
+             read_pool_size,
+         })
+     }
+ 
++    /// Gives each of `vcpus` vCPUs a queue that it serves on its own thread. Without this, or with
++    /// parallel reads, a worker thread serves a single queue.
++    #[cfg(target_os = "macos")]
++    pub fn serve_on_vcpus(&mut self, vcpus: u32) {
++        if vcpus == 0 || self.parallel_reads {
++            return;
++        }
++        let queues = vcpus.min(MAX_QUEUES as u32) as u16;
++        self.queue_configs = vec![QueueConfig::new_sync(QUEUE_CONFIG.size, 0); queues as usize];
++        self.config.num_queues = queues;
++        if queues > 1 {
++            self.avail_features |= 1u64 << VIRTIO_BLK_F_MQ;
++        }
++    }
++
+     /// Provides the ID of this block device.
+     pub fn id(&self) -> &String {
+         &self.id
+@@ -402,7 +435,7 @@ impl VirtioDevice for Block {
+     }
+ 
+     fn queue_config(&self) -> &[QueueConfig] {
+-        &QUEUE_CONFIG
++        &self.queue_configs
+     }
+ 
+     fn config_len(&self) -> Option<u32> {
+@@ -453,11 +486,6 @@ impl VirtioDevice for Block {
+             panic!("virtio_blk: worker thread already exists");
+         }
+ 
+-        let [blk_q]: [_; NUM_QUEUES] = queues.try_into().map_err(|_| {
+-            error!("Cannot perform activate. Expected {} queue(s)", NUM_QUEUES);
+-            ActivateError::BadActivate
+-        })?;
+-
+         let disk = match self.disk.take() {
+             Some(d) => d,
+             None => DiskProperties::new(
+@@ -467,23 +495,41 @@ impl VirtioDevice for Block {
+             )
+             .map_err(|_| ActivateError::BadActivate)?,
+         };
+-
+-        let worker = BlockWorker::new(
+-            blk_q,
+-            interrupt.clone(),
+-            mem.clone(),
+-            disk,
+-            self.worker_stopfd.try_clone().unwrap(),
+-            self.parallel_reads,
+-            self.read_pool_size,
+-        );
+-        self.worker_thread = Some(worker.run());
++        let disk = Arc::new(disk);
++
++        // A driver without VIRTIO_BLK_F_MQ only sets up the first queue.
++        for queue in queues.into_iter().filter(|q| q.queue.ready) {
++            let worker = BlockWorker::new(
++                queue,
++                interrupt.clone(),
++                mem.clone(),
++                Arc::clone(&disk),
++                self.worker_stopfd.try_clone().unwrap(),
++                self.parallel_reads,
++                self.read_pool_size,
++            );
++            #[cfg(target_os = "macos")]
++            if self.queue_configs[0].synchronous {
++                self.inline.push(InlineQueue::new(worker));
++                continue;
++            }
++            self.worker_thread = Some(worker.run());
++        }
+ 
+         self.device_state = DeviceState::Activated(mem, interrupt);
+         Ok(())
+     }
+ 
++    #[cfg(target_os = "macos")]
++    fn sync_queue(&self, queue_idx: u32) -> Option<Arc<dyn crate::BusWriteAction>> {
++        Some(self.inline.get(queue_idx as usize)?.clone())
++    }
++
+     fn reset(&mut self) -> bool {
++        #[cfg(target_os = "macos")]
++        for queue in self.inline.drain(..) {
++            queue.stop();
++        }
+         if let Some(worker) = self.worker_thread.take() {
+             let _ = self.worker_stopfd.write(1);
+             if let Err(e) = worker.join() {
+diff --git a/src/devices/src/virtio/block/mod.rs b/src/devices/src/virtio/block/mod.rs
+index 341e83e..351a8c4 100644
+--- a/src/devices/src/virtio/block/mod.rs
++++ b/src/devices/src/virtio/block/mod.rs
+@@ -17,8 +17,9 @@ pub const CONFIG_SPACE_SIZE: usize = 8;
+ pub const SECTOR_SHIFT: u8 = 9;
+ pub const SECTOR_SIZE: u64 = (0x01_u64) << SECTOR_SHIFT;
+ const QUEUE_SIZE: u16 = 256;
+-pub const NUM_QUEUES: usize = 1;
+-pub static QUEUE_CONFIG: [QueueConfig; NUM_QUEUES] = [QueueConfig::new(QUEUE_SIZE)];
++#[cfg(target_os = "macos")]
++pub const MAX_QUEUES: u16 = 16;
++pub const QUEUE_CONFIG: QueueConfig = QueueConfig::new(QUEUE_SIZE);
+ 
+ #[derive(Debug)]
+ pub enum Error {
+diff --git a/src/devices/src/virtio/block/worker.rs b/src/devices/src/virtio/block/worker.rs
+index f3ea0b8..135d33e 100644
+--- a/src/devices/src/virtio/block/worker.rs
++++ b/src/devices/src/virtio/block/worker.rs
+@@ -12,7 +12,7 @@ use std::num::NonZeroUsize;
+ #[cfg(unix)]
+ use std::os::fd::AsRawFd;
+ use std::result;
+-use std::sync::Mutex;
++use std::sync::{Arc, Mutex};
+ use std::thread::{self, JoinHandle};
+ use utils::epoll::{ControlOperation, Epoll, EpollEvent, EventSet};
+ use utils::eventfd::{EFD_NONBLOCK, EventFd};
+@@ -224,18 +224,192 @@ pub struct BlockWorker {
+     device_queue: DeviceQueue,
+     interrupt: InterruptTransport,
+     mem: GuestMemoryMmap,
+-    disk: DiskProperties,
++    disk: Arc<DiskProperties>,
+     stop_fd: EventFd,
+     parallel_reads: bool,
+     read_pool_size: Option<NonZeroUsize>,
+ }
+ 
++/// A queue served on the thread of the vCPU that notifies it: a read or write of data the host has
++/// in memory takes a few microseconds, waking another thread and the vCPU again ten times that.
++/// What takes longer goes to a thread of its own, so that the vCPU can do other work meanwhile.
++#[cfg(target_os = "macos")]
++pub struct InlineQueue {
++    worker: Mutex<Option<BlockWorker>>,
++    slow: Mutex<Option<(Sender<u16>, JoinHandle<()>)>>,
++}
++
++#[cfg(target_os = "macos")]
++impl InlineQueue {
++    /// The largest request carried out by the vCPU itself.
++    const MAX_BYTES: usize = 128 * 1024;
++
++    pub fn new(worker: BlockWorker) -> Arc<Self> {
++        let (jobs, rx) = unbounded::<u16>();
++        let (mem, disk) = (worker.mem.clone(), Arc::clone(&worker.disk));
++        let table = worker.device_queue.queue.desc_table;
++        let size = worker.device_queue.queue.actual_size();
++        let queue = Arc::new(Self {
++            worker: Mutex::new(Some(worker)),
++            slow: Mutex::new(None),
++        });
++        let this = Arc::clone(&queue);
++        let thread = thread::Builder::new()
++            .name("block slow requests".into())
++            .spawn(move || {
++                for index in rx {
++                    let chain = DescriptorChain::checked_new(&mem, table, size, index);
++                    let request = chain.and_then(|chain| Request::parse(&mem, chain));
++                    let result = request.map(|mut r| {
++                        let result = BlockWorker::process_request(
++                            r.header,
++                            &mut r.reader,
++                            &mut r.writer,
++                            &disk,
++                        );
++                        (r.status, result)
++                    });
++                    if let Some(worker) = this.worker.lock().unwrap().as_mut() {
++                        worker.finish(index, result);
++                        worker.signal_used_queue();
++                    }
++                }
++            })
++            .unwrap();
++        *queue.slow.lock().unwrap() = Some((jobs, thread));
++        queue
++    }
++
++    /// Waits for what is being carried out and takes nothing more.
++    pub fn stop(&self) {
++        // The slow requests need the worker to report their results: they go first.
++        if let Some((jobs, thread)) = self.slow.lock().unwrap().take() {
++            drop(jobs);
++            let _ = thread.join();
++        }
++        self.worker.lock().unwrap().take();
++    }
++}
++
++#[cfg(target_os = "macos")]
++impl crate::BusWriteAction for InlineQueue {
++    fn execute(&self) {
++        let Some(jobs) = self
++            .slow
++            .lock()
++            .unwrap()
++            .as_ref()
++            .map(|(jobs, _)| jobs.clone())
++        else {
++            return;
++        };
++        let mut worker = self.worker.lock().unwrap();
++        let Some(worker) = worker.as_mut() else {
++            return;
++        };
++        crate::legacy::run_inline(|| worker.process_inline(&jobs));
++    }
++}
++
++#[cfg(target_os = "macos")]
++struct Request<'a> {
++    header: RequestHeader,
++    reader: Reader<'a>,
++    writer: Writer<'a>,
++    status: Writer<'a>,
++}
++
++#[cfg(target_os = "macos")]
++impl<'a> Request<'a> {
++    fn parse(mem: &'a GuestMemoryMmap, head: DescriptorChain<'a>) -> Option<Self> {
++        let mut writer = Writer::new(mem, head.clone()).ok()?;
++        let data_len = writer.available_bytes().checked_sub(1)?;
++        let status = writer.split_at(data_len).ok()?;
++        let mut reader = Reader::new(mem, head).ok()?;
++        let header = reader.read_obj().ok()?;
++        Some(Self {
++            header,
++            reader,
++            writer,
++            status,
++        })
++    }
++
++    fn is_quick(&self) -> bool {
++        matches!(self.header.request_type, VIRTIO_BLK_T_IN | VIRTIO_BLK_T_OUT)
++            && self.reader.available_bytes() + self.writer.available_bytes()
++                <= InlineQueue::MAX_BYTES
++    }
++}
++
++#[cfg(target_os = "macos")]
++type Finished<'a> = Option<(Writer<'a>, result::Result<usize, RequestError>)>;
++
+ impl BlockWorker {
++    #[cfg(target_os = "macos")]
++    fn process_inline(&mut self, slow: &Sender<u16>) {
++        let mem = self.mem.clone();
++        let mut done = false;
++        loop {
++            self.device_queue.queue.disable_notification(&mem).unwrap();
++            while let Some(head) = self.device_queue.queue.pop(&mem) {
++                let index = head.index;
++                let finished = match Request::parse(&mem, head) {
++                    Some(request) if !request.is_quick() => {
++                        if slow.send(index).is_ok() {
++                            continue;
++                        }
++                        None
++                    }
++                    Some(mut r) => {
++                        let result = Self::process_request(
++                            r.header,
++                            &mut r.reader,
++                            &mut r.writer,
++                            &self.disk,
++                        );
++                        Some((r.status, result))
++                    }
++                    None => None,
++                };
++                self.finish(index, finished);
++                done = true;
++            }
++            if !self.device_queue.queue.enable_notification(&mem).unwrap() {
++                break;
++            }
++        }
++        if done {
++            self.signal_used_queue();
++        }
++    }
++
++    /// Reports a request's result to the guest, without telling it to look.
++    #[cfg(target_os = "macos")]
++    fn finish(&mut self, head_index: u16, finished: Finished) {
++        let Some((mut status_writer, result)) = finished else {
++            error!("invalid block request");
++            self.add_used(head_index, 0);
++            return;
++        };
++        let (status, len) = match result {
++            Ok(len) => (VIRTIO_BLK_S_OK as u8, len),
++            Err(e) => {
++                error!("error processing request: {e:?}");
++                (VIRTIO_BLK_S_IOERR as u8, 0)
++            }
++        };
++        if let Err(e) = status_writer.write_obj(status) {
++            error!("Failed to write virtio block status: {e:?}");
++        }
++        self.add_used(head_index, len as u32 + 1);
++    }
++
+     pub fn new(
+         device_queue: DeviceQueue,
+         interrupt: InterruptTransport,
+         mem: GuestMemoryMmap,
+-        disk: DiskProperties,
++        disk: Arc<DiskProperties>,
+         stop_fd: EventFd,
+         parallel_reads: bool,
+         read_pool_size: Option<NonZeroUsize>,
+@@ -542,9 +716,7 @@ impl BlockWorker {
+             }
+             VIRTIO_BLK_T_FLUSH => match disk.cache_type() {
+                 CacheType::Writeback => {
+-                    let diskfile = disk.file.write().unwrap();
+-                    diskfile.flush().map_err(RequestError::FlushingToDisk)?;
+-                    diskfile.sync().map_err(RequestError::FlushingToDisk)?;
++                    disk.flush().map_err(RequestError::FlushingToDisk)?;
+                     Ok(0)
+                 }
+                 CacheType::Unsafe => Ok(0),
+@@ -621,7 +793,7 @@ mod tests {
+     use crate::virtio::descriptor_utils::{DescriptorType, create_descriptor_chain};
+     use crate::virtio::queue::tests::VirtQueue;
+     use imago::{DynStorage, FormatAccess, Storage, StorageOpenOptions, file::File, raw::Raw};
+-    use std::sync::{Arc, RwLock};
++    use std::sync::RwLock;
+     use tempfile::NamedTempFile;
+     use vm_memory::Bytes;
+ 
+diff --git a/src/devices/src/virtio/file_traits.rs b/src/devices/src/virtio/file_traits.rs
+index 6aa9528..a19e798 100644
+--- a/src/devices/src/virtio/file_traits.rs
++++ b/src/devices/src/virtio/file_traits.rs
+@@ -619,7 +619,8 @@ impl FileReadWriteAtVolatile for DiskProperties {
+             .len()
+             .try_into()
+             .map_err(|e| Error::new(ErrorKind::InvalidData, e))?;
+-        self.file.write().unwrap().writev(iovec, offset)?;
++        // Writing needs no exclusive access to the image; the guest orders what overlaps.
++        self.file.read().unwrap().writev(iovec, offset)?;
+         Ok(full_length)
+     }
+ }
+diff --git a/src/libkrun/src/api/device_builders.rs b/src/libkrun/src/api/device_builders.rs
+index b0d31a5..66244fe 100644
+--- a/src/libkrun/src/api/device_builders.rs
++++ b/src/libkrun/src/api/device_builders.rs
+@@ -1885,6 +1885,12 @@ impl<'vmm> AttachDevice<'vmm> for BlockDevice {
+             self.read_pool_size,
+         )
+         .map_err(os_error("create the block device"))?;
++        #[cfg(target_os = "macos")]
++        let block = {
++            let mut block = block;
++            block.serve_on_vcpus(ctx.num_sync_queues);
++            block
++        };
+ 
+         let inner = Arc::new(Mutex::new(block));
+         ctx.register(inner)
+diff --git a/src/libkrun/src/vmm/macos/vstate.rs b/src/libkrun/src/vmm/macos/vstate.rs
+index e57a2d2..c244880 100644
+--- a/src/libkrun/src/vmm/macos/vstate.rs
++++ b/src/libkrun/src/vmm/macos/vstate.rs
+@@ -582,6 +582,7 @@ impl Vcpu {
+         let alarm = super::alarm::Alarm::new();
+         let (wfe_sender, wfe_receiver) = unbounded();
+         self.vcpu_list.register(hvf_vcpuid, wfe_sender);
++        devices::legacy::set_current_vcpu(hvf_vcpuid);
+ 
+         let entry_addr = if let Some(boot_receiver) = &self.boot_receiver {
+             boot_receiver.recv().unwrap()

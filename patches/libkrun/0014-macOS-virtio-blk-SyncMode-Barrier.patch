@@ -1,0 +1,170 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 05:11:57 +0100
+Subject: [PATCH] macOS virtio-blk: SyncMode::Barrier
+
+F_BARRIERFSYNC keeps the order of writes across a flush without waiting for the
+drive's cache to be written: after a power cut the newest changes can be
+missing, but nothing later is there without what came before it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/libkrun.h                      |  1 +
+ src/devices/src/virtio/block/device.rs | 39 +++++++++++++++++++++++---
+ src/devices/src/virtio/block/mod.rs    |  6 ++++
+ 3 files changed, 42 insertions(+), 4 deletions(-)
+
+diff --git a/include/libkrun.h b/include/libkrun.h
+index d4d7383..adec21c 100644
+--- a/include/libkrun.h
++++ b/include/libkrun.h
+@@ -275,6 +275,7 @@ typedef struct {
+ #define KRUN_SYNC_MODE_NONE 0
+ #define KRUN_SYNC_MODE_RELAXED 1
+ #define KRUN_SYNC_MODE_FULL 2
++#define KRUN_SYNC_MODE_BARRIER 3
+ 
+ #if (defined(__linux__) && !defined(__ANDROID__))
+ /* ========================================================================
+diff --git a/src/devices/src/virtio/block/device.rs b/src/devices/src/virtio/block/device.rs
+index 78c0076..1e21969 100644
+--- a/src/devices/src/virtio/block/device.rs
++++ b/src/devices/src/virtio/block/device.rs
+@@ -10,6 +10,8 @@ use std::fs::{File, OpenOptions};
+ use std::io::{self, Write};
+ use std::mem::size_of;
+ use std::num::NonZeroUsize;
++#[cfg(target_os = "macos")]
++use std::os::fd::AsRawFd;
+ #[cfg(target_os = "linux")]
+ use std::os::linux::fs::MetadataExt;
+ #[cfg(target_os = "macos")]
+@@ -87,6 +89,9 @@ pub(crate) struct DiskProperties {
+     pub(crate) file: Arc<RwLock<FormatAccess<Box<dyn DynStorage>>>>,
+     nsectors: u64,
+     image_id: Vec<u8>,
++    /// The image once more, for F_BARRIERFSYNC, which imago does not offer.
++    #[cfg(target_os = "macos")]
++    barrier: Option<Arc<File>>,
+ }
+ 
+ impl DiskProperties {
+@@ -111,6 +116,8 @@ impl DiskProperties {
+             nsectors: disk_size >> SECTOR_SHIFT,
+             image_id: disk_image_id,
+             file: disk_image,
++            #[cfg(target_os = "macos")]
++            barrier: None,
+         })
+     }
+ 
+@@ -119,6 +126,14 @@ impl DiskProperties {
+     pub fn flush(&self) -> io::Result<()> {
+         let file = self.file.read().unwrap();
+         file.flush()?;
++        #[cfg(target_os = "macos")]
++        if let Some(image) = &self.barrier {
++            // Safe: the descriptor is valid, and there is no other argument.
++            if unsafe { libc::fcntl(image.as_raw_fd(), libc::F_BARRIERFSYNC) } == 0 {
++                return Ok(());
++            }
++            // Not every filesystem has it.
++        }
+         file.sync()
+     }
+ 
+@@ -259,6 +274,8 @@ pub struct Block {
+     cache_type: CacheType,
+     disk_image: Arc<RwLock<FormatAccess<Box<dyn DynStorage>>>>,
+     disk_image_id: Vec<u8>,
++    #[cfg(target_os = "macos")]
++    barrier: Option<Arc<File>>,
+     worker_thread: Option<JoinHandle<()>>,
+     worker_stopfd: EventFd,
+     queue_configs: Vec<QueueConfig>,
+@@ -298,12 +315,12 @@ impl Block {
+         parallel_reads: bool,
+         read_pool_size: Option<NonZeroUsize>,
+     ) -> io::Result<Block> {
+-        let disk_image = OpenOptions::new()
++        let disk_file = OpenOptions::new()
+             .read(true)
+             .write(!is_disk_read_only)
+             .open(&disk_image_path)?;
+ 
+-        let disk_image_id = DiskProperties::build_disk_image_id(&disk_image, &id);
++        let disk_image_id = DiskProperties::build_disk_image_id(&disk_file, &id);
+ 
+         let file_opts = StorageOpenOptions::new()
+             .write(!is_disk_read_only)
+@@ -341,8 +358,15 @@ impl Block {
+ 
+         let disk_image = Arc::new(RwLock::new(disk_image));
+ 
+-        let disk_properties =
++        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
++        let mut disk_properties =
+             DiskProperties::new(disk_image.clone(), disk_image_id.clone(), cache_type)?;
++        #[cfg(target_os = "macos")]
++        let barrier = (sync_mode == SyncMode::Barrier).then(|| Arc::new(disk_file));
++        #[cfg(target_os = "macos")]
++        {
++            disk_properties.barrier = barrier.clone();
++        }
+ 
+         let mut avail_features = (1u64 << VIRTIO_F_VERSION_1)
+             | (1u64 << VIRTIO_BLK_F_SEG_MAX)
+@@ -381,6 +405,8 @@ impl Block {
+             cache_type,
+             disk_image,
+             disk_image_id,
++            #[cfg(target_os = "macos")]
++            barrier,
+             avail_features,
+             acked_features: 0u64,
+             device_state: DeviceState::Inactive,
+@@ -486,7 +512,8 @@ impl VirtioDevice for Block {
+             panic!("virtio_blk: worker thread already exists");
+         }
+ 
+-        let disk = match self.disk.take() {
++        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
++        let mut disk = match self.disk.take() {
+             Some(d) => d,
+             None => DiskProperties::new(
+                 Arc::clone(&self.disk_image),
+@@ -495,6 +522,10 @@ impl VirtioDevice for Block {
+             )
+             .map_err(|_| ActivateError::BadActivate)?,
+         };
++        #[cfg(target_os = "macos")]
++        {
++            disk.barrier = self.barrier.clone();
++        }
+         let disk = Arc::new(disk);
+ 
+         // A driver without VIRTIO_BLK_F_MQ only sets up the first queue.
+diff --git a/src/devices/src/virtio/block/mod.rs b/src/devices/src/virtio/block/mod.rs
+index 351a8c4..cc5d4e1 100644
+--- a/src/devices/src/virtio/block/mod.rs
++++ b/src/devices/src/virtio/block/mod.rs
+@@ -86,6 +86,11 @@ pub enum SyncMode {
+     Relaxed = 1,
+     /// Honor VIRTIO_BLK_F_FLUSH, strictly flushing buffers to physical disk.
+     Full = 2,
++    /// Honor VIRTIO_BLK_F_FLUSH with F_BARRIERFSYNC on macOS: the drive may keep the data in
++    /// its cache, but writes nothing that comes later before it. After a power cut the guest's
++    /// newest changes can be missing, but its filesystem is one that existed at some flush.
++    /// With `Relaxed` the drive may reorder writes across flushes. Elsewhere the same as `Full`.
++    Barrier = 3,
+ }
+ 
+ impl TryFrom<u32> for SyncMode {
+@@ -96,6 +101,7 @@ impl TryFrom<u32> for SyncMode {
+             0 => Ok(SyncMode::None),
+             1 => Ok(SyncMode::Relaxed),
+             2 => Ok(SyncMode::Full),
++            3 => Ok(SyncMode::Barrier),
+             _ => {
+                 // Do not continue if the user cannot specify a valid sync mode
+                 Err(())

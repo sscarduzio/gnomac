@@ -1,0 +1,32 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 06:02:22 +0100
+Subject: [PATCH] macOS: run vCPUs as user-initiated, so that a busy host does
+ not hold them up
+
+Threads without a class may wait 75 ms for a core. With 12 busy processes on
+an M1 Max each vCPU stood still for more than 20 ms at a time, 65 to 241 ms
+in every 14 s; with this, never in 8 rounds. User-interactive was no better.
+
+Assisted-by: Claude Opus 5.6
+---
+ src/libkrun/src/vmm/macos/vstate.rs | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/src/libkrun/src/vmm/macos/vstate.rs b/src/libkrun/src/vmm/macos/vstate.rs
+index 501af75..e57a2d2 100644
+--- a/src/libkrun/src/vmm/macos/vstate.rs
++++ b/src/libkrun/src/vmm/macos/vstate.rs
+@@ -458,6 +458,12 @@ impl Vcpu {
+         let vcpu_thread = thread::Builder::new()
+             .name(format!("fc_vcpu {}", self.cpu_index()))
+             .spawn(move || {
++                // Without a class, a busy Mac holds all vCPUs up together for 20 to 100 ms, again and again: macOS lets
++                // threads of that kind wait for 75 ms.
++                let class = libc::qos_class_t::QOS_CLASS_USER_INITIATED;
++                if unsafe { libc::pthread_set_qos_class_self_np(class, 0) } != 0 {
++                    warn!("vCPU {}: no class: a busy host may hold it up", self.cpu_index());
++                }
+                 self.init_thread_local_data()
+                     .expect("Cannot cleanly initialize vcpu TLS.");
+ 
