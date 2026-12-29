@@ -28,7 +28,7 @@ APPIMAGE='$HOME/Applications/t3code/T3-Code-arm64.AppImage'
 echo "== $(date '+%F %T') imports: $GNOMAC_DESKTOP on '$M', $("$BIN" version)"
 rm -rf "$MAC"; mkdir -p "$MAC"; python3 scripts/e2e-mac-profile.py "$MAC" || exit 1
 "$BIN" open; ok "the desktop is open" desktop
-tar -c scripts guest/t3-import.py -C "$MAC" c k linux-cookie | in_linux "rm -rf $T; mkdir $T; tar -x -C $T"
+tar --no-xattrs -c scripts guest -C "$MAC" c k linux-cookie | in_linux "rm -rf $T; mkdir $T; tar -x -C $T"
 for a in chrome whatsapp t3code; do "$BIN" install $a >/dev/null || echo "FAIL install $a"; done
 guest "[ ! -e /tmp/t3.real ] || mv /tmp/t3.real $APPIMAGE"   # a run that was stopped left its stand-in
 guest 'pkill -fx "sleep 600"'
