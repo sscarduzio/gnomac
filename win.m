@@ -257,7 +257,7 @@ int main(int ac, char **av) { @autoreleasepool {
     [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown, %.1f the same again; %d drawn over while on screen\n", f / 5., s / 5., atomic_exchange(&same, 0) / 5., atomic_exchange(&busy, 0));
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
     signal(SIGTERM, SIG_IGN); static dispatch_source_t term; term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; }); dispatch_resume(term); // as polite as closing the window
-    static id busy_; busy_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep reason:@"Linux is running"]; // else App Nap stops Linux for seconds while its window is covered
+    static id busy_; busy_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"Linux is running"]; // else App Nap stops Linux for seconds while its window is covered; without "latency critical" all its threads still fall to priority 20 after 30 to 40 s, and a busy Mac stops it for up to 0.3 s
     camera_start("vm/camera.sock"); [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
     [app run];
 } }
