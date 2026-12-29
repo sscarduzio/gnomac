@@ -4,7 +4,7 @@
 #   GNOMAC_DATA, GNOMAC_SHARE: other folders than the user's, best for a test. BIN, GNOMAC_ENGINE: another Gnomac than dist/'s
 #   results: target/e2e/<machine>-run.txt, screenshots in target/e2e/shots/
 # Exit status: 0 only when every step and check passed and none was missing (a summary is printed last). More
-# scenarios: e2e-upgrade.sh (from an older Gnomac), e2e-app.sh (the real app: Restart in Linux, a killed window).
+# scenarios: e2e-app.sh (the real app: Restart in Linux, a killed window).
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
