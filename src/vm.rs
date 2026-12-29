@@ -393,11 +393,12 @@ impl Vm {
             // Ctrl-C in the terminal where `gnomac start` ran is not for Linux
             watch.process_group(0).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
             let (vm, name) = (self.clone(), machine.to_string());
+            let installs = dir.join(DISK2).exists();
             std::thread::spawn(move || {
-                // the tests' own program can't watch
-                let code = if cfg!(test) { vm.watch(&name, full).ok().flatten() } else { watch.status().ok().and_then(|s| s.code()) };
+                // the tests' own program can't watch; and the one that installs Omarchy is in no folder `watch` knows, nor does it restart
+                let code = if cfg!(test) || installs { vm.watch(&name, full).ok().flatten() } else { watch.status().ok().and_then(|s| s.code()) };
                 // the one that installs Omarchy says itself what went wrong (first.rs)
-                if !matches!(code, Some(0 | 11)) && !dir.join(DISK2).exists() {
+                if !matches!(code, Some(0 | 11)) && !installs {
                     *ENDED.lock().unwrap() = Some(engine_end(code));
                 }
                 let _ = tx.send(code);
