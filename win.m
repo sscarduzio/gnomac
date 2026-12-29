@@ -2,6 +2,7 @@
 // Starts a Linux machine with libkrun and shows its whole screen in one Mac window. Linux's pictures are never copied on the way:
 // the memory Linux's GPU work drew into is the texture that is put on the window.
 // win DISK SEED NET-SOCKET WIDTH HEIGHT
+#import <Carbon/Carbon.h>
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
 #import <QuartzCore/CAMetalLayer.h>
@@ -147,7 +148,11 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 - (void)resetCursorRects { if (arrow) [self addCursorRect:self.bounds cursor:arrow]; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 static bool held[256];
-- (void)key:(NSEvent *)e down:(int)d { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (k) { held[k] = d; ev(&kbd, 1, k, d); syn(&kbd); } }
+// on European (ISO) keyboards the Mac names the key left of 1 and the one beside the left Shift the other way round
+static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (e.keyCode != 10 && e.keyCode != 50) return k;
+    CGEventRef c = e.CGEvent; int64_t t = c ? CGEventGetIntegerValueField(c, kCGKeyboardEventKeyboardType) : 0; // each keyboard has its own; an event of our tests has none
+    return KBGetLayoutType((SInt16)(t ?: LMGetKbdType())) == kKeyboardISO ? 41 + 86 - k : k; }
+- (void)key:(NSEvent *)e down:(int)d { int k = linux_key(e); if (k) { held[k] = d; ev(&kbd, 1, k, d); syn(&kbd); } }
 - (void)letGo { for (int k = 0; k < 256; k++) if (held[k]) { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } } // Cmd-Tab: the Mac tells another window that Cmd is up
 - (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self key:e down:1]; }
 - (void)keyUp:(NSEvent *)e { [self key:e down:0]; }

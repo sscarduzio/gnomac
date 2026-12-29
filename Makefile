@@ -5,7 +5,7 @@ export RUSTUP_TOOLCHAIN = 1.100.1
 export MACOSX_DEPLOYMENT_TARGET = 26.0
 export PKG_CONFIG_PATH = $(CURDIR)/dep/pfx/lib/pkgconfig:/opt/homebrew/lib/pkgconfig
 win: win.m clip.m camera.m splash.m splash.h krun hv.plist
-	clang -O2 -fobjc-arc -Wno-unused -o $@ win.m clip.m camera.m splash.m -I$(D)/libkrun/include -L$(D)/libkrun/target/release -lkrun -Wl,-headerpad_max_install_names -framework AppKit -framework Metal -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo
+	clang -O2 -fobjc-arc -Wno-unused -o $@ win.m clip.m camera.m splash.m -I$(D)/libkrun/include -L$(D)/libkrun/target/release -lkrun -Wl,-headerpad_max_install_names -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo
 	install_name_tool -change libkrun.2.dylib $(CURDIR)/$(D)/libkrun/target/release/libkrun.dylib $@
 	codesign -f -s - --entitlements hv.plist $@
 # not stripped: rust-objcopy misaligns the string table and Apple's linker then refuses the library
