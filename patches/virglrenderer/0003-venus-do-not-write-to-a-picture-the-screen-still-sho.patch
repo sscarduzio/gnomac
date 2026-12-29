@@ -1,0 +1,349 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 03:26:30 +0100
+Subject: [PATCH] venus: do not write to a picture the screen still shows
+
+The program that shows exported memory sets a flag in the page behind it.
+A submit that draws into such an image waits until the flag is gone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/venus/vkr_command_buffer.c | 44 ++++++++++++++++++++++++++++++++++
+ src/venus/vkr_command_buffer.h |  7 ++++++
+ src/venus/vkr_common.h         |  2 ++
+ src/venus/vkr_device_memory.c  | 23 ++++++++++++++++--
+ src/venus/vkr_device_memory.h  |  6 +++++
+ src/venus/vkr_image.c          | 15 +++++++++---
+ src/venus/vkr_image.h          |  2 ++
+ src/venus/vkr_queue.c          | 13 ++++++++++
+ 8 files changed, 107 insertions(+), 5 deletions(-)
+
+diff --git a/src/venus/vkr_command_buffer.c b/src/venus/vkr_command_buffer.c
+index 766c5c7..3f609eb 100644
+--- a/src/venus/vkr_command_buffer.c
++++ b/src/venus/vkr_command_buffer.c
+@@ -6,6 +6,7 @@
+ #include "vkr_command_buffer.h"
+ 
+ #include "vkr_command_buffer_gen.h"
++#include "vkr_image.h"
+ 
+ #ifdef __clang__
+ #pragma clang diagnostic ignored "-Wgnu-zero-variadic-macro-arguments"
+@@ -125,6 +126,7 @@ vkr_dispatch_vkBeginCommandBuffer(UNUSED struct vn_dispatch_context *dispatch,
+    struct vkr_command_buffer *cmd = vkr_command_buffer_from_handle(args->commandBuffer);
+    struct vn_device_proc_table *vk = &cmd->device->proc_table;
+ 
++   cmd->held_count = 0;
+    vn_replace_vkBeginCommandBuffer_args_handle(args);
+    args->ret = vk->BeginCommandBuffer(args->commandBuffer, args->pBeginInfo);
+ }
+@@ -300,10 +302,36 @@ vkr_dispatch_vkCmdCopyBuffer2(UNUSED struct vn_dispatch_context *dispatch,
+    VKR_CMD_CALL(CmdCopyBuffer2, args, args->pCopyBufferInfo);
+ }
+ 
++static void
++vkr_command_buffer_add_held(VkCommandBuffer handle, vkr_held *held)
++{
++   struct vkr_command_buffer *cmd = vkr_command_buffer_from_handle(handle);
++
++   if (!held || cmd->held_count == ARRAY_SIZE(cmd->held))
++      return;
++   for (uint32_t i = 0; i < cmd->held_count; i++) {
++      if (cmd->held[i] == held)
++         return;
++   }
++   cmd->held[cmd->held_count++] = held;
++}
++
++/* Wait until the screen has let go of the images, but not forever */
++void
++vkr_command_buffer_wait_held(const struct vkr_command_buffer *cmd)
++{
++   for (uint32_t i = 0; i < cmd->held_count; i++) {
++      for (int ms = 0; atomic_load(cmd->held[i]) && ms < 40; ms++)
++         usleep(1000);
++   }
++}
++
+ static void
+ vkr_dispatch_vkCmdCopyImage(UNUSED struct vn_dispatch_context *dispatch,
+                             struct vn_command_vkCmdCopyImage *args)
+ {
++   vkr_command_buffer_add_held(args->commandBuffer,
++                               vkr_image_from_handle(args->dstImage)->held);
+    VKR_CMD_CALL(CmdCopyImage, args, args->srcImage, args->srcImageLayout, args->dstImage,
+                 args->dstImageLayout, args->regionCount, args->pRegions);
+ }
+@@ -312,6 +340,8 @@ static void
+ vkr_dispatch_vkCmdCopyImage2(UNUSED struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkCmdCopyImage2 *args)
+ {
++   vkr_command_buffer_add_held(args->commandBuffer,
++                               vkr_image_from_handle(args->pCopyImageInfo->dstImage)->held);
+    VKR_CMD_CALL(CmdCopyImage2, args, args->pCopyImageInfo);
+ }
+ 
+@@ -319,6 +349,8 @@ static void
+ vkr_dispatch_vkCmdBlitImage(UNUSED struct vn_dispatch_context *dispatch,
+                             struct vn_command_vkCmdBlitImage *args)
+ {
++   vkr_command_buffer_add_held(args->commandBuffer,
++                               vkr_image_from_handle(args->dstImage)->held);
+    VKR_CMD_CALL(CmdBlitImage, args, args->srcImage, args->srcImageLayout, args->dstImage,
+                 args->dstImageLayout, args->regionCount, args->pRegions, args->filter);
+ }
+@@ -327,6 +359,8 @@ static void
+ vkr_dispatch_vkCmdBlitImage2(UNUSED struct vn_dispatch_context *dispatch,
+                              struct vn_command_vkCmdBlitImage2 *args)
+ {
++   vkr_command_buffer_add_held(args->commandBuffer,
++                               vkr_image_from_handle(args->pBlitImageInfo->dstImage)->held);
+    VKR_CMD_CALL(CmdBlitImage2, args, args->pBlitImageInfo);
+ }
+ 
+@@ -797,6 +831,16 @@ static void
+ vkr_dispatch_vkCmdBeginRendering(UNUSED struct vn_dispatch_context *ctx,
+                                  struct vn_command_vkCmdBeginRendering *args)
+ {
++   for (uint32_t i = 0; i < args->pRenderingInfo->colorAttachmentCount; i++) {
++      const VkRenderingAttachmentInfo *att = &args->pRenderingInfo->pColorAttachments[i];
++      if (att->imageView)
++         vkr_command_buffer_add_held(args->commandBuffer,
++                                     vkr_image_view_from_handle(att->imageView)->held);
++      if (att->resolveImageView)
++         vkr_command_buffer_add_held(
++            args->commandBuffer, vkr_image_view_from_handle(att->resolveImageView)->held);
++   }
++
+    VKR_CMD_CALL(CmdBeginRendering, args, args->pRenderingInfo);
+ }
+ 
+diff --git a/src/venus/vkr_command_buffer.h b/src/venus/vkr_command_buffer.h
+index 90b6d38..19730dc 100644
+--- a/src/venus/vkr_command_buffer.h
++++ b/src/venus/vkr_command_buffer.h
+@@ -21,12 +21,19 @@ struct vkr_command_buffer {
+    struct vkr_object base;
+ 
+    struct vkr_device *device;
++
++   /* of the images it writes to */
++   vkr_held *held[4];
++   uint32_t held_count;
+ };
+ VKR_DEFINE_OBJECT_CAST(command_buffer, VK_OBJECT_TYPE_COMMAND_BUFFER, VkCommandBuffer)
+ 
+ void
+ vkr_context_init_command_pool_dispatch(struct vkr_context *ctx);
+ 
++void
++vkr_command_buffer_wait_held(const struct vkr_command_buffer *cmd);
++
+ void
+ vkr_context_init_command_buffer_dispatch(struct vkr_context *ctx);
+ 
+diff --git a/src/venus/vkr_common.h b/src/venus/vkr_common.h
+index 991f514..c9377ef 100644
+--- a/src/venus/vkr_common.h
++++ b/src/venus/vkr_common.h
+@@ -38,6 +38,8 @@
+ 
+ #include "vkr_renderer.h"
+ 
++typedef const _Atomic uint32_t vkr_held;
++
+ /* cap instance and device api versions to this */
+ #define VKR_MAX_API_VERSION VK_API_VERSION_1_4
+ 
+diff --git a/src/venus/vkr_device_memory.c b/src/venus/vkr_device_memory.c
+index 162255e..e715781 100644
+--- a/src/venus/vkr_device_memory.c
++++ b/src/venus/vkr_device_memory.c
+@@ -310,6 +310,8 @@ struct vkr_shm {
+    int fd;
+    void *ptr;
+    size_t size;
++   /* the last page of the file; see vkr_device_memory_held */
++   vkr_held *held;
+ };
+ 
+ /* Map the whole of fd at an address aligned to alignment, which may exceed
+@@ -352,19 +354,21 @@ vkr_shm_create(int fd, uint64_t size, uint64_t alignment)
+ {
+    alignment = MAX2(alignment, (uint64_t)getpagesize());
+    const size_t aligned_size = align64(size, alignment);
++   off_t held_offset = aligned_size;
+ 
+    if (fd >= 0) {
+       /* the aligned size must be backed by the existing shm as well */
+       struct stat st;
+-      if (fstat(fd, &st) || st.st_size < 0 || (uint64_t)st.st_size < aligned_size)
++      if (fstat(fd, &st) || st.st_size < 0 || (uint64_t)st.st_size < aligned_size + getpagesize())
+          return NULL;
++      held_offset = st.st_size - getpagesize();
+    }
+ 
+    struct vkr_shm *shm = calloc(1, sizeof(*shm));
+    if (!shm)
+       return NULL;
+ 
+-   shm->fd = fd < 0 ? os_create_anonymous_file(aligned_size, "vkr-host-mem")
++   shm->fd = fd < 0 ? os_create_anonymous_file(aligned_size + getpagesize(), "vkr-host-mem")
+                     : os_dupfd_cloexec(fd);
+    if (shm->fd < 0) {
+       free(shm);
+@@ -378,6 +382,14 @@ vkr_shm_create(int fd, uint64_t size, uint64_t alignment)
+       return NULL;
+    }
+ 
++   shm->held = mmap(NULL, getpagesize(), PROT_READ, MAP_SHARED, shm->fd, held_offset);
++   if (shm->held == MAP_FAILED) {
++      munmap(shm->ptr, aligned_size);
++      close(shm->fd);
++      free(shm);
++      return NULL;
++   }
++
+    shm->size = aligned_size;
+    return shm;
+ }
+@@ -388,11 +400,18 @@ vkr_shm_destroy(struct vkr_shm *shm)
+    if (!shm)
+       return;
+ 
++   munmap((void *)shm->held, getpagesize());
+    munmap(shm->ptr, shm->size);
+    close(shm->fd);
+    free(shm);
+ }
+ 
++vkr_held *
++vkr_device_memory_held(const struct vkr_device_memory *mem)
++{
++   return mem->shm ? mem->shm->held : NULL;
++}
++
+ static VkResult
+ vkr_fix_alloc_info_with_host_ptr_import(struct vkr_device *dev,
+                                         VkMemoryAllocateInfo *alloc_info,
+diff --git a/src/venus/vkr_device_memory.h b/src/venus/vkr_device_memory.h
+index f791a19..d6004c9 100644
+--- a/src/venus/vkr_device_memory.h
++++ b/src/venus/vkr_device_memory.h
+@@ -43,6 +43,12 @@ VKR_DEFINE_OBJECT_CAST(device_memory, VK_OBJECT_TYPE_DEVICE_MEMORY, VkDeviceMemo
+ void
+ vkr_context_init_device_memory_dispatch(struct vkr_context *ctx);
+ 
++/* Not 0 while the screen still shows this memory, or NULL. The program that shows the
++ * exported memory writes it, to the last page of the file; the guest cannot reach it.
++ */
++vkr_held *
++vkr_device_memory_held(const struct vkr_device_memory *mem);
++
+ void
+ vkr_device_memory_release(struct vkr_device_memory *mem);
+ 
+diff --git a/src/venus/vkr_image.c b/src/venus/vkr_image.c
+index 06a8eaa..d4d5052 100644
+--- a/src/venus/vkr_image.c
++++ b/src/venus/vkr_image.c
+@@ -5,6 +5,7 @@
+ 
+ #include "vkr_image.h"
+ 
++#include "vkr_device_memory.h"
+ #include "vkr_image_gen.h"
+ #include "vkr_physical_device.h"
+ 
+@@ -124,7 +125,9 @@ vkr_dispatch_vkBindImageMemory(UNUSED struct vn_dispatch_context *dispatch,
+    struct vkr_device *dev = vkr_device_from_handle(args->device);
+    struct vn_device_proc_table *vk = &dev->proc_table;
+ 
+-   args->memoryOffset += vkr_image_from_handle(args->image)->offset;
++   struct vkr_image *img = vkr_image_from_handle(args->image);
++   args->memoryOffset += img->offset;
++   img->held = vkr_device_memory_held(vkr_device_memory_from_handle(args->memory));
+    vn_replace_vkBindImageMemory_args_handle(args);
+    args->ret =
+       vk->BindImageMemory(args->device, args->image, args->memory, args->memoryOffset);
+@@ -139,7 +142,10 @@ vkr_dispatch_vkBindImageMemory2(UNUSED struct vn_dispatch_context *dispatch,
+ 
+    for (uint32_t i = 0; i < args->bindInfoCount; i++) {
+       VkBindImageMemoryInfo *info = (VkBindImageMemoryInfo *)&args->pBindInfos[i];
+-      info->memoryOffset += vkr_image_from_handle(info->image)->offset;
++      struct vkr_image *img = vkr_image_from_handle(info->image);
++      info->memoryOffset += img->offset;
++      if (info->memory)
++         img->held = vkr_device_memory_held(vkr_device_memory_from_handle(info->memory));
+    }
+    vn_replace_vkBindImageMemory2_args_handle(args);
+    args->ret = vk->BindImageMemory2(args->device, args->bindInfoCount, args->pBindInfos);
+@@ -212,7 +218,10 @@ static void
+ vkr_dispatch_vkCreateImageView(struct vn_dispatch_context *dispatch,
+                                struct vn_command_vkCreateImageView *args)
+ {
+-   vkr_image_view_create_and_add(dispatch->data, args);
++   vkr_held *held = vkr_image_from_handle(args->pCreateInfo->image)->held;
++   struct vkr_image_view *view = vkr_image_view_create_and_add(dispatch->data, args);
++   if (view)
++      view->held = held;
+ }
+ 
+ static void
+diff --git a/src/venus/vkr_image.h b/src/venus/vkr_image.h
+index 60d4972..b19f647 100644
+--- a/src/venus/vkr_image.h
++++ b/src/venus/vkr_image.h
+@@ -12,11 +12,13 @@ struct vkr_image {
+    struct vkr_object base;
+    /* emulated dma-buf: where in the memory the plane starts */
+    VkDeviceSize offset;
++   vkr_held *held;
+ };
+ VKR_DEFINE_OBJECT_CAST(image, VK_OBJECT_TYPE_IMAGE, VkImage)
+ 
+ struct vkr_image_view {
+    struct vkr_object base;
++   vkr_held *held;
+ };
+ VKR_DEFINE_OBJECT_CAST(image_view, VK_OBJECT_TYPE_IMAGE_VIEW, VkImageView)
+ 
+diff --git a/src/venus/vkr_queue.c b/src/venus/vkr_queue.c
+index e6b815e..5ee8d25 100644
+--- a/src/venus/vkr_queue.c
++++ b/src/venus/vkr_queue.c
+@@ -7,6 +7,7 @@
+ 
+ #include "vn_protocol_renderer_queue.h"
+ 
++#include "vkr_command_buffer.h"
+ #include "vkr_context.h"
+ #include "vkr_physical_device.h"
+ #include "vkr_queue_gen.h"
+@@ -367,6 +368,12 @@ vkr_dispatch_vkQueueSubmit(UNUSED struct vn_dispatch_context *dispatch,
+    struct vkr_queue *queue = vkr_queue_from_handle(args->queue);
+    struct vn_device_proc_table *vk = &queue->device->proc_table;
+ 
++   for (uint32_t i = 0; i < args->submitCount; i++) {
++      for (uint32_t j = 0; j < args->pSubmits[i].commandBufferCount; j++)
++         vkr_command_buffer_wait_held(
++            vkr_command_buffer_from_handle(args->pSubmits[i].pCommandBuffers[j]));
++   }
++
+    vn_replace_vkQueueSubmit_args_handle(args);
+ 
+    mtx_lock(&queue->vk_mutex);
+@@ -408,6 +415,12 @@ vkr_dispatch_vkQueueSubmit2(UNUSED struct vn_dispatch_context *dispatch,
+    struct vkr_queue *queue = vkr_queue_from_handle(args->queue);
+    struct vn_device_proc_table *vk = &queue->device->proc_table;
+ 
++   for (uint32_t i = 0; i < args->submitCount; i++) {
++      for (uint32_t j = 0; j < args->pSubmits[i].commandBufferInfoCount; j++)
++         vkr_command_buffer_wait_held(vkr_command_buffer_from_handle(
++            args->pSubmits[i].pCommandBufferInfos[j].commandBuffer));
++   }
++
+    vn_replace_vkQueueSubmit2_args_handle(args);
+ 
+    mtx_lock(&queue->vk_mutex);

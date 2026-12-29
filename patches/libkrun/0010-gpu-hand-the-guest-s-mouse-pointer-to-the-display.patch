@@ -1,0 +1,526 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 04:44:08 +0100
+Subject: [PATCH] gpu: hand the guest's mouse pointer to the display
+
+The guest draws no pointer itself any more: its cursor queue is read and the display backend gets the picture (set_cursor). Tested with KDE and GNOME.
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ bindings/libkrun-via-cdylib/ffier-krun.json | 109 +++++++++++++++++++-
+ include/libkrun.h                           |  38 +++++--
+ src/devices/src/virtio/gpu/device.rs        |   9 +-
+ src/devices/src/virtio/gpu/virtio_gpu.rs    |  55 +++++++++-
+ src/devices/src/virtio/gpu/worker.rs        |  60 +++++++----
+ src/display/src/lib.rs                      |  21 ++++
+ 6 files changed, 255 insertions(+), 37 deletions(-)
+
+diff --git a/bindings/libkrun-via-cdylib/ffier-krun.json b/bindings/libkrun-via-cdylib/ffier-krun.json
+index 026b0f3..04c00c3 100644
+--- a/bindings/libkrun-via-cdylib/ffier-krun.json
++++ b/bindings/libkrun-via-cdylib/ffier-krun.json
+@@ -555,6 +555,14 @@
+       },
+       "bless": "replaces_self"
+     },
++    "SndDevice": {
++      "kind": {
++        "handle": {
++          "c_name": "KrunSndDevice"
++        }
++      },
++      "type_tag": 16777261
++    },
+     "StartError": {
+       "kind": {
+         "error": {
+@@ -2586,6 +2594,33 @@
+         "value": "linux"
+       }
+     },
++    {
++      "name": "SndDevice",
++      "destroy_ffi_name": "krun_snd_device_destroy",
++      "thread_safety": {
++        "send": true
++      },
++      "methods": [
++        {
++          "name": "new",
++          "receiver": "none",
++          "params": [],
++          "ret": {
++            "return_kind": "result",
++            "ok": {
++              "type": "SndDevice"
++            },
++            "err_type": "ConfigurationError",
++            "c_convention": "handle_or_null"
++          },
++          "ffi_name": "krun_snd_device_new"
++        }
++      ],
++      "cfg": {
++        "kind": "target_os",
++        "value": "macos"
++      }
++    },
+     {
+       "name": "VsockDevice",
+       "destroy_ffi_name": "krun_vsock_device_destroy",
+@@ -5567,10 +5602,65 @@
+             "index": 10,
+             "has_default": true
+           }
++        },
++        {
++          "name": "set_cursor",
++          "doc": [
++            " Changes the shape of the mouse pointer over `scanout_id`. The guest",
++            " draws no pointer itself, so the backend shows this one where its own is.",
++            "",
++            " `pixels` holds `width * height` premultiplied pixels of four bytes, blue",
++            " first, or nothing when the guest hides the pointer. It is valid only",
++            " during the call. `hot_x` and `hot_y` say which pixel points.",
++            "",
++            " The default does nothing."
++          ],
++          "receiver": "mut",
++          "params": [
++            {
++              "name": "scanout_id",
++              "param_kind": "regular",
++              "type": "u32"
++            },
++            {
++              "name": "width",
++              "param_kind": "regular",
++              "type": "u32"
++            },
++            {
++              "name": "height",
++              "param_kind": "regular",
++              "type": "u32"
++            },
++            {
++              "name": "hot_x",
++              "param_kind": "regular",
++              "type": "u32"
++            },
++            {
++              "name": "hot_y",
++              "param_kind": "regular",
++              "type": "u32"
++            },
++            {
++              "name": "pixels",
++              "param_kind": "regular",
++              "type": "[u8]",
++              "ref_kind": "shared"
++            }
++          ],
++          "ret": {
++            "return_kind": "void"
++          },
++          "ffi_name": "krun_display_context_set_cursor",
++          "trait_definition": {
++            "index": 11,
++            "has_default": true
++          }
+         }
+       ],
+-      "own_method_count": 11,
+-      "num_slots": 11
++      "own_method_count": 12,
++      "num_slots": 12
+     },
+     {
+       "name": "InputBackend",
+@@ -6048,6 +6138,21 @@
+         ]
+       }
+     },
++    {
++      "trait_name": "AttachDevice",
++      "struct_name": "SndDevice",
++      "lifetimes": [
++        "vmm"
++      ],
++      "trait_lifetime_args": [
++        "vmm"
++      ],
++      "methods": [],
++      "cfg": {
++        "kind": "target_os",
++        "value": "macos"
++      }
++    },
+     {
+       "trait_name": "AttachDevice",
+       "struct_name": "RtcDevice",
+diff --git a/include/libkrun.h b/include/libkrun.h
+index 82d02f5..d4d7383 100644
+--- a/include/libkrun.h
++++ b/include/libkrun.h
+@@ -42,6 +42,7 @@ typedef void* KrunVmmHandle;
+ typedef void* KrunBalloonDevice;
+ typedef void* KrunRngDevice;
+ typedef void* KrunRtcDevice;
++typedef void* KrunSndDevice;
+ typedef void* KrunVsockDevice;
+ typedef void* KrunBlockDevice;
+ typedef void* KrunNetDevice;
+@@ -50,7 +51,7 @@ typedef void* KrunGpuDevice;
+ typedef void* KrunInputDevice;
+ typedef void* KrunDisplayInfoWriter;
+ typedef void* KrunEventRx;
+-typedef void* KrunAttachDevice; /* KrunRtcDevice | KrunFsDevice | KrunConsoleDevice | KrunBlockDevice | KrunNetDevice | KrunGpuDevice | KrunInputDevice | KrunVhostUserDevice | KrunBalloonDevice | KrunRngDevice | KrunVsockDevice */
++typedef void* KrunAttachDevice; /* KrunSndDevice | KrunRtcDevice | KrunFsDevice | KrunConsoleDevice | KrunBlockDevice | KrunNetDevice | KrunGpuDevice | KrunInputDevice | KrunVhostUserDevice | KrunBalloonDevice | KrunRngDevice | KrunVsockDevice */
+ typedef void* KrunDeviceManager; /* KrunMmioDeviceManager | KrunPciDeviceManager */
+ typedef void* KrunDisplayBackend; /* KrunVtableDisplayBackend */
+ typedef void* KrunDisplayContext; /* KrunVtableDisplayContext */
+@@ -62,7 +63,7 @@ typedef void* KrunPushStr; /* KrunVtablePushStr */
+ #ifndef KRUN_PRIMITIVES_DEFINED
+ #define KRUN_PRIMITIVES_DEFINED
+ 
+-typedef void* KrunObject; /* KrunConfigurationError | KrunPayloadError | KrunStartError | KrunVmControlError | KrunLogError | KrunDisplayBackendError | KrunInputBackendError | KrunMmioDeviceManager | KrunPciDeviceManager | KrunFsDevice | KrunConsoleDevice | KrunConsoleBuilder | KrunFsOverlay | KrunPayload | KrunNitroConfig | KrunVmmBuilder | KrunVmm | KrunVmmHandle | KrunBalloonDevice | KrunRngDevice | KrunRtcDevice | KrunVsockDevice | KrunBlockDevice | KrunNetDevice | KrunVhostUserDevice | KrunGpuDevice | KrunInputDevice | KrunDisplayInfoWriter | KrunEventRx */
++typedef void* KrunObject; /* KrunConfigurationError | KrunPayloadError | KrunStartError | KrunVmControlError | KrunLogError | KrunDisplayBackendError | KrunInputBackendError | KrunMmioDeviceManager | KrunPciDeviceManager | KrunFsDevice | KrunConsoleDevice | KrunConsoleBuilder | KrunFsOverlay | KrunPayload | KrunNitroConfig | KrunVmmBuilder | KrunVmm | KrunVmmHandle | KrunBalloonDevice | KrunRngDevice | KrunRtcDevice | KrunSndDevice | KrunVsockDevice | KrunBlockDevice | KrunNetDevice | KrunVhostUserDevice | KrunGpuDevice | KrunInputDevice | KrunDisplayInfoWriter | KrunEventRx */
+ 
+ typedef uint64_t KrunResult;
+ #define KRUN_RESULT_SUCCESS 0
+@@ -1002,13 +1003,6 @@ typedef void (*krun_balloon_device_set_free_page_reporting_mode_fn)(KrunBalloonD
+ void krun_balloon_device_destroy(KrunBalloonDevice handle);
+ typedef void (*krun_balloon_device_destroy_fn)(KrunBalloonDevice handle);
+ 
+-#if defined(__APPLE__)
+-/* A sound card: the Mac's default output device, in stereo, and its default microphone, in mono. */
+-typedef void* KrunSndDevice;
+-KrunSndDevice krun_snd_device_new(KrunError* err_out);
+-void krun_snd_device_destroy(KrunSndDevice handle);
+-#endif
+-
+ /* ========================================================================
+  * RngDevice
+  * ======================================================================== */
+@@ -1032,6 +1026,18 @@ void krun_rtc_device_destroy(KrunRtcDevice handle);
+ typedef void (*krun_rtc_device_destroy_fn)(KrunRtcDevice handle);
+ #endif
+ 
++#if (defined(__APPLE__) && TARGET_OS_OSX)
++/* ========================================================================
++ * SndDevice
++ * ======================================================================== */
++
++KrunSndDevice krun_snd_device_new(KrunError* err_out);
++typedef KrunSndDevice (*krun_snd_device_new_fn)(KrunError* err_out);
++
++void krun_snd_device_destroy(KrunSndDevice handle);
++typedef void (*krun_snd_device_destroy_fn)(KrunSndDevice handle);
++#endif
++
+ /* ========================================================================
+  * VsockDevice
+  * ======================================================================== */
+@@ -1567,6 +1573,7 @@ typedef struct {
+      * store an owned KrunDisplayBackendError for that result in *err_out or, for a
+      * payload-free error, leave *err_out NULL. */
+     KrunResult (*present_dmabuf)(void* self_data, uint32_t scanout_id, const KrunRect* damage_area, KrunError* err_out);
++    void (*set_cursor)(void* self_data, uint32_t scanout_id, uint32_t width, uint32_t height, uint32_t hot_x, uint32_t hot_y, KrunBytes pixels);
+ } KrunDisplayContextVtable;
+ 
+ /* ========================================================================
+@@ -1691,6 +1698,19 @@ typedef KrunResult (*krun_display_context_configure_scanout_dmabuf_fn)(KrunDispl
+ KrunResult krun_display_context_present_dmabuf(KrunDisplayContext handle, uint32_t scanout_id, const KrunRect* damage_area, KrunError* err_out);
+ typedef KrunResult (*krun_display_context_present_dmabuf_fn)(KrunDisplayContext handle, uint32_t scanout_id, const KrunRect* damage_area, KrunError* err_out);
+ 
++/**
++ * Changes the shape of the mouse pointer over `scanout_id`. The guest
++ * draws no pointer itself, so the backend shows this one where its own is.
++ *
++ * `pixels` holds `width * height` premultiplied pixels of four bytes, blue
++ * first, or nothing when the guest hides the pointer. It is valid only
++ * during the call. `hot_x` and `hot_y` say which pixel points.
++ *
++ * The default does nothing.
++ */
++void krun_display_context_set_cursor(KrunDisplayContext handle, uint32_t scanout_id, uint32_t width, uint32_t height, uint32_t hot_x, uint32_t hot_y, KrunBytes pixels);
++typedef void (*krun_display_context_set_cursor_fn)(KrunDisplayContext handle, uint32_t scanout_id, uint32_t width, uint32_t height, uint32_t hot_x, uint32_t hot_y, KrunBytes pixels);
++
+ void krun_display_context_destroy(KrunDisplayContext handle);
+ typedef void (*krun_display_context_destroy_fn)(KrunDisplayContext handle);
+ 
+diff --git a/src/devices/src/virtio/gpu/device.rs b/src/devices/src/virtio/gpu/device.rs
+index 23d1f76..fb433d3 100644
+--- a/src/devices/src/virtio/gpu/device.rs
++++ b/src/devices/src/virtio/gpu/device.rs
+@@ -216,7 +216,10 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+ 
+     fn write_config(&mut self, offset: u64, data: &[u8]) {
+         if let (4, Ok(clear)) = (offset, <[u8; 4]>::try_from(data)) {
+-            EVENTS.fetch_and(!u32::from_le_bytes(clear), std::sync::atomic::Ordering::SeqCst);
++            EVENTS.fetch_and(
++                !u32::from_le_bytes(clear),
++                std::sync::atomic::Ordering::SeqCst,
++            );
+             return;
+         }
+         warn!(
+@@ -232,7 +235,7 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+         interrupt: InterruptTransport,
+         queues: Vec<DeviceQueue>,
+     ) -> ActivateResult {
+-        let [control_q, _cursor_q]: [_; defs::NUM_QUEUES] = queues.try_into().map_err(|_| {
++        let [control_q, cursor_q]: [_; defs::NUM_QUEUES] = queues.try_into().map_err(|_| {
+             error!(
+                 "Cannot perform activate. Expected {} queue(s)",
+                 defs::NUM_QUEUES
+@@ -250,9 +253,9 @@ impl<F: DisplayBackend + 'static> VirtioDevice for Gpu<F> {
+             .take()
+             .ok_or(ActivateError::BadActivate)?;
+ 
+-        // cursor queue not used by worker
+         let worker = Worker::new(
+             control_q,
++            cursor_q,
+             mem.clone(),
+             interrupt.clone(),
+             shm_region,
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index 547632a..8e2a5bd 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -266,6 +266,9 @@ impl AssociatedScanouts {
+     }
+ }
+ 
++/// The largest pointer Linux makes for this device, in pixels.
++const MAX_CURSOR: u32 = 512;
++
+ #[derive(Copy, Clone)]
+ struct VirtioGpuResource {
+     id: u32,
+@@ -777,6 +780,44 @@ impl<B: DisplayContext> VirtioGpu<B> {
+         Ok(OkNoData)
+     }
+ 
++    /// Hands the display the picture of the mouse pointer; resource 0 hides the pointer.
++    pub fn update_cursor(
++        &mut self,
++        scanout_id: u32,
++        resource_id: u32,
++        hot_x: u32,
++        hot_y: u32,
++    ) -> VirtioGpuResult {
++        if resource_id == 0 {
++            self.display_context.set_cursor(scanout_id, 0, 0, 0, 0, &[]);
++            return Ok(OkNoData);
++        }
++        let resource = *self
++            .resources
++            .get(&resource_id)
++            .ok_or(ErrInvalidResourceId)?;
++        let (width, height) = (resource.width, resource.height);
++        if width == 0 || width > MAX_CURSOR || height == 0 || height > MAX_CURSOR {
++            debug!(
++                "cursor {resource_id} of {width}x{height}, {} bytes",
++                resource.size
++            );
++            return Err(ErrInvalidParameter);
++        }
++        let whole = VirtioGpuScanout {
++            blob: false,
++            resource_id,
++            width,
++            height,
++        };
++        let mut pixels = vec![0; (width * height) as usize * ResourceFormat::BYTES_PER_PIXEL];
++        Self::read_2d_resource(&mut self.rutabaga, resource, &whole, &mut pixels)
++            .map_err(ErrRutabaga)?;
++        self.display_context
++            .set_cursor(scanout_id, width, height, hot_x, hot_y, &pixels);
++        Ok(OkNoData)
++    }
++
+     pub fn display_info(&mut self) -> VirtioGpuResult {
+         self.displays = query_displays(&mut self.display_context, self.displays.len() as u32);
+         let display_info = self
+@@ -1216,7 +1257,7 @@ mod test {
+         use crate::display::NoopDisplay;
+         use crate::virtio::VirtioShmRegion;
+         use crate::virtio::gpu::protocol::GpuResponse::{
+-            ErrInvalidParameter, ErrUnspec, OkMapInfo, OkNoData,
++            ErrInvalidParameter, ErrInvalidResourceId, ErrUnspec, OkMapInfo, OkNoData,
+         };
+         use crossbeam_channel::unbounded;
+         use rutabaga_gfx::{
+@@ -1336,6 +1377,17 @@ mod test {
+         ));
+         assert!(gpu.resources[&1].shmem_offset.is_none());
+         worker.join().unwrap();
++
++        // The guest picks the pointer's picture: none, one that is not there, one without a size.
++        assert!(matches!(gpu.update_cursor(0, 0, 0, 0), Ok(OkNoData)));
++        assert!(matches!(
++            gpu.update_cursor(0, 99, 0, 0),
++            Err(ErrInvalidResourceId)
++        ));
++        assert!(matches!(
++            gpu.update_cursor(0, 1, 0, 0),
++            Err(ErrInvalidParameter)
++        ));
+     }
+ 
+     #[cfg(target_os = "linux")]
+@@ -1525,6 +1577,7 @@ mod test {
+ 
+         let resource = VirtioGpuResource::new(1, width, height, None, 0);
+         let scanout = VirtioGpuScanout {
++            blob: false,
+             resource_id: 1,
+             width: 2,
+             height: 2,
+diff --git a/src/devices/src/virtio/gpu/worker.rs b/src/devices/src/virtio/gpu/worker.rs
+index f156282..e226e36 100644
+--- a/src/devices/src/virtio/gpu/worker.rs
++++ b/src/devices/src/virtio/gpu/worker.rs
+@@ -3,7 +3,7 @@ use std::os::fd::{AsRawFd, BorrowedFd};
+ use std::sync::{Arc, Mutex};
+ use std::thread;
+ 
+-use nix::fcntl::{FcntlArg, OFlag, fcntl};
++use nix::poll::{PollFd, PollFlags, PollTimeout, poll};
+ use utils::eventfd::EventFd;
+ 
+ #[cfg(target_os = "macos")]
+@@ -32,6 +32,8 @@ use krun_display::{DmabufInfo, DmabufPlane, Rect};
+ pub struct Worker<F> {
+     control_evt: EventFd,
+     control_queue: Arc<Mutex<VirtQueue>>,
++    cursor_evt: EventFd,
++    cursor_queue: Arc<Mutex<VirtQueue>>,
+     mem: GuestMemoryMmap,
+     interrupt: InterruptTransport,
+     shm_region: DeviceShm,
+@@ -42,10 +44,25 @@ pub struct Worker<F> {
+     display_backend: F,
+ }
+ 
++/// Sleeps until one of the two events is there to read.
++fn wait_for(a: &EventFd, b: &EventFd) {
++    // SAFETY: both are open for the duration of the call.
++    let mut fds = [a, b].map(|e| {
++        PollFd::new(
++            unsafe { BorrowedFd::borrow_raw(e.as_raw_fd()) },
++            PollFlags::POLLIN,
++        )
++    });
++    if let Err(e) = poll(&mut fds, PollTimeout::NONE) {
++        debug!("poll: {e:?}");
++    }
++}
++
+ impl<F: DisplayBackend + 'static> Worker<F> {
+     #[allow(clippy::too_many_arguments)]
+     pub fn new(
+         control_q: DeviceQueue,
++        cursor_q: DeviceQueue,
+         mem: GuestMemoryMmap,
+         interrupt: InterruptTransport,
+         shm_region: DeviceShm,
+@@ -54,17 +71,11 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+         num_scanouts: u32,
+         display_backend: F,
+     ) -> Self {
+-        // Clone the eventfd so we have our own file description, then set it to blocking mode.
+-        let control_evt = control_q.event.try_clone().unwrap();
+-        // SAFETY: control_evt is valid for the duration of the fcntl calls.
+-        let fd = unsafe { BorrowedFd::borrow_raw(control_evt.as_raw_fd()) };
+-        let flags =
+-            OFlag::from_bits_retain(fcntl(fd, FcntlArg::F_GETFL).unwrap()) & !OFlag::O_NONBLOCK;
+-        fcntl(fd, FcntlArg::F_SETFL(flags)).unwrap();
+-
+         Self {
+-            control_evt,
++            control_evt: control_q.event.try_clone().unwrap(),
+             control_queue: Arc::new(Mutex::new(control_q.queue)),
++            cursor_evt: cursor_q.event.try_clone().unwrap(),
++            cursor_queue: Arc::new(Mutex::new(cursor_q.queue)),
+             mem,
+             interrupt,
+             shm_region,
+@@ -97,13 +108,16 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+         );
+ 
+         loop {
+-            if let Err(e) = self.control_evt.read() {
+-                error!("Failed to read control_evt: {e:?}");
+-                continue;
++            wait_for(&self.control_evt, &self.cursor_evt);
++            // Control first: it holds the picture a cursor command refers to.
++            let mut used = false;
++            if self.control_evt.read().is_ok() {
++                used |= self.process_queue(&mut virtio_gpu, &self.control_queue.clone());
++            }
++            if self.cursor_evt.read().is_ok() {
++                used |= self.process_queue(&mut virtio_gpu, &self.cursor_queue.clone());
+             }
+-            if self.process_queue(&mut virtio_gpu, &self.control_queue.clone())
+-                && let Err(e) = self.interrupt.try_signal_used_queue()
+-            {
++            if used && let Err(e) = self.interrupt.try_signal_used_queue() {
+                 error!("Error signaling queue: {e:?}");
+             }
+         }
+@@ -189,12 +203,14 @@ impl<F: DisplayBackend + 'static> Worker<F> {
+                 }
+             }
+             GpuCommand::ResourceDetachBacking(info) => virtio_gpu.detach_backing(info.resource_id),
+-            GpuCommand::UpdateCursor(_info) => {
+-                panic!("virtio_gpu: GpuCommand:UpdateCursor unimplemented");
+-            }
+-            GpuCommand::MoveCursor(_info) => {
+-                panic!("virtio_gpu: GpuCommand::MoveCursor unimplemented");
+-            }
++            GpuCommand::UpdateCursor(info) => virtio_gpu.update_cursor(
++                info.pos.scanout_id,
++                info.resource_id,
++                info.hot_x,
++                info.hot_y,
++            ),
++            // The pointer is where the host's own is.
++            GpuCommand::MoveCursor(_info) => Ok(GpuResponse::OkNoData),
+             GpuCommand::ResourceAssignUuid(info) => {
+                 let resource_id = info.resource_id;
+                 virtio_gpu.resource_assign_uuid(resource_id)
+diff --git a/src/display/src/lib.rs b/src/display/src/lib.rs
+index 538e306..69ff89c 100644
+--- a/src/display/src/lib.rs
++++ b/src/display/src/lib.rs
+@@ -291,6 +291,27 @@ pub trait DisplayContext {
+         let _ = (scanout_id, damage_area);
+         Err(DisplayBackendError::MethodNotSupported)
+     }
++
++    /// Changes the shape of the mouse pointer over `scanout_id`. The guest
++    /// draws no pointer itself, so the backend shows this one where its own is.
++    ///
++    /// `pixels` holds `width * height` premultiplied pixels of four bytes, blue
++    /// first, or nothing when the guest hides the pointer. It is valid only
++    /// during the call. `hot_x` and `hot_y` say which pixel points.
++    ///
++    /// The default does nothing.
++    #[ffier(index = 11)]
++    fn set_cursor(
++        &mut self,
++        scanout_id: u32,
++        width: u32,
++        height: u32,
++        hot_x: u32,
++        hot_y: u32,
++        pixels: &[u8],
++    ) {
++        let _ = (scanout_id, width, height, hot_x, hot_y, pixels);
++    }
+ }
+ 
+ /// The device moves the backend to the thread that drives its context.

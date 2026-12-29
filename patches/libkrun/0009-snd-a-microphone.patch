@@ -1,0 +1,790 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 02:21:17 +0100
+Subject: [PATCH] snd: a microphone
+
+A second, mono stream on the sound card: the Mac's default microphone,
+through an audio queue, which converts to 48 kHz and follows the user's
+choice of device. It is open between START and STOP only, so that macOS's
+orange dot is right. Where macOS gives nothing (no permission, no answer
+yet, no microphone) the guest gets silence at the right pace. Tests use
+KRUN_SND_MIC=tone or refused, which never open the microphone.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ include/libkrun.h                        |   2 +-
+ src/devices/src/virtio/snd/core_audio.rs |  30 +-
+ src/devices/src/virtio/snd/device.rs     | 117 ++++++-
+ src/devices/src/virtio/snd/microphone.rs | 387 +++++++++++++++++++++++
+ src/devices/src/virtio/snd/mod.rs        |   4 +-
+ src/libkrun/src/api/device_builders.rs   |   2 +-
+ src/libkrun/src/vmm/macos/alarm.rs       |  22 +-
+ src/utils/src/macos/mod.rs               |  22 ++
+ 8 files changed, 536 insertions(+), 50 deletions(-)
+ create mode 100644 src/devices/src/virtio/snd/microphone.rs
+
+diff --git a/include/libkrun.h b/include/libkrun.h
+index e4dd97b..82d02f5 100644
+--- a/include/libkrun.h
++++ b/include/libkrun.h
+@@ -1003,7 +1003,7 @@ void krun_balloon_device_destroy(KrunBalloonDevice handle);
+ typedef void (*krun_balloon_device_destroy_fn)(KrunBalloonDevice handle);
+ 
+ #if defined(__APPLE__)
+-/* A sound card: one stereo output, the Mac's default output device. */
++/* A sound card: the Mac's default output device, in stereo, and its default microphone, in mono. */
+ typedef void* KrunSndDevice;
+ KrunSndDevice krun_snd_device_new(KrunError* err_out);
+ void krun_snd_device_destroy(KrunSndDevice handle);
+diff --git a/src/devices/src/virtio/snd/core_audio.rs b/src/devices/src/virtio/snd/core_audio.rs
+index f49925b..694f8cb 100644
+--- a/src/devices/src/virtio/snd/core_audio.rs
++++ b/src/devices/src/virtio/snd/core_audio.rs
+@@ -74,7 +74,7 @@ struct Description {
+     mask: u32,
+ }
+ #[repr(C)]
+-struct Format {
++pub struct Format {
+     rate: f64,
+     id: u32,
+     flags: u32,
+@@ -85,6 +85,22 @@ struct Format {
+     bits: u32,
+     reserved: u32,
+ }
++impl Format {
++    /// 32-bit floats at our rate, one channel after the other.
++    pub fn floats(channels: u32) -> Self {
++        Self {
++            rate: RATE.into(),
++            id: u32::from_be_bytes(*b"lpcm"),
++            flags: 1 | 8, // float, packed
++            packet_bytes: 4 * channels,
++            packet_frames: 1,
++            frame_bytes: 4 * channels,
++            channels,
++            bits: 32,
++            reserved: 0,
++        }
++    }
++}
+ #[repr(C)]
+ struct Buffers {
+     count: u32,
+@@ -147,17 +163,7 @@ impl Speaker {
+             flags: 0,
+             mask: 0,
+         };
+-        let format = Format {
+-            rate: RATE.into(),
+-            id: u32::from_be_bytes(*b"lpcm"),
+-            flags: 1 | 8, // float, packed
+-            packet_bytes: FRAME as u32,
+-            packet_frames: 1,
+-            frame_bytes: FRAME as u32,
+-            channels: 2,
+-            bits: 32,
+-            reserved: 0,
+-        };
++        let format = Format::floats(2);
+         let callback = Callback {
+             render,
+             context: Arc::as_ptr(&fifo).cast(),
+diff --git a/src/devices/src/virtio/snd/device.rs b/src/devices/src/virtio/snd/device.rs
+index ae3aa61..3db1cbb 100644
+--- a/src/devices/src/virtio/snd/device.rs
++++ b/src/devices/src/virtio/snd/device.rs
+@@ -1,4 +1,5 @@
+ // SPDX-License-Identifier: Apache-2.0
++use std::collections::VecDeque;
+ use std::io::{Read, Write};
+ use std::os::fd::AsRawFd;
+ use std::sync::{Arc, Mutex};
+@@ -9,15 +10,17 @@ use utils::eventfd::{EFD_NONBLOCK, EventFd};
+ use vm_memory::GuestMemoryMmap;
+ 
+ use super::core_audio::{FRAME, Fifo, Period, RATE, Speaker};
++use super::microphone::{Heard, Mic, Source};
+ use crate::virtio::descriptor_utils::{Reader, Writer};
+ use crate::virtio::{
+-    ActivateError, ActivateResult, DeviceQueue, DeviceState, InterruptTransport, QueueConfig, VirtioDevice,
++    ActivateError, ActivateResult, DeviceQueue, DeviceState, InterruptTransport, Queue, QueueConfig, VirtioDevice,
+ };
+ 
+ pub const TYPE_SND: u32 = 25;
+ const VERSION_1: u64 = 1 << 32;
++const AT_ONCE: usize = 960; // samples, 20 ms: more than the Mac hears between two calls of Empty::fill, so that it catches up
+ const QUEUES: [QueueConfig; 4] = [QueueConfig::new(64); 4]; // control, event, tx, rx
+-const CONFIG: [u32; 3] = [0, 1, 0]; // jacks, streams, channel maps
++const CONFIG: [u32; 3] = [0, 2, 0]; // jacks, streams, channel maps
+ 
+ const PCM_INFO: u32 = 0x100;
+ const PCM_SET_PARAMS: u32 = 0x101;
+@@ -36,6 +39,10 @@ const RATE_48000: u8 = 7;
+ const LATENCY: u32 = 1024 * FRAME as u32;
+ const BIGGEST_PERIOD: usize = RATE as usize * FRAME; // a second
+ 
++/// The stream numbers.
++const OUT: u32 = 0;
++const IN: u32 = 1;
++
+ pub struct Snd {
+     acked_features: u64,
+     state: DeviceState,
+@@ -101,7 +108,7 @@ impl VirtioDevice for Snd {
+     fn write_config(&mut self, _: u64, _: &[u8]) {}
+ 
+     fn activate(&mut self, mem: GuestMemoryMmap, interrupt: InterruptTransport, queues: Vec<DeviceQueue>) -> ActivateResult {
+-        let [control, _event, tx, _rx]: [_; 4] = queues.try_into().map_err(|_| ActivateError::BadActivate)?;
++        let [control, _event, tx, rx]: [_; 4] = queues.try_into().map_err(|_| ActivateError::BadActivate)?;
+         let start = || -> std::io::Result<JoinHandle<()>> {
+             let wake = EventFd::new(EFD_NONBLOCK)?;
+             let worker = Worker {
+@@ -109,6 +116,8 @@ impl VirtioDevice for Snd {
+                 tx,
+                 fifo: Arc::new(Mutex::new(Fifo::new(wake.try_clone()?))),
+                 speaker: None,
++                heard: Arc::new(Mutex::new(Heard::new(Some(Empty { queue: rx.queue, mem: mem.clone(), interrupt: interrupt.clone(), period: 0, all: 0 })))),
++                mic: None,
+                 mem: mem.clone(),
+                 interrupt: interrupt.clone(),
+             };
+@@ -132,11 +141,62 @@ impl VirtioDevice for Snd {
+     }
+ }
+ 
++/// The guest's empty buffers for the microphone.
++pub struct Empty {
++    queue: Queue,
++    mem: GuestMemoryMmap,
++    interrupt: InterruptTransport,
++    period: usize, // samples in one of them
++    all: usize,    // how many the guest has
++}
++
++impl Empty {
++    /// They stay in the guest's queue until there is enough to fill one. After a pause of the whole guest (a busy Mac, 20 to
++    /// 50 ms) what was heard meanwhile must not come all at once: PipeWire would hurry through it and lose all but the last.
++    /// So the next one only when the guest has read those before, and about a period at each call; but a guest that wants
++    /// more at once gets it after 0.1 s. The last always stays: if all came back before the guest looks, its position in the
++    /// ring is where it was, Linux sees nothing new, and waits for ever.
++    pub fn fill(&mut self, samples: &mut VecDeque<f32>) {
++        let read = usize::from(self.queue.len(&self.mem)) >= self.all;
++        for _ in 0..(AT_ONCE / self.period.max(1)).max(1) {
++            if samples.len() < self.period || self.queue.len(&self.mem) <= 1 || !(read || samples.len() > RATE as usize / 10) {
++                return;
++            }
++            self.fill_one(samples);
++        }
++    }
++
++    /// Gives one back with what was heard, and silence after that. False: there is none.
++    fn fill_one(&mut self, samples: &mut VecDeque<f32>) -> bool {
++        let Some(chain) = self.queue.pop(&self.mem) else {
++            return false;
++        };
++        let (head, mut len) = (chain.index, 0);
++        if let Ok(mut to) = Writer::new(&self.mem, chain) {
++            let mut bytes = vec![0; to.available_bytes().saturating_sub(8).min(BIGGEST_PERIOD)];
++            let n = samples.len().min(bytes.len() / 4);
++            for (to, sample) in bytes.chunks_exact_mut(4).zip(samples.drain(..n)) {
++                to.copy_from_slice(&sample.to_le_bytes());
++            }
++            let waiting = 4 * samples.len() as u32;
++            let _ = to.write_all(&bytes).and_then(|()| to.write_obj(OK)).and_then(|()| to.write_obj(waiting));
++            len = to.bytes_written() as u32;
++        }
++        if let Err(e) = self.queue.add_used(&self.mem, head, len) {
++            error!("snd: cannot return a recorded period: {e:?}");
++        }
++        self.interrupt.signal_used_queue();
++        true
++    }
++}
++
+ struct Worker {
+     control: DeviceQueue,
+     tx: DeviceQueue,
+     fifo: Arc<Mutex<Fifo>>,
+     speaker: Option<Speaker>,
++    heard: Arc<Mutex<Heard>>,
++    mic: Option<Mic>,
+     mem: GuestMemoryMmap,
+     interrupt: InterruptTransport,
+ }
+@@ -226,6 +286,10 @@ impl Worker {
+         self.give_back(refused);
+     }
+ 
++    fn empty(&self, f: impl FnOnce(&mut Empty)) {
++        self.heard.lock().unwrap().guest.as_mut().map(f);
++    }
++
+     fn commands(&mut self) {
+         let mem = self.mem.clone();
+         let mut any = false;
+@@ -257,19 +321,44 @@ impl Worker {
+         let word = |i: usize| u32::from_le_bytes(request[4 * i..4 * i + 4].try_into().unwrap());
+         // for all but PCM_INFO the second word is the stream
+         let status = match (word(0), word(1)) {
+-            (PCM_INFO, 0) if word(2) == 1 && word(3) >= 32 => {
++            (PCM_INFO, first) if first <= IN && word(2) <= IN + 1 - first && word(3) >= 32 => {
+                 let mut answer = OK.to_le_bytes().to_vec();
+-                answer.extend([0; 8]); // function group, features
+-                answer.extend((1u64 << FLOAT).to_le_bytes());
+-                answer.extend((1u64 << RATE_48000).to_le_bytes());
+-                answer.extend([0, 2, 2, 0, 0, 0, 0, 0]); // output, 2 channels at least, at most
++                for stream in first..first + word(2) {
++                    let channels = if stream == OUT { 2 } else { 1 };
++                    answer.extend([0; 8]); // function group, features
++                    answer.extend((1u64 << FLOAT).to_le_bytes());
++                    answer.extend((1u64 << RATE_48000).to_le_bytes());
++                    answer.extend([stream as u8, channels, channels, 0, 0, 0, 0, 0]); // direction, channels at least, at most
++                }
+                 return answer;
+             }
+-            (PCM_SET_PARAMS, 0) => {
+-                if request[20..23] == [2, FLOAT, RATE_48000] { OK } else { NOT_SUPP }
++            (PCM_SET_PARAMS, OUT) if request[20..23] == [2, FLOAT, RATE_48000] => OK,
++            (PCM_SET_PARAMS, IN) if request[20..23] == [1, FLOAT, RATE_48000] => {
++                self.empty(|e| (e.period, e.all) = (word(3) as usize / 4, word(2) as usize / word(3).max(1) as usize));
++                OK
++            }
++            (PCM_SET_PARAMS, OUT | IN) => NOT_SUPP,
++            (PCM_PREPARE, OUT | IN) => OK,
++            (PCM_START, IN) => match Mic::open(self.heard.clone(), Source::from_env()) {
++                Ok(mic) => {
++                    self.mic = Some(mic);
++                    OK
++                }
++                Err(e) => {
++                    error!("snd: cannot record: {e}");
++                    IO_ERR
++                }
++            },
++            (PCM_STOP, IN) => {
++                self.mic = None;
++                OK
++            }
++            (PCM_RELEASE, IN) => {
++                self.mic = None;
++                self.empty(|e| while e.fill_one(&mut VecDeque::new()) {});
++                OK
+             }
+-            (PCM_PREPARE, 0) => OK,
+-            (PCM_START, 0) => match Speaker::play(self.fifo.clone()) {
++            (PCM_START, OUT) => match Speaker::play(self.fifo.clone()) {
+                 Ok(speaker) => {
+                     self.speaker = Some(speaker);
+                     OK
+@@ -279,7 +368,7 @@ impl Worker {
+                     IO_ERR
+                 }
+             },
+-            (PCM_STOP, 0) => {
++            (PCM_STOP, OUT) => {
+                 self.speaker = None;
+                 let silent = std::mem::take(&mut self.fifo.lock().unwrap().silent_frames);
+                 if silent > 0 {
+@@ -287,7 +376,7 @@ impl Worker {
+                 }
+                 OK
+             }
+-            (PCM_RELEASE, 0) => {
++            (PCM_RELEASE, OUT) => {
+                 self.speaker = None;
+                 let heads = self.fifo.lock().unwrap().drain();
+                 self.give_back(heads);
+diff --git a/src/devices/src/virtio/snd/microphone.rs b/src/devices/src/virtio/snd/microphone.rs
+new file mode 100644
+index 0000000..93df499
+--- /dev/null
++++ b/src/devices/src/virtio/snd/microphone.rs
+@@ -0,0 +1,387 @@
++// SPDX-License-Identifier: Apache-2.0
++//! The Mac's default microphone through an audio queue, which converts to our rate and follows the user's choice of device.
++use std::collections::VecDeque;
++use std::ffi::{CStr, c_char, c_void};
++use std::ptr::{null, null_mut};
++use std::sync::atomic::{AtomicBool, Ordering};
++use std::sync::{Arc, Mutex, Once};
++use std::thread::{self, JoinHandle};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++use super::core_audio::{Format, RATE};
++use super::device::Empty;
++
++const MOST: usize = RATE as usize / 5; // samples kept for a guest that is late
++const BLOCK: u32 = 480; // samples, 10 ms
++const QUIET: Duration = Duration::from_millis(200);
++
++/// What the microphone heard on its way into the guest's empty buffers. Not through the worker: that waits up to
++/// 0.2 s for the speaker to open, which would be a hole in the recording.
++pub struct Heard {
++    pub samples: VecDeque<f32>,
++    pub guest: Option<Empty>, // none in tests
++    last: Instant,            // when the Mac last gave us something
++}
++
++impl Heard {
++    pub fn new(guest: Option<Empty>) -> Self {
++        Self {
++            samples: VecDeque::new(),
++            guest,
++            last: Instant::now(),
++        }
++    }
++
++    fn add(&mut self, new: impl IntoIterator<Item = f32>) {
++        self.samples.extend(new);
++        if let Some(guest) = &mut self.guest {
++            guest.fill(&mut self.samples);
++        }
++        let late = self.samples.len().saturating_sub(MOST);
++        self.samples.drain(..late);
++    }
++}
++
++/// `Tone` and `Refused` are for tests: they never touch the Mac's microphone.
++#[derive(Clone, Copy, PartialEq)]
++pub enum Source {
++    Mac,
++    Tone,
++    Refused,
++}
++
++impl Source {
++    pub fn from_env() -> Self {
++        match std::env::var("KRUN_SND_MIC").as_deref() {
++            Ok("tone") => Self::Tone,
++            Ok("refused") => Self::Refused,
++            _ => Self::Mac,
++        }
++    }
++}
++
++/// The microphone is on while this lives.
++pub struct Mic {
++    heard: Arc<Mutex<Heard>>,
++    on: Arc<AtomicBool>,
++    recorder: Option<JoinHandle<()>>,
++}
++
++impl Mic {
++    pub fn open(heard: Arc<Mutex<Heard>>, source: Source) -> std::io::Result<Self> {
++        {
++            let mut h = heard.lock().unwrap();
++            h.samples.clear();
++            h.last = Instant::now();
++        }
++        let on = Arc::new(AtomicBool::new(true));
++        let mut mic = Self {
++            heard: heard.clone(),
++            on: on.clone(),
++            recorder: None,
++        };
++        let refused = source == Source::Refused || source == Source::Mac && refused();
++        if refused {
++            say_refused(source == Source::Mac);
++        }
++        let (h, o) = (heard.clone(), on.clone());
++        thread::Builder::new()
++            .name("snd mic clock".into())
++            .spawn(move || fill_in(&h, &o, source == Source::Tone))?;
++        if source == Source::Mac && !refused {
++            // on its own thread: the first start waits for the user's answer to macOS's question
++            mic.recorder = Some(
++                thread::Builder::new()
++                    .name("snd mic".into())
++                    .spawn(move || record(&heard, &on))?,
++            );
++        }
++        Ok(mic)
++    }
++}
++
++impl Drop for Mic {
++    fn drop(&mut self) {
++        {
++            let _nothing_is_being_added = self.heard.lock();
++            self.on.store(false, Ordering::Release);
++        }
++        if let Some(recorder) = &self.recorder {
++            recorder.thread().unpark(); // not joined: it may be waiting for that answer
++        }
++    }
++}
++
++/// A recording program must not hang while the Mac gives nothing (no permission, no answer yet, no microphone,
++/// or it is just being changed): it gets silence at the right pace. Or a test's tone.
++fn fill_in(heard: &Mutex<Heard>, on: &AtomicBool, tone: bool) {
++    utils::macos::real_time();
++    let (start, wall) = (
++        Instant::now(),
++        SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .unwrap_or_default(),
++    );
++    let first = (wall.as_nanos() * u128::from(RATE) / 1_000_000_000) as u64; // counted from 1970
++    let mut given = first;
++    while on.load(Ordering::Acquire) {
++        thread::sleep(Duration::from_millis(5));
++        let due = first + (start.elapsed().as_nanos() * u128::from(RATE) / 1_000_000_000) as u64;
++        let mut h = heard.lock().unwrap();
++        if !on.load(Ordering::Acquire) {
++            return; // the next Mic may have begun
++        }
++        if tone {
++            h.add((given..due).map(tone_at));
++        } else if h.last.elapsed() > QUIET {
++            h.add((given..due).map(|_| 0.0));
++        }
++        given = due;
++    }
++}
++
++/// 440 Hz, twice as loud in the first 50 ms of each second of the Mac's clock: tests measure the delay by that.
++fn tone_at(sample: u64) -> f32 {
++    let n = sample % u64::from(RATE); // 440 whole waves a second: no jump here
++    let loud = if n < u64::from(RATE) / 20 { 0.5 } else { 0.25 };
++    loud * (std::f32::consts::TAU * 440.0 * n as f32 / RATE as f32).sin()
++}
++
++fn record(heard: &Arc<Mutex<Heard>>, on: &Arc<AtomicBool>) {
++    let mut said = false;
++    while on.load(Ordering::Acquire) {
++        let opened = Instant::now();
++        match Recorder::start(heard.clone(), on.clone()) {
++            Ok(_recorder) => {
++                // opened again when nothing came for a while, as after its device was unplugged
++                while on.load(Ordering::Acquire)
++                    && heard.lock().unwrap().last.max(opened).elapsed() < 10 * QUIET
++                {
++                    thread::park_timeout(5 * QUIET);
++                }
++            }
++            Err(status) => {
++                if !std::mem::replace(&mut said, true) {
++                    warn!(
++                        "snd: the Mac's microphone does not open ({status}): silence until it does"
++                    );
++                }
++                thread::park_timeout(10 * QUIET);
++            }
++        }
++    }
++}
++
++#[repr(C)]
++struct Buffer {
++    capacity: u32,
++    data: *const f32,
++    bytes: u32,
++}
++type Input =
++    unsafe extern "C" fn(*mut c_void, *mut c_void, *mut Buffer, *const c_void, u32, *const c_void);
++
++#[link(name = "AudioToolbox", kind = "framework")]
++unsafe extern "C" {
++    fn AudioQueueNewInput(
++        f: *const Format,
++        input: Input,
++        context: *const c_void,
++        run_loop: *const c_void,
++        mode: *const c_void,
++        flags: u32,
++        queue: *mut *mut c_void,
++    ) -> i32;
++    fn AudioQueueAllocateBuffer(queue: *mut c_void, bytes: u32, buffer: *mut *mut Buffer) -> i32;
++    fn AudioQueueEnqueueBuffer(
++        queue: *mut c_void,
++        buffer: *mut Buffer,
++        packets: u32,
++        d: *const c_void,
++    ) -> i32;
++    fn AudioQueueStart(queue: *mut c_void, at: *const c_void) -> i32;
++    fn AudioQueueDispose(queue: *mut c_void, now: u8) -> i32;
++}
++
++struct Context {
++    heard: Arc<Mutex<Heard>>,
++    on: Arc<AtomicBool>,
++}
++
++unsafe extern "C" fn input(
++    context: *mut c_void,
++    queue: *mut c_void,
++    buffer: *mut Buffer,
++    _: *const c_void,
++    _: u32,
++    _: *const c_void,
++) {
++    // SAFETY: the queue is disposed of before its Context goes (see Recorder), and its buffers hold floats.
++    unsafe {
++        let (c, b) = (&*(context as *const Context), &*buffer);
++        if let Ok(mut h) = c.heard.lock() {
++            if c.on.load(Ordering::Acquire) {
++                h.last = Instant::now();
++                h.add(
++                    std::slice::from_raw_parts(b.data, b.bytes as usize / 4)
++                        .iter()
++                        .copied(),
++                );
++            }
++        }
++        AudioQueueEnqueueBuffer(queue, buffer, 0, null());
++    }
++}
++
++struct Recorder {
++    queue: *mut c_void,
++    _context: Box<Context>,
++}
++
++impl Recorder {
++    fn start(heard: Arc<Mutex<Heard>>, on: Arc<AtomicBool>) -> Result<Self, i32> {
++        let ok = |status: i32| if status == 0 { Ok(()) } else { Err(status) };
++        let context = Box::new(Context { heard, on });
++        let format = Format::floats(1);
++        // SAFETY: plain C calls with pointers that live through them.
++        unsafe {
++            let mut queue = null_mut();
++            ok(AudioQueueNewInput(
++                &format,
++                input,
++                (&raw const *context).cast(),
++                null(),
++                null(),
++                0,
++                &mut queue,
++            ))?;
++            let recorder = Self {
++                queue,
++                _context: context,
++            }; // from here on disposed of on failure
++            for _ in 0..8 {
++                let mut buffer = null_mut();
++                ok(AudioQueueAllocateBuffer(queue, BLOCK * 4, &mut buffer))?;
++                ok(AudioQueueEnqueueBuffer(queue, buffer, 0, null()))?;
++            }
++            ok(AudioQueueStart(queue, null()))?;
++            Ok(recorder)
++        }
++    }
++}
++
++impl Drop for Recorder {
++    fn drop(&mut self) {
++        // SAFETY: `queue` came from AudioQueueNewInput; after this no callback runs.
++        unsafe { AudioQueueDispose(self.queue, 1) };
++    }
++}
++
++#[link(name = "AVFoundation", kind = "framework")]
++unsafe extern "C" {
++    static AVMediaTypeAudio: *const c_void;
++}
++#[link(name = "objc")]
++unsafe extern "C" {
++    fn objc_getClass(name: *const c_char) -> *mut c_void;
++    fn sel_registerName(name: *const c_char) -> *mut c_void;
++    fn objc_msgSend();
++}
++#[link(name = "CoreFoundation", kind = "framework")]
++unsafe extern "C" {
++    fn CFStringCreateWithCString(
++        allocator: *const c_void,
++        s: *const c_char,
++        encoding: u32,
++    ) -> *const c_void;
++    fn CFUserNotificationDisplayNotice(
++        timeout: f64,
++        flags: usize,
++        icon: *const c_void,
++        sound: *const c_void,
++        texts: *const c_void,
++        title: *const c_void,
++        message: *const c_void,
++        button: *const c_void,
++    ) -> i32;
++}
++
++/// Did the user, or whoever manages the Mac, say no? Looking does not make macOS ask.
++fn refused() -> bool {
++    type Ask = unsafe extern "C" fn(*mut c_void, *mut c_void, *const c_void) -> isize;
++    // SAFETY: +[AVCaptureDevice authorizationStatusForMediaType:] takes an NSString and returns an NSInteger.
++    let status = unsafe {
++        let ask = std::mem::transmute::<unsafe extern "C" fn(), Ask>(objc_msgSend);
++        ask(
++            objc_getClass(c"AVCaptureDevice".as_ptr()),
++            sel_registerName(c"authorizationStatusForMediaType:".as_ptr()),
++            AVMediaTypeAudio,
++        )
++    };
++    matches!(status, 1 | 2) // restricted, denied
++}
++
++fn say_refused(show: bool) {
++    static ONCE: Once = Once::new();
++    const TITLE: &CStr = c"Linux cannot hear you";
++    const TEXT: &CStr = c"A Linux program wants to use the microphone, but macOS does not allow it. Turn it on in System Settings > Privacy & Security > Microphone, then open this app again.";
++    ONCE.call_once(|| {
++        warn!("snd: macOS does not allow the microphone: Linux hears silence");
++        if show {
++            // SAFETY: plain C calls; the notice does not wait for an answer.
++            unsafe {
++                let s = |t: &CStr| CFStringCreateWithCString(null(), t.as_ptr(), 0x0800_0100);
++                CFUserNotificationDisplayNotice(
++                    0.0,
++                    0,
++                    null(),
++                    null(),
++                    null(),
++                    s(TITLE),
++                    s(TEXT),
++                    null(),
++                );
++            }
++        }
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_late_guest_loses_the_oldest() {
++        let mut h = Heard::new(None);
++        h.add((0..MOST + 3).map(|i| i as f32));
++        assert_eq!((h.samples.len(), h.samples[0]), (MOST, 3.0));
++    }
++
++    #[test]
++    fn tone_and_silence_keep_time_and_end() {
++        for (source, loudest) in [(Source::Tone, 0.5), (Source::Refused, 0.0)] {
++            let h = Arc::new(Mutex::new(Heard::new(None)));
++            let (mic, start) = (Mic::open(h.clone(), source).unwrap(), Instant::now());
++            thread::sleep(Duration::from_millis(320));
++            let quiet = if source == Source::Tone {
++                0
++            } else {
++                QUIET.as_millis() as usize
++            };
++            drop(mic);
++            let (n, due) = (
++                h.lock().unwrap().samples.len(),
++                start.elapsed().as_millis() as usize * 48,
++            );
++            assert!(
++                n + 2400 > MOST.min(due - quiet * 48) && n <= due + 480,
++                "{n} of {due}"
++            );
++            thread::sleep(Duration::from_millis(30));
++            let h = h.lock().unwrap();
++            assert_eq!(h.samples.len(), n);
++            assert!(h.samples.iter().all(|s| s.abs() <= loudest));
++            assert_eq!(h.samples.iter().any(|s| *s != 0.0), source == Source::Tone);
++        }
++    }
++}
+diff --git a/src/devices/src/virtio/snd/mod.rs b/src/devices/src/virtio/snd/mod.rs
+index bed2f4e..060aee3 100644
+--- a/src/devices/src/virtio/snd/mod.rs
++++ b/src/devices/src/virtio/snd/mod.rs
+@@ -1,9 +1,11 @@
+ // SPDX-License-Identifier: Apache-2.0
+-//! A virtio sound card for macOS: one stereo output, played by the Mac's default output device.
++//! A virtio sound card for macOS: a stereo output and a mono input, the Mac's default devices.
+ //!
+ //! The Mac's clock leads. CoreAudio asks for samples, they come straight out of the guest's periods, and a period
+ //! goes back to the guest when its last sample was taken. The speaker is open between START and STOP only.
++//! So is the microphone: macOS shows its orange dot only while a program in the guest records.
+ mod core_audio;
+ mod device;
++mod microphone;
+ 
+ pub use self::device::{Snd, TYPE_SND};
+diff --git a/src/libkrun/src/api/device_builders.rs b/src/libkrun/src/api/device_builders.rs
+index 875358c..b0d31a5 100644
+--- a/src/libkrun/src/api/device_builders.rs
++++ b/src/libkrun/src/api/device_builders.rs
+@@ -1568,7 +1568,7 @@ impl<'vmm> AttachDevice<'vmm> for RngDevice {
+     }
+ }
+ 
+-/// A virtio sound card: one stereo output, the Mac's default output device.
++/// A virtio sound card: the Mac's default output device, in stereo, and its default microphone, in mono.
+ #[cfg(target_os = "macos")]
+ pub struct SndDevice {
+     inner: Arc<Mutex<devices::virtio::Snd>>,
+diff --git a/src/libkrun/src/vmm/macos/alarm.rs b/src/libkrun/src/vmm/macos/alarm.rs
+index 62dd425..e55dbb0 100644
+--- a/src/libkrun/src/vmm/macos/alarm.rs
++++ b/src/libkrun/src/vmm/macos/alarm.rs
+@@ -34,7 +34,7 @@ fn clock() -> &'static Clock {
+ }
+ 
+ fn run(clock: &Clock) {
+-    real_time();
++    utils::macos::real_time();
+     let mut state = clock.sleepers.lock().unwrap();
+     loop {
+         let now = Instant::now();
+@@ -77,26 +77,6 @@ impl Alarm {
+     }
+ }
+ 
+-#[allow(deprecated)] // libc's timebase: not worth another dependency
+-/// Best effort: without it, timers are late as before.
+-fn real_time() {
+-    const THREAD_TIME_CONSTRAINT_POLICY: u32 = 2;
+-    unsafe extern "C" {
+-        fn thread_policy_set(thread: u32, flavor: u32, info: *const u32, count: u32) -> i32;
+-    }
+-    let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
+-    let r = unsafe {
+-        libc::mach_timebase_info(&mut base);
+-        let us = |n: u64| (n * 1000 * base.denom as u64 / base.numer as u64) as u32;
+-        // no period, 0.1 ms of work, done within 0.5 ms, may be interrupted
+-        let policy = [0, us(100), us(500), 1];
+-        thread_policy_set(libc::pthread_mach_thread_np(libc::pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, policy.as_ptr(), 4)
+-    };
+-    if r != 0 {
+-        log::warn!("guest timers may fire late: {r}");
+-    }
+-}
+-
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+diff --git a/src/utils/src/macos/mod.rs b/src/utils/src/macos/mod.rs
+index dbdb425..5eea56e 100644
+--- a/src/utils/src/macos/mod.rs
++++ b/src/utils/src/macos/mod.rs
+@@ -1,2 +1,24 @@
+ pub mod epoll;
+ pub mod eventfd;
++
++#[allow(deprecated)] // libc's timebase: not worth another dependency
++/// Makes this thread a real-time one: its sleeps end within microseconds, where macOS lets others oversleep by up to 4 ms,
++/// or by 45 when the program's window is covered. For threads that only ever do a little at a time.
++/// Best effort: without it, timers are late as before.
++pub fn real_time() {
++    const THREAD_TIME_CONSTRAINT_POLICY: u32 = 2;
++    unsafe extern "C" {
++        fn thread_policy_set(thread: u32, flavor: u32, info: *const u32, count: u32) -> i32;
++    }
++    let mut base = libc::mach_timebase_info { numer: 0, denom: 0 };
++    let r = unsafe {
++        libc::mach_timebase_info(&mut base);
++        let us = |n: u64| (n * 1000 * base.denom as u64 / base.numer as u64) as u32;
++        // no period, 0.1 ms of work, done within 0.5 ms, may be interrupted
++        let policy = [0, us(100), us(500), 1];
++        thread_policy_set(libc::pthread_mach_thread_np(libc::pthread_self()), THREAD_TIME_CONSTRAINT_POLICY, policy.as_ptr(), 4)
++    };
++    if r != 0 {
++        log::warn!("timers may fire late: {r}");
++    }
++}
