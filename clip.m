@@ -33,9 +33,9 @@ static void link_(void) {
         dispatch_sync(dispatch_get_main_queue(), ^{
             if (kind == 'a') { notice(); out = w; double age = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding].doubleValue; // only a newer copy on the Mac replaces Linux's
                 done = !n || (at && -at.timeIntervalSinceNow < age) ? -1 : now; return tick(); }
-            [board clearContents];
+            now = done = [board clearContents]; at = [NSDate date]; // not read again afterwards: a copy made on the Mac meanwhile would count as sent
             if (kind == 't') [board setString:[[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] ?: @"" forType:NSPasteboardTypeString]; else [board setData:d forType:NSPasteboardTypePNG];
-            notice(); done = now; });
+        });
     }
     dispatch_sync(dispatch_get_main_queue(), ^{ out = nil; }); [t terminate];
 }
