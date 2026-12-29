@@ -205,7 +205,7 @@ static double at_[2], owed[2], sent; static int stage; static bool over; enum { 
 // Up and down it is a mouse's fine wheel, which every program scrolls as far as the Mac does; many take a touchpad's for 4 to 12 times as much
 - (void)scrollWheel:(NSEvent *)e { static double way[2]; static bool side; if (e.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) way[0] = way[1] = side = 0;
     if (way[0] + way[1] < 30) { way[0] += fabs(e.scrollingDeltaX); way[1] += fabs(e.scrollingDeltaY); bool was = side; side = e.phase && way[0] > way[1]; if (was && !side) [self lift]; } // the first 30 points say which way it goes
-    if (side) [self fingers:e]; else [self wheel:e]; }
+    if (side && (e.phase | e.momentumPhase)) [self fingers:e]; else [self wheel:e]; } // a mouse's wheel has neither
 - (void)updateTrackingAreas { for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil]]; }
 @end
@@ -231,7 +231,7 @@ static void control(NSWindow *w) {
         dispatch_sync(dispatch_get_main_queue(), ^{ static NSPoint at;
             NSEvent *(^m)(NSEventType) = ^(NSEventType t) { return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]; };
             if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
-            if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
+            if ([cmd isEqual:@"click"]) { [w.contentView mouseDown:m(NSEventTypeLeftMouseDown)]; [w.contentView mouseUp:m(NSEventTypeLeftMouseUp)]; } // not through the window: one in the background may keep them
             if ([cmd isEqual:@"size"]) [w setContentSize:NSMakeSize(a, b)];
             if ([cmd isEqual:@"wake"]) woke();
             if ([cmd isEqual:@"camera"]) camera_allow(a == 1); // the app's switches: off until it says otherwise, here or with CAMERA=1 and MIC=1
