@@ -10,17 +10,17 @@ mod vm;
 
 use app::Config;
 
-const USAGE: &str = "gnomac: a GNOME (or KDE Plasma) desktop on your Mac.
+const USAGE: &str = "gnomac: a GNOME (or KDE Plasma, or as an experiment Omarchy) desktop on your Mac.
 
 With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
   version                   Gnomac's version
   status                    machine and setup
-  setup [--desktop gnome|kde] [--extras a,b]
+  setup [--desktop gnome|kde|omarchy] [--extras a,b]
                             create the machine if needed and provision it (extras: chrome, telegram, whatsapp, t3code; coding agents:
                             claude, codex, opencode, omp, agy; their desktop apps: codexapp, opencodeapp, agyapp).
-                            --desktop switches to that desktop and its own machine (gnome / gnomac-kde)
+                            --desktop switches to that desktop and its own machine (gnome / gnomac-kde / gnomac-omarchy; Omarchy installs apps itself)
   open | close              start Linux and show its window / shut it down: its programs ask about unsaved work first
-  update                    snapshot (Linux restarts for it), then update Fedora packages and Flatpak apps (same Fedora release)
+  update                    snapshot (Linux restarts for it), then update Fedora packages and Flatpak apps (same Fedora release), or Omarchy its way
   fullscreen                switch the desktop's window in or out of macOS full screen (Control-Option-Command-F)
   install APP... | remove APP...  those apps, in Linux
   start | stop              the same, but start leaves the window where it is
@@ -76,7 +76,7 @@ fn cli(args: &[String]) -> Result<(), String> {
             for pair in rest.chunks(2) {
                 match pair {
                     ["--extras", e] => extras = Some(Config::parse(&format!("extras={e}")).extras),
-                    ["--desktop", d] => desktop = Some(provision::Desktop::parse(d).ok_or("--desktop: gnome or kde")?),
+                    ["--desktop", d] => desktop = Some(provision::Desktop::parse(d).ok_or("--desktop: gnome, kde or omarchy")?),
                     _ => return Err(USAGE.into()),
                 }
             }

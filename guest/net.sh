@@ -2,7 +2,8 @@
 # net.sh: (in Linux, as root, again does no harm) .local and one-word names are asked of the Mac too; and the Mac may send 64 kB at once: 7 times as fast, for a fifth of the work,
 # while the MTU stays 1500: a VPN in Linux derives its own from it, and the Mac sends no packets over 9 kB
 set -e
-authselect current | grep -q with-mdns4 && authselect disable-feature with-mdns4 >/dev/null
+if command -v authselect >/dev/null; then authselect current | grep -q with-mdns4 && authselect disable-feature with-mdns4 >/dev/null
+else sed -i 's/ mdns[a-z0-9_]* \[NOTFOUND=return\]//' /etc/nsswitch.conf; fi # Omarchy
 mkdir -p /etc/systemd/resolved.conf.d; printf '[Resolve]\nDNS=192.168.127.1\nDomains=~local\nResolveUnicastSingleLabel=yes\n' > /etc/systemd/resolved.conf.d/gnomac.conf
 printf '[connection-gnomac]\nmatch-device=interface-name:eth0\nethernet.mtu=1500\n' > /etc/NetworkManager/conf.d/gnomac.conf
 cat > /etc/NetworkManager/dispatcher.d/50-gnomac <<'X'

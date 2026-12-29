@@ -22,7 +22,12 @@ pub fn status_text(st: &Status, d: Desktop) -> String {
         return format!("Can't read the machine: {}", brief(st.error.as_deref().unwrap_or_default()));
     }
     if st.machine.is_none() {
-        return format!("Not set up yet: one click installs {name} (about 5–10 minutes, 600 MB to download first)");
+        let what = if d.on_fedora() {
+            "about 5–10 minutes, 600 MB to download first"
+        } else {
+            "about 15 minutes, 4 GB to download; an experiment, its disk isn't encrypted"
+        };
+        return format!("Not set up yet: one click installs {name} ({what})");
     }
     if st.locked {
         return "Another Gnomac is setting up or updating this machine…".into();

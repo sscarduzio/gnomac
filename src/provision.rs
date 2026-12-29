@@ -24,7 +24,6 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "pref.sh",
     "prefs.sh",
     "flatpak-venus.sh",
-    "handover.h",
     "open.py",
     "passkey-sink.py",
     "passkey-bus.conf",
@@ -49,7 +48,6 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "units/mac-passkey.service",
     "units/cache-back.service",
     "units/cache-back.timer",
-    "gnomac.sudoers",
     "openai.asc",
     "dconf/00-gnomac",
     "dconf/00-gnomac.locks",
@@ -71,18 +69,21 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "kde/kwinrc",
     "kde/powerdevilrc",
     "omarchy/omarchy.asc",
-    "omarchy/session.sh",
+    "omarchy/alarm.asc",
+    "omarchy/make.sh",
+    "omarchy/desk.service",
+    "omarchy/quit.sh",
+    "omarchy/gnomac.lua",
+    "omarchy/gnomac-screen.service",
+    "omarchy/gnomac-mic.conf",
     "omarchy/prefs.sh",
-    "omarchy/window.c",
-    "omarchy/build.sh",
-    "omarchy/gnomac-session.service",
-    "omarchy/hyprland.conf",
     "omarchy/mac-clip.service",
 ];
 
 /// Scripts the app pipes into the machine; never copied there.
 #[cfg(test)]
-const APP_SIDE: &[&str] = &["steps.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh"];
+const APP_SIDE: &[&str] =
+    &["steps.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh", "omarchy/omarchy.asc", "omarchy/alarm.asc", "omarchy/make.sh"];
 
 /// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
 /// level; KDE Plasma: kde/; Omarchy, an experiment: omarchy/) and in the steps marked with the desktop below.
@@ -94,8 +95,8 @@ pub enum Desktop {
 }
 
 pub const DESKTOPS: [Desktop; 3] = [Desktop::Gnome, Desktop::Kde, Desktop::Omarchy];
-/// The desktops on Fedora, which are those to choose from. Omarchy brings its own, Arch Linux: Gnomac can't install that on its engine yet.
-pub const FEDORA: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
+/// The desktops on Fedora. Omarchy brings its own: Arch Linux.
+const FEDORA: &[Desktop] = &[Desktop::Gnome, Desktop::Kde];
 
 impl Desktop {
     pub fn id(self) -> &'static str {
@@ -121,6 +122,10 @@ impl Desktop {
             Desktop::Kde => "gnomac-kde",
             Desktop::Omarchy => "gnomac-omarchy",
         }
+    }
+    /// Its name in the app's list of desktops.
+    pub fn listed(self) -> &'static str {
+        if self == Desktop::Omarchy { "Omarchy (experimental)" } else { self.name() }
     }
     pub fn on_fedora(self) -> bool {
         FEDORA.contains(&self)
@@ -192,14 +197,13 @@ pub const STEPS: &[Step] = &[
     gnome("desktop", "Installing GNOME desktop packages", &[]),
     kde("kdedesktop", "Installing KDE Plasma desktop packages", &[]),
     step("assets", "Copying setup files into the machine", &[]),
-    omarchy("omadesktop", "Installing Omarchy", &["omarchy/omarchy.asc"]),
     fedora("fonts", "Installing fonts for every language", &["99-gnomac-fonts.conf"]),
-    fedora("machine", "Installing drivers: the Mac's GPU, sound", &["units/cache-back.service", "units/cache-back.timer"]),
-    fedora("network", "Connecting Linux to the Mac's network: its names, its VPN", &["net.sh"]),
+    step("machine", "Installing drivers: the Mac's GPU, sound", &["units/cache-back.service", "units/cache-back.timer"]),
+    step("network", "Connecting Linux to the Mac's network: its names, its VPN", &["net.sh"]),
     fedora("video", "Installing Firefox, with the Mac's video chip", &["gnomac_drv_video.c"]),
-    fedora("camera", "Connecting the Mac's camera", &["camera.py", "camera.service"]),
+    omarchy("omavideo", "Installing the driver for the Mac's video chip", &["gnomac_drv_video.c"]),
+    step("camera", "Connecting the Mac's camera", &["camera.py", "camera.service"]),
     kde("kdehold", "Building the picture timing for KDE", &["kde/hold.cpp"]),
-    omarchy("omawindow", "Building the window helper (Retina)", &["omarchy/window.c", "handover.h", "omarchy/build.sh"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     fedora("spare", "Removing what nobody uses from Fedora's image", &[]),
     fedora("flatpak", "Setting up Flathub: GPU drivers, your Mac's languages", &["flatpak-venus.sh"]),
@@ -250,16 +254,15 @@ pub const STEPS: &[Step] = &[
     ),
     omarchy(
         "omasession",
-        "Installing the Omarchy autostart unit",
+        "Installing the Omarchy session",
         &[
             "units/mac-passkey.service",
-            "gnomac.sudoers",
             "passkey-",
             "sinkauth.py",
             "clip-sink.py",
-            "omarchy/session.sh",
-            "omarchy/gnomac-session.service",
-            "omarchy/hyprland.conf",
+            "omarchy/desk.service",
+            "omarchy/quit.sh",
+            "omarchy/gnomac",
             "omarchy/mac-clip.service",
         ],
     ),
@@ -871,8 +874,8 @@ mod tests {
         assert!(!gn.contains(&"kde") && !gn.contains(&"kdesession"));
         // Omarchy is not on Fedora: nothing of that, and no extras even when chosen for another desktop
         let oma: Vec<_> = selected(Desktop::Omarchy, &["chrome".into(), "claude".into()]).iter().map(|s| s.id).collect();
-        assert_eq!(oma, ["assets", "omadesktop", "omawindow", "trust", "oma", "audio", "files", "omasession"]);
-        assert!(oma.iter().all(|id| *id == "assets" || !step_code(id).unwrap().lines().any(|l| l.contains("dnf") || l.contains("rpm "))));
+        assert_eq!(oma, ["assets", "machine", "network", "omavideo", "camera", "trust", "oma", "audio", "files", "omasession"]);
+        assert!(["omavideo", "oma", "omasession"].iter().all(|id| !step_code(id).unwrap().contains("dnf_install")), "Fedora's");
     }
 
     #[test]
@@ -1004,7 +1007,7 @@ mod tests {
         assert!(step_code("desktop").unwrap().contains("adwaita-sans-fonts"), "the package list, all its lines");
         assert!(step_code("t3code").unwrap().contains("T3_SHA256="));
         assert!(step_code("fonts").unwrap().contains("warang-citi"), "a list used by a helper");
-        assert!(step_code("omasession").unwrap().contains("ELECTRON_"), "session_env, a helper of a helper");
+        assert!(step_code("omasession").unwrap().contains("passkey_bus() {"), "a helper of a helper");
         assert!(!step_code("trust").unwrap().contains("KDE_PKGS") && !step_code("audio").unwrap().contains("dnf"));
         // a KDE-only file changes nothing for GNOME machines
         let paths = |d| assets_for(d).map(|a| a.0).collect::<Vec<_>>();

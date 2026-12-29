@@ -12,10 +12,3 @@ pref() { # <name> <value> <command that applies it>
   if [ -z "$ADOPT" ] || [ "${P_NOW:-}" = "$1" ] || [[ " ${P_SWITCHED:-} " == *" $1 "* ]]; then "${@:3}" || { echo "$1: not applied"; return; }; fi
   { grep -v "^$1=" "$APPLIED" 2>/dev/null; echo "$1=$2"; } > "$APPLIED.new" && mv "$APPLIED.new" "$APPLIED"
 }
-# Gnomac's own, not settings of the desktop: always brought in line.
-window_env() { # the session reads it when it starts: an open one is not restarted, the app says so
-  [ "$(cat ~/.config/gnomac/prefs.env 2>/dev/null)" != "$1" ] || return 0
-  echo "$1" > ~/.config/gnomac/prefs.env
-  if systemctl --user is-active -q gnomac-session; then echo GNOMAC_REOPEN; fi
-}
-autostart() { if [ "$1" = 1 ]; then systemctl --user enable -q gnomac-session; else systemctl --user disable -q gnomac-session; fi; }

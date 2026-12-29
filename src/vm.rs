@@ -18,6 +18,9 @@ pub fn machines_dir() -> PathBuf {
     data.unwrap_or_else(|| PathBuf::from(crate::app::mac_home()).join("Library/Application Support/Gnomac")).join("machines")
 }
 
+/// A second disk for Linux (/dev/vdc) in a machine's folder: what Omarchy is installed on, in the machine that does it (first.rs).
+pub const DISK2: &str = "second.img";
+
 /// This Mac's machines, or why there can be none. GNOMAC_ENGINE names another start.sh than the app's own, for a Gnomac
 /// that isn't in an app (tests, `cargo run`).
 pub fn require() -> Result<Vm, String> {
@@ -325,6 +328,7 @@ impl Vm {
         for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic)] {
             cmd.env(k, if on { "1" } else { "0" });
         }
+        cmd.env_remove("DISK2").envs(Some(dir.join(DISK2)).filter(|d| d.exists()).map(|d| ("DISK2", d)));
         cmd.arg(dir).stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
         // Ctrl-C in the terminal where `gnomac start` ran is not for Linux
         let child = cmd.process_group(0).spawn().map_err(|e| format!("{}: {e}", self.engine.display()))?;
@@ -337,6 +341,13 @@ impl Vm {
     pub fn pid(&self, machine: &str) -> Option<i32> {
         self.running(machine).ok().filter(|r| *r)?;
         std::fs::read_to_string(self.root.join(machine).join("pid")).ok()?.trim().parse().ok()
+    }
+
+    /// End the machine's engine at once, as a power cut would. Only for one that nobody uses (first.rs).
+    pub fn kill(&self, machine: &str) {
+        if let Some(pid) = self.pid(machine) {
+            unsafe { libc::kill(pid, libc::SIGKILL) };
+        }
     }
 
     /// One line to the machine's window: "close", "full", "say TEXT", "camera 1", "mic 0".
@@ -369,7 +380,8 @@ impl Vm {
                     }
                 };
                 crate::app::log(&format!("'{name}': {}", engine_end(code)));
-                if !matches!(code, Some(0 | 11)) {
+                // the one that installs Omarchy says itself what went wrong (first.rs)
+                if !matches!(code, Some(0 | 11)) && !dir.join(DISK2).exists() {
                     *ENDED.lock().unwrap() = Some(engine_end(code));
                 }
                 let _ = tx.send(code);

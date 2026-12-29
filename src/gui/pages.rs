@@ -223,7 +223,7 @@ impl Builder<'_> {
 
     fn home(&mut self) -> Views {
         let desktops = self.popup();
-        provision::FEDORA.iter().for_each(|d| desktops.addItemWithTitle(&ns(d.name())));
+        provision::DESKTOPS.iter().for_each(|d| desktops.addItemWithTitle(&ns(d.listed())));
         unsafe {
             desktops.setTarget(Some(self.target));
             desktops.setAction(Some(sel!(act:)));

@@ -1,0 +1,10 @@
+[Unit]
+Description=Gnomac: Omarchy follows the size of the Mac's window (gnomac.lua)
+PartOf=graphical-session.target
+After=graphical-session.target
+[Service]
+ExecStart=/bin/bash -c 'stdbuf -oL udevadm monitor --udev --subsystem-match=drm | while read -r l; do [[ $l != UDEV*change* ]] || hyprctl -i 0 -q eval "gnomac_screen()"; done'
+Restart=always
+RestartSec=1
+[Install]
+WantedBy=graphical-session.target

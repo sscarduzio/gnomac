@@ -237,7 +237,7 @@ fn prefs_script(cfg: &Config, now: &str) -> String {
     let b = |x: bool| if x { "1" } else { "0" };
     let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
     format!(
-        "P_FULLSCREEN=0 P_AUTOSTART=0 P_DARK={} P_XKB={} P_LARGE_TEXT={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
+        "P_DARK={} P_XKB={} P_LARGE_TEXT={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
         b(cfg.dark),
         provision::shq(xkb),
         b(cfg.large_text),
@@ -548,7 +548,7 @@ flatpak update -y --noninteractive || echo GNOMAC_FLATPAK_FAILED
 
 /// Omarchy's own: packages, its migrations. Nobody is there to answer questions.
 const OMARCHY_UPDATE: &str = r#"set -euo pipefail
-pk() { pacman -Q hyprland aquamarine quickshell omarchy-dev mesa vulkan-virtio 2>/dev/null || true; }
+pk() { pacman -Q hyprland aquamarine quickshell omarchy mesa vulkan-virtio 2>/dev/null || true; }
 B=$(pk)
 bash -lc 'omarchy-update -y' </dev/null
 [ "$B" = "$(pk)" ] || echo GNOMAC_SHELL_CHANGED
@@ -833,8 +833,7 @@ mod tests {
     fn run_prefs(home: &Path, script: &str, panel: &str) -> String {
         let stubs = "pgrep() { false; }; dbus-send() { :; }; kreadconfig6() { case $* in *plasmarc*) echo $PANEL;; esac; }
             gsettings() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
-            plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x
-            systemctl() { [ \"$2\" = is-active ] && [ \"$4\" = gnomac-session ]; }\n";
+            plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x; systemctl() { false; }\n";
         let mut c = Command::new("/bin/bash");
         let out = c.arg("-c").arg(format!("exec 2>&1; {stubs}{script}")).env("HOME", home).env("PANEL", panel).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
