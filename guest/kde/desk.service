@@ -15,6 +15,8 @@ ExecStartPre=-/usr/bin/python3 /opt/gnomac/chrome-camera.py
 # Klipper would put last session's copy back at start, over what the Mac's clipboard has by then (told to forget it by its own setting, it empties
 # the clipboard a few seconds after the start, whoever filled it)
 ExecStartPre=-/usr/bin/rm -rf /home/@USER@/.local/share/klipper
+# What a crash or a restart of this unit left of the last desktop: KWin and the panel are the user manager's, and an old KWin without a screen would stay
+ExecStartPre=-/usr/bin/systemctl --user stop graphical-session.target
 ExecStart=/usr/bin/startplasma-wayland
 # after Log Out there would be nothing to log in with
 Restart=always
