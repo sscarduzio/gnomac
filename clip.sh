@@ -1,8 +1,8 @@
 #!/bin/bash
-# clip.sh: both clipboards, text and pictures, both ways, on a pasteboard of our own (go.sh's default)
+# clip.sh: both clipboards, text and pictures, both ways, on a pasteboard of our own (GNOMAC_PASTEBOARD, the same as the machine was started with; go.sh's default)
 cd "$(dirname "$0")"; T=$(mktemp -d); trap 'rm -rf $T' EXIT; [ -x vm/pb ] || clang -fobjc-arc -o vm/pb -framework AppKit -x objective-c - <<'M' || exit 1
 #import <AppKit/AppKit.h>
-int main(int c, char **v) { @autoreleasepool { NSPasteboard *b = [NSPasteboard pasteboardWithName:@"gnomac-krun-test"]; NSString *t = @(v[2]); NSFileHandle *i = NSFileHandle.fileHandleWithStandardInput;
+int main(int c, char **v) { @autoreleasepool { NSPasteboard *b = [NSPasteboard pasteboardWithName:@(getenv("GNOMAC_PASTEBOARD") ?: "gnomac-krun-test")]; NSString *t = @(v[2]); NSFileHandle *i = NSFileHandle.fileHandleWithStandardInput;
     if (*v[1] == 'g') { [NSFileHandle.fileHandleWithStandardOutput writeData:[b dataForType:t] ?: NSData.data]; return 0; }
     [b clearContents]; if (c > 3) [b setString:@"" forType:@(v[3])]; [b setData:[i readDataToEndOfFile] forType:t]; } }
 M
