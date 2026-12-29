@@ -16,7 +16,7 @@
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
 
-static _Atomic int W, H, Hz = 60;
+static _Atomic int W, H, Hz = 60; static _Atomic bool told; // the app says what is going on
 static id<MTLDevice> gpu; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe_; static CAMetalLayer *layer;
 static NSMutableDictionary<NSNumber *, id<MTLTexture>> *shared; static uint32_t next_id = 1;
 static id<MTLTexture> front, plain; static uint8_t *cpu; static dispatch_queue_t draw; static _Atomic int waiting, flips, shown;
@@ -69,7 +69,7 @@ static KrunResult fb(void *u, uint32_t f, KrunBytesMut *r, KrunError *e) { r->da
 static KrunResult pf(void *u, uint32_t s, uint32_t f, const KrunRect *r, KrunError *e) {
     [plain replaceRegion:MTLRegionMake2D(0, 0, plain.width, plain.height) mipmapLevel:0 withBytes:cpu bytesPerRow:plain.width * 4];
     bool desktop = splash_desktop(cpu, plain.width * 4, (int)plain.width, (int)plain.height);
-    if (desktop) splash_lift(); else if (had) splash_show("Closing your desktop"); else splash_say("Starting Linux");
+    if (desktop) splash_lift(); else if (had) splash_show("Closing your desktop"); else if (!told) splash_say("Starting Linux");
     if (!direct.hidden) { [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = YES; [CATransaction commit]; [CATransaction flush]; }
     put(plain); return 0; }
 static KrunResult imp(void *u, const int fd[4], KrunDmabufInfo i, uint32_t *r, KrunError *e) {
@@ -173,7 +173,7 @@ static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && s
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
-        double a = 0, b = 0; char c[10] = ""; sscanf(l, "%9s %lf %lf", c, &a, &b); NSString *cmd = @(c);
+        double a = 0, b = 0; char c[10] = ""; sscanf(l, "%9s %lf %lf", c, &a, &b); NSString *cmd = @(c); l[strcspn(l, "\n")] = 0; const char *rest = l + MIN(4, strlen(l));
         dispatch_sync(dispatch_get_main_queue(), ^{ static NSPoint at;
             NSEvent *(^m)(NSEventType) = ^(NSEventType t) { return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]; };
             if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
@@ -183,6 +183,7 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"hold"]) { [(View *)w.contentView key:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a] down:1]; [w.delegate windowDidResignKey:[NSNotification notificationWithName:@"" object:w]]; } // pressed, then another window
             if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
             if ([cmd isEqual:@"about"]) [NSApp orderFrontStandardAboutPanel:nil];
+            if ([cmd isEqual:@"say"]) { told = true; splash_say(rest); } // the app sets Linux up: what it is doing
             if ([cmd isEqual:@"boot"]) splash_toggle(); // as the menu does
             if ([cmd isEqual:@"shot"] && direct.contents) { IOSurfaceRef f = (__bridge IOSurfaceRef)direct.contents; int x = (int)IOSurfaceGetWidth(f), y = (int)IOSurfaceGetHeight(f); // vm/shot.png, also while the Mac is locked
                 CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGContextRef g = CGBitmapContextCreate(IOSurfaceGetBaseAddress(f), x, y, 8, IOSurfaceGetBytesPerRow(f), rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);

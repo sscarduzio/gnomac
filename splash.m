@@ -68,6 +68,6 @@ void splash_toggle(void) { static Menu *m; if (!m) m = [Menu new]; [m boot:nil];
 void splash_menu(void) { NSWindow.allowsAutomaticWindowTabbing = NO; static Menu *m; m = [Menu new]; NSMenu *bar = [NSMenu new], *app = [NSMenu new], *view = [[NSMenu alloc] initWithTitle:@"View"]; // no shortcuts: the keys are Linux's
     [app addItemWithTitle:@"About Gnomac Next" action:@selector(orderFrontStandardAboutPanel:) keyEquivalent:@""]; [app addItemWithTitle:@"Licences" action:@selector(licences:) keyEquivalent:@""].target = m; [app addItem:NSMenuItem.separatorItem];
     [app addItemWithTitle:@"Hide" action:@selector(hide:) keyEquivalent:@""]; [app addItem:NSMenuItem.separatorItem]; [app addItemWithTitle:@"Shut Down Linux and Quit" action:@selector(terminate:) keyEquivalent:@""]; NSApp.delegate = m;
-    [view addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@""]; [view addItem:NSMenuItem.separatorItem];
+    [view addItemWithTitle:@"Enter Full Screen" action:@selector(toggleFullScreen:) keyEquivalent:@"f"].keyEquivalentModifierMask = NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagCommand; [view addItem:NSMenuItem.separatorItem];
     [view addItemWithTitle:@"Show Boot Messages" action:@selector(boot:) keyEquivalent:@""].target = m;
     for (NSMenu *x in @[app, view]) { NSMenuItem *i = [NSMenuItem new]; i.submenu = x; [bar addItem:i]; } NSApp.mainMenu = bar; }

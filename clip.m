@@ -52,5 +52,6 @@ void clip_start(void) {
     sending = dispatch_queue_create("clip", DISPATCH_QUEUE_SERIAL); notice();
     NSTimer *t = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { clock_(); tick(); }]; t.tolerance = 0.2;
     [NSNotificationCenter.defaultCenter addObserverForName:NSApplicationDidBecomeActiveNotification object:nil queue:nil usingBlock:^(NSNotification *n) { tick(); }];
+    const char *c = getenv("CLIPBOARD"); if (c && !strcmp(c, "0")) return; // switched off in the app: no way to Linux's
     [NSThread detachNewThreadWithBlock:^{ for (;;) { @autoreleasepool { link_(); } sleep(2); } }];
 }
