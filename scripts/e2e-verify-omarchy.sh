@@ -45,7 +45,7 @@ S=$(sed -n 's/^file:\/\/\(.*\) Gnomac on the Mac$/\1/p' ~/.config/gtk-3.0/bookma
 r "files: the Mac's folder, in the file manager too, can be written" "mountpoint -q '$S' && touch '$S/.e2e' && rm '$S/.e2e'" "$S"
 r "clipboard: Gnomac's service runs, copy and paste inside Omarchy" "systemctl --user is-active -q mac-clip && wl-copy gnomac-clip >/dev/null 2>&1 && [ \"\$(timeout 5 wl-paste -n)\" = gnomac-clip ]" "round trip"
 r "closing: the engine finds gnomac-quit" "command -v gnomac-quit" "$(readlink /usr/local/bin/gnomac-quit)"
-r "menu: Option-Space opens it, as Cmd-Space is the Mac's" "hyprctl binds -j | jq -e '.[] | select(.modmask == 8 and (.key | ascii_downcase) == \"space\")'" "ALT + SPACE"
+r "menu: Option-Space opens it, as Cmd-Space is the Mac's" "hyprctl binds -j | jq -e '[.[] | select(.modmask == 8 and (.key | ascii_downcase) == \"space\").description] == [\"Omarchy menu\"]'" "ALT + SPACE"
 N=$(hyprctl clients -j | jq length); setsid foot -a e2e-foot >/dev/null 2>&1 & sleep 3; N2=$(hyprctl clients -j | jq length)
 hyprctl -q dispatch 'hl.dsp.window.close({ window = "class:e2e-foot" })'; sleep 1; N3=$(hyprctl clients -j | jq length)
 r "a terminal opens and closes" "[ '$N2' = $((N + 1)) ] && [ '$N3' = '$N' ]" "$N, $N2, $N3 windows"

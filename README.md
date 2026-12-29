@@ -52,8 +52,12 @@ Open `Gnomac.app`, click **Set Up Linux…**, choose KDE Plasma or GNOME, and wa
 
 ![GNOME on the Mac](docs/screenshots/gnome-desktop.png)
 
-**Cmd is Linux's Super key.** macOS keeps a few shortcuts for itself, such as Cmd-Tab, Cmd-Space and those with Control-Cmd. Copy and paste in
-Linux programs are Ctrl+C and Ctrl+V, as on any Linux.
+**Cmd is Linux's Super key.** In a window macOS keeps a few shortcuts for itself, such as Cmd-Tab and Cmd-Space. In full screen they go to Linux too, if you turn
+Gnomac on in System Settings → Privacy & Security → **Accessibility** (it offers that once, the first time you enter full screen). Three stay the Mac's: Control-Cmd-Q (lock),
+Control-Option-Cmd-F (full screen) and Cmd-Option-Esc (force quit). **Control-Option-Esc** gives all of them back to the Mac until you leave the window.
+Without that permission, or in a window, **Option as the Super Key** does it as well: the left Option key is then Super, and Cmd is Alt.
+Gnomac only asks macOS to leave its shortcuts alone meanwhile; it doesn't see keys typed in other programs. If it is on in that list and still not allowed, remove
+it there with **−** and add it again. Copy and paste in Linux programs are Ctrl+C and Ctrl+V, as on any Linux.
 
 **Files:** the folder `~/Gnomac` on the Mac is in Linux too, at the same path ("Gnomac on the Mac" in the file manager). It is the only folder of the Mac that
 Linux sees. Linux's own files are in its disk, in `~/Library/Application Support/Gnomac/machines/<machine>/` on the Mac.
@@ -68,7 +72,7 @@ The desktop's own power menu works too: **Restart** brings Linux back in a new w
 | *In a machine:* Home | Open / show the desktop; **Immersive Mode** (it opens in macOS full screen), **Mac Keyboard Layout** (Linux types what the Mac types, key for key, and follows when another layout is chosen; the right Option key types the symbols, the left one is Alt), **Dark Style**, **Resources** (CPU, memory, size of the disk) |
 | Apps | Tick what you want, untick what you don't, and click once. Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned). Below them the coding agents: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, each from its maker, some with a desktop app as a separate choice. Everything else from Software or Discover inside Linux, with no password |
 | Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts, GitHub sign-in |
-| Permissions | The Mac's camera and microphone in Linux (off at first; macOS asks once for each; they are on only while a Linux program uses them), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, no passwords in Linux |
+| Permissions | The Mac's camera and microphone in Linux (off at first; macOS asks once for each; they are on only while a Linux program uses them), the Mac's shortcuts in full screen (on, once macOS allows it), Option as the Super key (off at first), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, no passwords in Linux |
 | Sharing | Clipboard, the shared folder |
 | Network | How to reach Linux's servers from the Mac |
 | System | Name, Shut Down, Resources, snapshots (take/restore), Repair (reruns setup), Delete |
@@ -142,7 +146,7 @@ is part of the app, and makes the machine's disk from it. The disk can grow to 1
 ### Omarchy
 **New…** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
 of Omarchy's own installer, in a machine of its own. Two things differ from that installer: the disk isn't encrypted (the Mac's is, with FileVault), and there is no lock
-screen (the Mac has one). Cmd is Omarchy's Super key; as Cmd-Space is Spotlight's, Omarchy's menu also opens with Option-Space. Apps come from Omarchy's own menu, and *Update System* runs its own update.
+screen (the Mac has one). Cmd is Omarchy's Super key; as Cmd-Space is Spotlight's in a window, Omarchy's menu also opens with Option-Space. Apps come from Omarchy's own menu, and *Update System* runs its own update.
 
 ## What setup does inside the machine
 Everything is in [`guest/steps.sh`](guest/steps.sh), one `check_`/`apply_` pair per step:

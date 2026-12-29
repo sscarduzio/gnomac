@@ -79,7 +79,9 @@ Branch `open-base` of this repository, with its own history. `scripts/bundle.sh`
 
 - **Picture:** OpenGL → zink → Venus → KosmicKrisp → Metal. The memory Linux drew into is what the window shows; nothing is compressed or copied.
 - **Size:** Linux's screen gets the window's size once that has settled.
-- **Keys:** as they are pressed; Cmd is Linux's Super key. Control-Cmd combinations stay with the Mac, and macOS keeps what it takes first (Cmd-Tab, Cmd-Space).
+- **Keys:** as they are pressed; Cmd is Linux's Super key. macOS keeps what it takes first (Cmd-Tab, Cmd-Space), except in full screen: there the window turns those off with Apple's
+  `PushSymbolicHotKeyMode`, which needs the Accessibility permission and ends by itself when the window leaves the front or its process dies (`capture.m`). With "Option as the Super
+  Key" the window swaps left Option and Cmd before Linux sees them.
 - **Closing:** the window runs `gnomac-quit` in Linux. Every program is asked to close; once none is left, Linux shuts down. A second close within 30 s brings the
   Mac's own question, whether to shut down anyway.
 - **Restart:** the engine ends with exit code 10 when Linux asks for a restart. `gnomac watch`, a process that the app and `gnomac open` leave behind while Linux

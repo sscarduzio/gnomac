@@ -407,6 +407,8 @@ impl<'a> Builder<'a> {
         let rows = [
             self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", text::MEDIA[0], pref("camera")),
             self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", text::MEDIA[1], pref("mic")),
+            self.switch_row("command", NSColor::systemOrangeColor(), "Mac Shortcuts Go to Linux in Full Screen", lbl::SHORTCUTS, pref("cmd_capture")),
+            self.switch_row("option", NSColor::systemIndigoColor(), "Option as the Super Key", text::OPTION, pref("option_super")),
             self.switch_row("person.badge.key.fill", NSColor::systemBlueColor(), "Phone Passkeys", lbl::PASSKEY, act::PASSKEY),
             self.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None),
             self.row(

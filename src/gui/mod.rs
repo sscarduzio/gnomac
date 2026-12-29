@@ -372,6 +372,7 @@ mod lbl {
     pub const NAME: isize = 22; // on Home and in the sidebar
     pub const FOLDER: isize = 23;
     pub const DELETE: isize = 24;
+    pub const SHORTCUTS: isize = 25;
     pub const DONE: isize = 1000; // + act tag: what stands before a row's button
 }
 

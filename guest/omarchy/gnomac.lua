@@ -35,8 +35,9 @@ gnomac_screen()
 -- Two fingers sideways go as far as on the Mac; Omarchy slows touchpads down to 0.4, too little to go back in Chrome
 hl.device({ name = "gnomac-touchpad", scroll_factor = 1 })
 
--- Cmd-Space, Omarchy's key for its menu, is Spotlight's on the Mac
-o.bind("ALT + SPACE", "Omarchy menu", { menu = "root" })
+-- Cmd-Space, Omarchy's key for its menu, is Spotlight's on the Mac unless Linux has the Mac's shortcuts (in full screen, with a permission)
+-- It takes the key from dictation, which would start as well; that keeps the right Option key (held) and Ctrl-Option-Space
+o.rebind("ALT + SPACE", "Omarchy menu", { menu = "root" })
 
 -- The Mac's layout (prefs.sh): where / and . need Shift, Omarchy takes the key instead, but it knows only layouts of its own by name
 local layouts = require("default.hypr.keyboard").selected().XKBLAYOUT or ""

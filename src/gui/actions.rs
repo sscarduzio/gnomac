@@ -869,6 +869,7 @@ impl View {
             lbl::DARK if c.desktop == provision::Desktop::Omarchy => "Omarchy has themes instead: Appearance, in its menu.".into(),
             lbl::DARK => "The desktop and its apps use the dark style.".into(),
             lbl::PASSKEY => text::passkey_text(c.passkey, crate::bridge::state(&c.machine)).into(),
+            lbl::SHORTCUTS => text::shortcuts_text(c.cmd_capture, crate::keyboard::allowed()).into(),
             lbl::MACHINE => text::machine_text(st),
             lbl::NAME => c.name.clone(),
             lbl::FOLDER => format!("{}. Its folder on this Mac is \"{}\".", c.name, c.machine),
@@ -980,9 +981,12 @@ fn save(machine: &str, change: impl FnOnce(&mut Config)) -> Option<Config> {
 }
 
 fn toggle_pref(m: &str, p: &'static app::Pref, running: bool) {
-    if matches!(p.key, "camera" | "mic") {
+    if matches!(p.key, "camera" | "mic" | "cmd_capture" | "option_super") {
         let (on, name) = (!Config::of(m).get(p.key), m.to_string());
-        return work(m, "Switching", move || app::set_media(&vm::require()?, &name, p.key, on).map(|_| String::new()));
+        if p.key == "cmd_capture" && on && !crate::keyboard::allowed() {
+            crate::keyboard::ask_permission();
+        }
+        return work(m, "Switching", move || app::set_live(&vm::require()?, &name, p.key, on).map(|_| String::new()));
     }
     let Some(c) = save(m, |c| *(p.field)(c) ^= true) else { return };
     if p.in_guest && running {

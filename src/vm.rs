@@ -465,7 +465,7 @@ impl Vm {
         if std::env::var_os("TITLE").is_none() {
             cmd.env("TITLE", &c.name); // the window's; a test has its own
         }
-        for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic)] {
+        for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic), ("CMD_CAPTURE", c.cmd_capture), ("OPTION_SUPER", c.option_super)] {
             cmd.env(k, if on { "1" } else { "0" });
         }
         cmd.env_remove("DISK2").envs(Some(dir.join(DISK2)).filter(|d| d.exists()).map(|d| ("DISK2", d)));

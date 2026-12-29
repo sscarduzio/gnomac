@@ -259,6 +259,18 @@ pub const MEDIA: [&str; 2] = [
     "While on, Linux programs can record, and the Mac listens only while one of them does. Off, they hear silence. macOS asks once for permission.",
 ];
 
+pub const OPTION: &str =
+    "The left Option key is Linux's Super key, and Cmd is Alt. Works in a window too, and needs no permission: macOS keeps few shortcuts with Option.";
+
+/// The shortcuts' row. `allowed`: Gnomac is on under Accessibility.
+pub fn shortcuts_text(on: bool, allowed: bool) -> &'static str {
+    match (on, allowed) {
+        (false, _) => "Off: Cmd-Space, Cmd-Tab and others stay the Mac's.",
+        (_, true) => "On: Cmd-Space, Cmd-Tab, screenshots and the like. Control-Option-Esc gives them back to the Mac until you leave the window.",
+        _ => "Not yet allowed: turn Gnomac on in System Settings → Privacy & Security → Accessibility. Already on there? Remove it with −, then add it again.",
+    }
+}
+
 /// The passkeys' row: what it is, or what is wrong with it.
 pub fn passkey_text(on: bool, state: State) -> &'static str {
     match state {

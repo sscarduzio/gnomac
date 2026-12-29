@@ -19,7 +19,8 @@ Screenshots: GNOME 51 on Fedora 45, macOS 27, taken with Gnomac 0.3; Linux's win
 
 ![GNOME in its Mac window, Activities overview](screenshots/gnome-desktop.png)
 
-Linux runs in one Mac window, with its whole screen in it. Cmd is Linux's Super key; macOS keeps a few shortcuts for itself, such as Cmd-Tab and Cmd-Space.
+Linux runs in one Mac window, with its whole screen in it. Cmd is Linux's Super key. In a window macOS keeps a few shortcuts for itself, such as Cmd-Tab and Cmd-Space;
+in full screen Linux can have them too: see [Permissions](#permissions).
 Copy and paste in Linux programs are Ctrl+C and Ctrl+V. ⌃⌥⌘F switches macOS full screen on and off.
 
 Closing the window shuts Linux down. Programs with unsaved work ask first; Cancel there keeps Linux open.
@@ -119,6 +120,14 @@ The row shows how it goes and, if it fails, why. An import that takes too long i
 uses it (the camera light and the microphone's dot tell you), and macOS asks once whether Gnomac may. Turned off, the camera is unplugged from
 Linux and the microphone gives silence, at once, also in the middle of a call.
 Sound plays through the Mac out of the box. Nothing inside Linux asks for a password: your Mac account is the security boundary.
+
+**Mac Shortcuts Go to Linux in Full Screen** (on) hands Linux what macOS otherwise keeps: Cmd-Space, Cmd-Tab, Cmd-`, Control and the arrows, Mission Control, screenshots.
+macOS wants you to turn Gnomac on for that in System Settings → Privacy & Security → **Accessibility**; Gnomac offers it once, the first time you enter full screen, and until
+then the Mac keeps them. These stay the Mac's: Control-Cmd-Q (lock), Control-Option-Cmd-F (full screen) and Cmd-Option-Esc (force quit).
+**Control-Option-Esc** gives the others back too, until you leave the window. In a window nothing changes.
+
+**Option as the Super Key** (off at first) needs no permission and works in a window too: the left Option key is Linux's Super key, and both Cmd keys are Alt.
+The right Option key still types symbols.
 
 **Phone Passkeys** (off at first) let you sign in to a website in Linux Chrome with a passkey on your phone, as on the Mac: choose
 **Use a phone or tablet** in Chrome's passkey window and scan the QR code with the phone. Your phone has to be near: it proves that with a

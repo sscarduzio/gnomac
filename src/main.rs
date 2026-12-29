@@ -36,6 +36,8 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
   delete                    delete the machine and all its files
   set passkey on|off        sign in to websites in Linux Chrome with a passkey on your phone
   set camera|mic on|off      let Linux programs use the Mac's camera or microphone (off at first)
+  set cmd-capture on|off    in full screen Cmd-Space, Cmd-Tab and the like go to Linux (needs Accessibility; on at first)
+  set option-super on|off   Option is Linux's Super key instead of Cmd, which is then Alt (off at first)
   set immersive|keyboard|dark|large-text|clipboard|launch-on-open|update-check on|off
 Commands are about the machine used last. Another one: gnomac --machine NAME COMMAND, with its name or its folder's.
 For scripts, GNOMAC_MACHINE=FOLDER and GNOMAC_DESKTOP=gnome|kde|omarchy do the same; neither is saved.";
@@ -179,8 +181,10 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["snapshots"] => vm()?.snapshots(&cfg.machine)?.iter().for_each(|s| println!("{}\t{}", s.name, s.created)),
         ["restore", name] => println!("restored; the disk as it was is snapshot {}", app::restore(&vm()?, &cfg.machine, name)?),
         ["delete"] => app::delete(&vm()?, &cfg.machine)?,
-        ["set", "camera", onoff @ ("on" | "off")] => app::set_media(&vm()?, &cfg.machine, "camera", *onoff == "on")?,
-        ["set", "mic", onoff @ ("on" | "off")] => app::set_media(&vm()?, &cfg.machine, "mic", *onoff == "on")?,
+        ["set", key @ ("camera" | "mic" | "cmd-capture" | "option-super"), onoff @ ("on" | "off")] => {
+            let p = app::PREFS.iter().find(|p| p.cli == *key).ok_or(USAGE)?;
+            app::set_live(&vm()?, &cfg.machine, p.key, *onoff == "on")?
+        }
         ["set", "passkey", onoff @ ("on" | "off")] => app::set_passkey(&vm()?, &cfg.machine, *onoff == "on")?,
         ["set", key, onoff @ ("on" | "off")] => {
             let p = app::PREFS.iter().find(|p| p.cli == *key).ok_or(USAGE)?;

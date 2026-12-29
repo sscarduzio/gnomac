@@ -2,7 +2,7 @@
 //! that every layout works, those the user made too. Linux's own "mac" variants differ from the Mac's (Finnish Shift-4 is € here).
 //! As in those, the left Option key stays Linux's Alt, and the right one types the symbols.
 
-use objc2_foundation::{NSData, NSDictionary, NSString};
+use objc2_foundation::{NSData, NSDictionary, NSNumber, NSString};
 use std::ffi::c_void;
 use std::process::Command;
 
@@ -35,6 +35,24 @@ unsafe extern "C" {
     fn CFNotificationCenterGetDistributedCenter() -> *const c_void;
     fn CFNotificationCenterAddObserver(center: *const c_void, me: *const c_void, call: extern "C" fn(), name: *const NSString, of: *const c_void, now: isize);
     fn CFRunLoopRun();
+}
+
+#[link(name = "ApplicationServices", kind = "framework")]
+unsafe extern "C" {
+    fn AXIsProcessTrusted() -> bool;
+    fn AXIsProcessTrustedWithOptions(options: *const c_void) -> bool;
+}
+
+/// macOS lets Gnomac have the shortcuts it keeps for itself: the Accessibility permission, the engine's too.
+pub fn allowed() -> bool {
+    unsafe { AXIsProcessTrusted() }
+}
+
+/// Asks macOS to list Gnomac under Accessibility and opens that page. The user decides there.
+pub fn ask_permission() {
+    let opts = NSDictionary::from_slices(&[&*NSString::from_str("AXTrustedCheckOptionPrompt")], &[&*NSNumber::new_bool(true)]);
+    unsafe { AXIsProcessTrustedWithOptions((&raw const *opts).cast()) };
+    crate::app::open(["x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]);
 }
 
 /// Mac key codes and xkb's names for the same places. ` and the key beside the left Shift are not in here: see `symbols`.

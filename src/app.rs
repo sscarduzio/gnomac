@@ -32,6 +32,10 @@ pub struct Config {
     /// Linux programs may use the Mac's camera, its microphone. The engine sees to it
     pub camera: bool,
     pub mic: bool,
+    /// In full screen the shortcuts macOS keeps for itself go to Linux. Needs the Accessibility permission
+    pub cmd_capture: bool,
+    /// Option is Linux's Super key, and Cmd its Alt
+    pub option_super: bool,
     /// Phone passkeys: Linux Chrome hears the passkey advertisements the Mac hears
     pub passkey: bool,
     /// Text and images copied on the Mac paste in Linux and back
@@ -57,6 +61,8 @@ impl Default for Config {
             launch_on_open: false,
             camera: false,
             mic: false,
+            cmd_capture: true,
+            option_super: false,
             passkey: false,
             clipboard: true,
             update_check: true,
@@ -88,6 +94,8 @@ pub const PREFS: &[Pref] = &[
     Pref { app: true, ..pref("launch_on_open", "launch-on-open", false, |c| &mut c.launch_on_open) },
     pref("camera", "camera", false, |c| &mut c.camera),
     pref("mic", "mic", false, |c| &mut c.mic),
+    pref("cmd_capture", "cmd-capture", false, |c| &mut c.cmd_capture),
+    pref("option_super", "option-super", false, |c| &mut c.option_super),
     pref("passkey", "passkey", false, |c| &mut c.passkey),
     pref("clipboard", "clipboard", false, |c| &mut c.clipboard),
     Pref { app: true, ..pref("update_check", "update-check", false, |c| &mut c.update_check) },
@@ -637,8 +645,8 @@ pub fn set_extras(
     .map(|_| Default::default())
 }
 
-/// Let Linux programs use the Mac's camera or microphone, or not: remembered, and at once if Linux runs.
-pub fn set_media(o: &Vm, machine: &str, key: &'static str, on: bool) -> Result<(), String> {
+/// A switch the engine keeps (camera, microphone, keys): remembered, and at once if Linux runs.
+pub fn set_live(o: &Vm, machine: &str, key: &'static str, on: bool) -> Result<(), String> {
     let field = PREFS.iter().find(|p| p.key == key).ok_or("no such setting")?.field;
     let mut was = false;
     Config::update(machine, |c| was = std::mem::replace(field(c), on))?;
