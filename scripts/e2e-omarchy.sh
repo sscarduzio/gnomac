@@ -49,7 +49,7 @@ for k in 13 13; do tell chord $k 1048576; sleep 1; done; ok "Cmd-W twice: both c
 echo "== 7. closing with unsaved work"
 unsaved; ok "a program with unsaved text is open" within 10 shown e2e-ask.py; sleep 2; tell close
 asks() { [ "$(windows)" = "e2e-ask.py e2e-ask.py" ]; }; ok "the window's red button: it asks" within 10 asks; sleep 1; picture unsaved
-sleep 3; ok "Linux waits for the answer" opened; tell key 36; ok "Cancel" within 10 not asks; sleep 5; ok "everything stays as it was" shown e2e-ask.py; ok "and Linux runs" opened
+sleep 3; ok "Linux waits for the answer" opened; tell key 36; ok "Cancel" within 10 not asks; sleep 5; is "everything stays as it was, and it is not asked again" e2e-ask.py "$(windows)"; ok "and Linux runs" opened
 guest 'systemctl --user stop e2e-ask'; tell close; ok "nothing unsaved: Linux goes off" within 30 closed; t "$BIN" open; within 60 desktop_up; sleep 5
 echo "== 8. clipboard, both ways"; bash scripts/e2e-clip.sh "$M"
 echo "== 9. the Mac's camera and microphone in Chrome"; camera "$M"

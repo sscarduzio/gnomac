@@ -19,8 +19,10 @@ for ((i = 0; i < 300; i++)); do # a minute without a change: answered "Cancel", 
   [ -n "$now" ] || exec sudo -n systemctl poweroff
   if [ "$now" != "$last" ]; then
     i=0
-    # A program with a dialog open (Open File) closes the dialog only: then it is asked again. Not when it has a new window: that is its question
-    for p in $(awk 'NR == FNR {there[$1]; next} NF && !($1 in there) && $3 == "true" {print $2}' <(echo "$now") <(echo "$last") | sort -u); do
+    # A program with a dialog open (Open File) closes the dialog only: then it is asked again. Not when it has a new window: that is its question;
+    # nor when it was its question that closed: that was "Cancel"
+    for p in $(awk 'FILENAME == ARGV[1] {there[$1]; next} FILENAME == ARGV[2] {was[$1]; next} NF && !($1 in there) && $1 in was && $3 == "true" {print $2}' \
+      <(echo "$now") <(echo "$first") <(echo "$last") | sort -u); do
       awk -v p="$p" 'NR == FNR {was[$1]; next} $2 == p {a = a $1 "\n"; if (!($1 in was)) new = 1} END {if (!new) printf "%s", a}' <(echo "$first") <(echo "$now") | ask
     done
     last=$now
