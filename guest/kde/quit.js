@@ -5,5 +5,7 @@ const left = () => workspace.windowList().filter(w => w.normalWindow && !w.skipT
 const giveUp = new QTimer(); giveUp.singleShot = true; giveUp.interval = 60000; let on = true;
 giveUp.timeout.connect(() => { on = false; }); // answered "Cancel": everything stays as it is
 const look = () => { if (!on) return; if (left().length) { giveUp.start(); return; } on = false; callDBus("org.freedesktop.systemd1", "/org/freedesktop/systemd1", "org.freedesktop.systemd1.Manager", "StartUnit", "gnomac-off.service", "replace"); };
-workspace.windowAdded.connect(look); workspace.windowRemoved.connect(look);
+// A program with a dialog open (Open File) closes the dialog only: then it is asked again. Not after a dialog that came later: that was its question, answered
+const parents = {}; left().forEach(w => { if (w.transientFor) parents[w.internalId] = w.transientFor; });
+workspace.windowAdded.connect(look); workspace.windowRemoved.connect(w => { if (on && parents[w.internalId]) parents[w.internalId].closeWindow(); look(); });
 left().forEach(w => w.closeWindow()); look();

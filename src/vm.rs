@@ -394,14 +394,22 @@ impl Vm {
             return Ok(());
         }
         self.tell(machine, "close")?;
-        let end = Instant::now() + SLOW;
-        while Instant::now() < end {
+        let (start, mut asked) = (Instant::now(), false);
+        while start.elapsed() < SLOW {
             if !self.running(machine)? {
                 return Ok(());
             }
+            // programs close within seconds. Still there, and Linux isn't shutting down: one has a question
+            if !asked && start.elapsed() > Duration::from_secs(12) {
+                asked = true;
+                let state = self.script_within(machine, "systemctl is-system-running || true", Some(Duration::from_secs(5)), &mut |_| {});
+                if state.is_ok_and(|s| !s.contains("stopping")) {
+                    break;
+                }
+            }
             std::thread::sleep(Duration::from_millis(200));
         }
-        Err("Linux is still open: a program there may be asking about unsaved work".into())
+        Err("Linux is still open: a program there asks about unsaved work. Answer in its window: once no program is left, Linux shuts down".into())
     }
 
     pub fn resources(&self, machine: &str) -> Result<Resources, String> {

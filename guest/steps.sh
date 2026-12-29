@@ -345,7 +345,7 @@ apply_kdehold() {
 PLACES=~/.local/share/user-places.xbel
 check_kde() {
   sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc && sudo -n cmp -s $D/kde/kwinrc /etc/xdg/kwinrc &&
-  [ "$(kreadconfig6 --file kded6rc --group Module-kded_plasma_welcome --key autoload)" = false ] &&
+  [ "$(kreadconfig6 --file kded5rc --group Module-kded_plasma_welcome --key autoload)" = false ] &&
   [ "$(kreadconfig6 --file kwalletrc --group Wallet --key Enabled)" = false ] &&
   [ "$(kreadconfig6 --file ksplashrc --group KSplash --key Engine)" = none ] &&
   grep -qF "file://$GNOMAC_SHARED\"" $PLACES 2>/dev/null
@@ -355,12 +355,10 @@ apply_kde() {
   # blanking or suspend. System files with [$i]: nothing in the session turns them back on.
   sudo -n install -m 644 $D/kde/kscreenlockerrc $D/kde/powerdevilrc /etc/xdg/
   sudo -n install -m 644 $D/kde/kwinrc /etc/xdg/  # no on-screen keyboard
-  # no Welcome Center on the first start or after a Plasma update: without the module that opens it (it writes its own version over any we set)
-  kwriteconfig6 --file kded6rc --group Module-kded_plasma_welcome --key autoload --type bool false
+  # no Welcome Center on the first start or after a Plasma update: without the module that opens it (it writes its own version over any we set). kded5rc: that is the name in KDE 6 too
+  kwriteconfig6 --file kded5rc --group Module-kded_plasma_welcome --key autoload --type bool false
   # KWallet would ask for a password; apps use gnome-keyring's passwordless login keyring (trust step), as on GNOME
   kwriteconfig6 --file kwalletrc --group Wallet --key Enabled --type bool false
-  # Klipper would put last session's copy back at start, over what the Mac's clipboard has by then
-  kwriteconfig6 --file klipperrc --group General --key KeepClipboardContents --type bool false
   # the Mac window has a splash of its own
   kwriteconfig6 --file ksplashrc --group KSplash --key Engine none
   kwriteconfig6 --file ksplashrc --group KSplash --key Theme None

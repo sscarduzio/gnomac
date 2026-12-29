@@ -518,7 +518,9 @@ fn pause_bridges() {
 
 pub fn stop_machine(o: &Vm, machine: &str) -> Result<(), String> {
     pause_bridges();
-    o.stop(machine)
+    o.stop(machine).inspect_err(|_| {
+        show_window(o, machine); // with the question
+    })
 }
 
 /// Start Linux if it is off, bring what was changed meanwhile in line, and show its window.
