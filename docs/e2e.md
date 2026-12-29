@@ -1,6 +1,6 @@
 # End-to-end tests
 
-They run on throwaway machines on a real Mac with OrbStack, with settings of their own (`GNOMAC_SUPPORT_DIR`), so your
+They run on throwaway machines on a real Mac, with settings of their own (`GNOMAC_SUPPORT_DIR`), so your
 machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 
 | Script | What it proves |
@@ -30,6 +30,8 @@ Without a Mac's screen, CI covers: the unit tests, the handshake (`test_sinkauth
 (`test_clip_sink.py`) of the machine's services, the DMG, and in Fedora containers everything setup compiles.
 
 ## Results: 0.2.2, 2026-12-23
+These results and the ones below are from before Gnomac had its own engine: Linux ran in OrbStack. There are none for a release on the own engine yet.
+
 The runs in the table: build 77e3774, with the Mac locked. What they skipped ran on an unlocked Mac with build 9b6243a; nothing inside the machines changed between the two, or since. The app's own test ran on the final build, 62ba13f.
 
 | Run | Passed | Failed | Skipped |
@@ -73,11 +75,12 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
   The same day on KDE Plasma, on a machine in daily use that 0.2.1 had set up and this version updated (4 s, 14 of 14 steps): signing in to a real Google account
   in Linux Chrome with the phone's passkey worked. Before that, the update was rehearsed on a throwaway 0.2.1 machine: Chrome's cookies, passwords, bookmarks and
   history and T3 Code's settings were the same afterwards, and restoring the snapshot brought the old state back.
-- A real trackpad: macOS lets no program play one for OrbStack's window. By hand, before a release that changes scrolling: swipe back and forward in Linux Chrome, scroll a wide table, let a long page run on.
-- Real key presses through the event tap: `keys::tests` covers every rule, the scripts only the connection.
+- A real trackpad: macOS lets no program play one for Linux's window. By hand, before a release that changes scrolling: swipe back and forward in Linux Chrome, scroll a wide table, let a long page run on.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
 ## Found by these tests
+Most of them on OrbStack, before Gnomac had its own engine.
+
 | Bug | Effect | Fix |
 |---|---|---|
 | Fedora's container image has no `dbus-daemon` | GNOME settings step failed | added to packages; a rerun resumed at the failed step |

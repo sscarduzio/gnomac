@@ -12,38 +12,44 @@
   </defs>
   <rect x=".5" y=".5" width="799" height="339" rx="14" fill="#F6F8FA" stroke="#D0D7DE"/>
 
-  <rect x="20" y="20" width="280" height="300" rx="12" fill="#EAF1FD" stroke="#2B6BEA"/>
-  <text x="36" y="42" class="g" fill="#2B6BEA">MAC</text>
-  <rect x="40" y="56" width="240" height="140" rx="9" class="b"/>
-  <text x="56" y="80" class="t">Gnomac.app</text>
-  <text x="56" y="97" class="s">Rust · GUI, CLI, menu-bar item</text>
-  <rect x="60" y="120" width="200" height="56" rx="8" class="b" stroke-dasharray="4 3"/>
-  <text x="74" y="143" class="t">Camera + mic bridge</text>
-  <text x="74" y="160" class="s">in-process capture · off by default</text>
-  <rect x="40" y="240" width="240" height="44" rx="9" class="b"/>
-  <text x="56" y="267" class="t">Mac window</text>
+  <rect x="20" y="20" width="330" height="300" rx="12" fill="#EAF1FD" stroke="#2B6BEA"/>
+  <text x="36" y="42" class="g" fill="#2B6BEA">MAC · GNOMAC.APP</text>
+  <rect x="40" y="56" width="290" height="50" rx="9" class="b"/>
+  <text x="56" y="78" class="t">Gnomac</text>
+  <text x="56" y="95" class="s">Rust · pages, menu-bar item, CLI, setup, imports</text>
+  <rect x="40" y="136" width="290" height="50" rx="9" class="b"/>
+  <text x="56" y="158" class="t">Linux's window (win, libkrun)</text>
+  <text x="56" y="175" class="s">screen, keys, sound, camera, clipboard, ~/Gnomac</text>
+  <rect x="40" y="200" width="290" height="50" rx="9" class="b"/>
+  <text x="56" y="222" class="t">virgl_render_server</text>
+  <text x="56" y="239" class="s">Vulkan → KosmicKrisp → Metal, on the Mac's GPU</text>
+  <rect x="40" y="264" width="290" height="44" rx="9" class="b"/>
+  <text x="56" y="283" class="t">gvproxy, ports.sh</text>
+  <text x="56" y="299" class="s">Linux's network, its servers on localhost</text>
 
-  <rect x="340" y="20" width="440" height="300" rx="12" fill="#EAF8EE" stroke="#1F9D45"/>
-  <text x="356" y="42" class="g" fill="#1F9D45">ORBSTACK MACHINE · FEDORA 45</text>
-  <rect x="360" y="126" width="180" height="44" rx="9" class="b"/>
-  <text x="374" y="146" class="t">mac-camera, mac-mic</text>
-  <text x="374" y="161" class="s">user units</text>
-  <rect x="580" y="70" width="180" height="44" rx="9" class="b"/>
-  <text x="594" y="90" class="t">gnomac-session</text>
-  <text x="594" y="105" class="s">user unit</text>
-  <rect x="580" y="155" width="180" height="44" rx="9" class="b"/>
-  <text x="594" y="175" class="t">gnome-shell --devkit</text>
-  <text x="594" y="190" class="s">+ private PipeWire</text>
-  <rect x="580" y="240" width="180" height="44" rx="9" class="b"/>
-  <text x="594" y="260" class="t">mutter-devkit</text>
-  <text x="594" y="275" class="s">patched viewer</text>
+  <rect x="470" y="20" width="310" height="300" rx="12" fill="#EAF8EE" stroke="#1F9D45"/>
+  <text x="486" y="42" class="g" fill="#1F9D45">VIRTUAL MACHINE · FEDORA 45</text>
+  <rect x="490" y="56" width="270" height="50" rx="9" class="b"/>
+  <text x="506" y="78" class="t">/opt/gnomac</text>
+  <text x="506" y="95" class="s">setup's steps and their files</text>
+  <rect x="490" y="136" width="270" height="50" rx="9" class="b"/>
+  <text x="506" y="158" class="t">KDE Plasma or GNOME</text>
+  <text x="506" y="175" class="s">desk.service, on the machine's screen</text>
+  <rect x="490" y="200" width="270" height="50" rx="9" class="b"/>
+  <text x="506" y="222" class="t">Mesa</text>
+  <text x="506" y="239" class="s">OpenGL → zink → Venus</text>
+  <rect x="490" y="264" width="270" height="44" rx="9" class="b"/>
+  <text x="506" y="283" class="t">Servers</text>
+  <text x="506" y="299" class="s">port 3000 is localhost:3000 on the Mac</text>
 
-  <path class="l" d="M280 92H577"/>
-  <text x="410" y="86" class="k">orbctl</text>
-  <path class="l" d="M360 148H263"/>
-  <text x="362" y="119" class="k">127.0.0.1:5610</text>
-  <path class="l" d="M670 114V152"/>
-  <path class="l" d="M670 199V237"/>
-  <path class="l" d="M580 262H283"/>
-  <text x="430" y="256" class="k">Wayland → window</text>
+  <path class="l" d="M330 81H487"/>
+  <text x="398" y="75" class="k">ssh</text>
+  <path class="l" d="M330 161H487"/>
+  <text x="360" y="155" class="k">keys, sound, …</text>
+  <path class="l" d="M625 186V197"/>
+  <path class="l" d="M490 225H333"/>
+  <text x="372" y="219" class="k">drawing</text>
+  <path class="l" d="M185 200V189"/>
+  <text x="195" y="197" class="k">picture</text>
+  <path class="l" d="M330 286H487"/>
 </svg>

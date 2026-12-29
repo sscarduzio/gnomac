@@ -1,9 +1,9 @@
 # Gnomac user guide
 
 A tour of Gnomac with screenshots: the Mac app's pages, the desktop on the Mac, and what happens when you update Gnomac.
-Screenshots: GNOME 51 on Fedora 45, OrbStack 2.3.0, macOS 27.
+Screenshots: GNOME 51 on Fedora 45, macOS 27, taken with Gnomac 0.3; Linux's window and some pages look different now.
 
-- [GNOME on the Mac](#gnome-on-the-mac)
+- [The desktop on the Mac](#the-desktop-on-the-mac)
 - [Home](#home)
 - [Apps](#apps)
 - [Import](#import)
@@ -13,33 +13,24 @@ Screenshots: GNOME 51 on Fedora 45, OrbStack 2.3.0, macOS 27.
 - [Machine](#machine)
 - [Startup](#startup)
 - [After updating Gnomac](#after-updating-gnomac)
-- [Inside GNOME: shortcuts, autostart, clipboard](#inside-gnome-shortcuts-autostart-clipboard)
 
-## GNOME on the Mac
+## The desktop on the Mac
 
 ![GNOME in its Mac window, Activities overview](screenshots/gnome-desktop.png)
 
-GNOME runs as one Mac window titled **GNOME — *machine***. Tap **Option** for the Activities overview (OrbStack never
-passes Cmd alone to Linux); ⌘+key arrives as Ctrl+key. The title bar has two Gnomac buttons:
+Linux runs in one Mac window, with its whole screen in it. Cmd is Linux's Super key; macOS keeps a few shortcuts for itself, such as Cmd-Tab and Cmd-Space.
+Copy and paste in Linux programs are Ctrl+C and Ctrl+V. ⌃⌥⌘F switches macOS full screen on and off.
 
-| Button | Does |
-|---|---|
-| ⚙ | Brings Gnomac's window to the front on the Mac (also **Gnomac Settings** in Activities and in Quick Settings) |
-| ⛶ | Toggles macOS full screen (also ⌃⌥⌘F anywhere). Needs Accessibility for Gnomac; without it Gnomac explains how to allow it |
-
-The power menu works: Power Off stops the machine, Restart reboots it and GNOME comes back by itself, Log Out closes
-GNOME and leaves the machine running.
+Closing the window shuts Linux down. Programs with unsaved work ask first; Cancel there keeps Linux open.
 
 ## Home
 
 ![Home page](screenshots/settings-home.png)
 
 Launch or show GNOME, and the settings you change most:
-- **Immersive Mode**: the desktop opens in macOS full screen, title bar hidden.
+- **Immersive Mode**: the desktop opens in macOS full screen.
 - **Mac Keyboard Layout**: Linux uses the Mac variant of the Mac's layout.
-- **Cmd as Super in Full Screen**: in full screen, Cmd chords (Cmd-Tab, Cmd-Space...) reach the desktop
-  as Super. The row says whether that works right now, or what is missing.
-- **Dark Style**, **Resources** (CPU, memory, disk limit; applied at the next machine start).
+- **Dark Style**, **Resources** (CPU, memory, size of the disk; applied when Linux starts next).
 
 **Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,
 the main button sets up or launches the chosen desktop. See
@@ -56,7 +47,7 @@ click, and **Undo** goes back to what is installed. Removing asks once, and name
 
 Changes are made one after another, and the word under each box says how it stands. One that fails stops no other: its row says why (all of a long reason: hold the pointer on it), and it stays marked, so a
 second click tries only that one. Before Linux is set up, the button reads **Set Up with 3 Apps**: it sets up Linux and installs them, as the button on Home does. A dash in the boxes means that Gnomac can't look
-right now: the machine is stopped, or another setup or install is running.
+right now: Linux is off, or another setup or install is running.
 
 In Terminal: `gnomac install chrome telegram claude`, and `gnomac remove` in the same way.
 - **Google Chrome**: Google's arm64 build, updated with the system.
@@ -138,33 +129,35 @@ short Bluetooth message, which the Mac hears and Gnomac passes on.
 
 ![Sharing page](screenshots/settings-sharing.png)
 
-Your Mac home has the same path inside Linux ("Mac Home" in Files; Downloads and Documents are the Mac's). The Linux
-files are at `~/OrbStack/<machine>` in Finder.
+**Shared Folder**: `~/Gnomac` on the Mac is in Linux too, at the same path ("Gnomac on the Mac" in the file manager's sidebar). Put there what both should have.
+Linux sees no other files of the Mac; its own Downloads and Documents are in its disk.
 
-**Share Clipboard** (KDE Plasma): text and images copied on the Mac paste in Linux, and back, while Gnomac is running. The
-Mac's clipboard is read only while a Linux window is in front, and copies a password manager marks as secret stay where
-they are. The row says whether it is connected. GNOME shares the clipboard by itself, so the switch doesn't change it.
+**Share Clipboard**: text and pictures copied on the Mac paste in Linux, and back, up to 10 MB. The Mac's clipboard is read only while Linux's window
+is in front, and copies a password manager marks as secret stay where they are. The switch applies when Linux starts next.
 
 ## Network
 
 ![Network page](screenshots/settings-network.png)
 
-Services in Linux are reachable from the Mac at `<machine>.orb.local`. Apps always see the network as online.
+Linux uses the Mac's connection, with its VPN and name servers. A server on port 3000 in Linux is `http://localhost:3000` on the Mac, by itself; other devices can't reach it.
+If the Mac already uses that port, it stays the Mac's and Linux shows a message. The Mac's own servers are at `host.docker.internal` in Linux.
 
 ## Machine
 
 ![Machine page](screenshots/settings-machine.png)
 
-Start/Stop, Close the desktop, Resources, instant snapshots (take and restore), a full backup export, **Repair** (reruns
+Shut Down, Resources, snapshots (take and restore; Linux shuts down for them), **Repair** (reruns
 setup: only steps that are out of date or broken run), and Delete. **Setup** shows how many setup steps are current. "Unknown"
-anywhere means OrbStack or the machine didn't answer; Gnomac keeps asking.
+anywhere means Linux didn't answer; Gnomac keeps asking.
+
+Each machine is a folder on the Mac, `~/Library/Application Support/Gnomac/machines/<machine>/`, with Linux's disk in it. The disk can grow to 100 GB and takes only what is in it.
+Machines that Gnomac 0.3 and older made are in OrbStack; this version leaves them alone.
 
 ## Startup
 
 ![Startup page](screenshots/settings-startup.png)
 
-Open Gnomac at login, launch the desktop when Gnomac opens, and the desktop starting with the machine (it comes back by itself
-after OrbStack or the Mac restarts).
+Open Gnomac at login, and launch the desktop when Gnomac opens.
 
 **Check for New Versions** (on by default): once a day Gnomac asks GitHub's public API for its latest release, an
 anonymous request that sends nothing about you or your Mac. When a newer Gnomac exists, the **Version** row says so
@@ -177,23 +170,11 @@ such request.
 
 A new Gnomac version can change how the machine is set up (new fixes inside Linux). When Gnomac opens and the running
 machine was last set up by another version (the machine records which), it asks once per launch:
-- **Update Now** runs only the changed steps (usually seconds), then restarts the desktop if it was open and a changed step needs it. Save work in open
-  Linux apps first.
+- **Update Now** runs only the changed steps (usually seconds), and says so if Linux has to restart for them.
 - **Later** changes nothing; Gnomac asks again next time it opens, or use **Repair** on the Machine page.
 
 **Update System** (menu-bar item, or `gnomac update`) also brings setup up to date after updating Linux packages.
 A machine that was never set up isn't asked about: it shows **Set Up** instead. While `gnomac setup` or `gnomac update` runs in a
-terminal, Gnomac waits for it and doesn't ask. Drift on the same Gnomac
-version (Fedora updated mutter, say) doesn't prompt: Home says so, and its button rebuilds the viewer.
+terminal, Gnomac waits for it and doesn't ask.
 
-## Inside GNOME: shortcuts, autostart, clipboard
-
-GNOME runs without gnome-session here, so Gnomac does its startup work:
-- **Keyboard shortcuts**: custom shortcuts from Settings → Keyboard → View and Customize Shortcuts → Custom
-  Shortcuts work, as do volume and media keys. (Avoid Ctrl+Alt+F1…F12: GNOME keeps them for switching consoles.)
-- **Autostart**: apps that add themselves to `~/.config/autostart` (or that you put there yourself as a `.desktop` file) start when
-  GNOME starts.
-- **Clipboard in terminals**: `wl-copy` and `wl-paste` are installed, so terminal apps can copy and paste.
-- **Accessibility**: the screen-reader registry runs, so GTK apps start without accessibility errors.
-
-How it works: [ARCHITECTURE.md, "Session startup"](../ARCHITECTURE.md#session-startup-what-gnome-session-would-do).
+How it works: [ARCHITECTURE.md](../ARCHITECTURE.md).
