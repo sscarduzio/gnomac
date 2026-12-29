@@ -25,6 +25,8 @@ sudo tee /etc/systemd/system/desk.service >/dev/null <<X
 # After: a desktop started while the text console is still letting go of the terminal ends at once
 After=systemd-user-sessions.service getty@tty1.service kmsconvt@tty1.service
 Conflicts=getty@tty1.service kmsconvt@tty1.service
+# a desktop that failed a few times in a row is tried again, for ever: there is nothing else on the screen
+StartLimitIntervalSec=0
 [Service]
 User=t
 PAMName=login
@@ -34,7 +36,12 @@ StandardOutput=journal
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=KDE
 # KDE's clipboard history puts the last session's copy back over the Mac's as it starts, or, told not to keep it, empties the clipboard: let it find none
 ExecStartPre=-/usr/bin/rm -rf /home/t/.local/share/klipper
+# KWin and the panel are the user manager's: one left by a crash or a restart of this unit has lost the screen, and would stay
+ExecStartPre=-/usr/bin/systemctl --user stop graphical-session.target
 ExecStart=/usr/bin/startplasma-wayland
+# after Log Out there would be nothing to log in with
+Restart=always
+RestartSec=1
 X
 sudo systemctl daemon-reload; sudo gpasswd -a t video >/dev/null; rpm -q kwin plasma-desktop firefox; df -h / | tail -1
 # KDE's splash helper (plasma_waitforname) ignores the request to stop, and shutting down waited 45 s for it

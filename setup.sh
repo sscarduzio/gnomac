@@ -40,7 +40,7 @@ disk() {
     ./ssh.sh 'cloud-init status --wait >/dev/null' || true
     say "Linux: KDE, Firefox, sound"; ./ssh.sh 'cat > /tmp/kde-setup.sh' < kde-setup.sh; ./ssh.sh 'bash /tmp/kde-setup.sh </dev/null'
     say "Linux: picture timing, video, clipboard"; ./ssh.sh 'sudo dnf install -yq gcc gcc-c++ pkgconf qt6-qtbase-devel libva-devel </dev/null'; ./hold.sh; ./video/install.sh; ./clip-setup.sh; ./camera-setup.sh; ./net-setup.sh; ./quit-setup.sh
-    ./ssh.sh 'sync; sudo poweroff' || true; for n in $(seq 60); do pgrep -f '^./win vm/' >/dev/null || break; sleep 0.5; done; pgrep -f '^./win vm/' >/dev/null && { echo "Linux does not shut down"; exit 1; }
+    ./ssh.sh 'sync; sudo poweroff' || true; for n in $(seq 60); do pgrep -f '^./win vm/new' >/dev/null || break; sleep 0.5; done; pgrep -f '^./win vm/new' >/dev/null && { echo "Linux does not shut down"; exit 1; }
     mv vm/new.qcow2 vm/disk.qcow2
 }
 

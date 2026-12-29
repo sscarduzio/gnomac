@@ -151,7 +151,8 @@ static bool held[256];
 - (void)letGo { for (int k = 0; k < 256; k++) if (held[k]) { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } } // Cmd-Tab: the Mac tells another window that Cmd is up
 - (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self key:e down:1]; }
 - (void)keyUp:(NSEvent *)e { [self key:e down:0]; }
-- (BOOL)performKeyEquivalent:(NSEvent *)e { if (e.type == NSEventTypeKeyDown && !(e.modifierFlags & NSEventModifierFlagControl && e.modifierFlags & NSEventModifierFlagCommand)) { [self keyDown:e]; return YES; } return NO; }
+- (BOOL)performKeyEquivalent:(NSEvent *)e { if (e.type != NSEventTypeKeyDown) return NO; NSUInteger both = NSEventModifierFlagControl | NSEventModifierFlagCommand; // ⌃⌘: what the menu has (full screen) is the Mac's, the rest is Linux's
+    if ((e.modifierFlags & both) == both && [NSApp.mainMenu performKeyEquivalent:e]) return YES; [self keyDown:e]; return YES; }
 - (void)flagsChanged:(NSEvent *)e {
     static const int bit[][2] = {{55, 8}, {54, 16}, {56, 2}, {60, 4}, {58, 32}, {61, 64}, {59, 1}, {62, 0x2000}};
     for (int i = 0; i < 8; i++) if (e.keyCode == bit[i][0]) [self key:e down:(e.modifierFlags & bit[i][1]) != 0]; }
@@ -185,7 +186,7 @@ static bool held[256];
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "hold CODE", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -208,6 +209,12 @@ static void control(NSWindow *w) {
                 CGImageRef i = CGBitmapContextCreateImage(g); [[[[NSBitmapImageRep alloc] initWithCGImage:i] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"vm/shot.png" atomically:YES]; CGImageRelease(i); CGContextRelease(g); CGColorSpaceRelease(rgb); }
             if ([cmd isEqual:@"full"]) [w toggleFullScreen:nil];
             if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
+            if ([cmd isEqual:@"chord"]) { // "chord CODE FLAGS": with ⇧ ⌃ ⌥ ⌘ (NSEventModifierFlags) held, by AppKit's own way to the window
+                static const int mod[][3] = {{56, 1 << 17, 2}, {59, 1 << 18, 1}, {58, 1 << 19, 32}, {55, 1 << 20, 8}}; __block NSUInteger on = 0;
+                void (^k)(NSEventType, int) = ^(NSEventType t, int code) { [NSApp postEvent:[NSEvent keyEventWithType:t location:NSZeroPoint modifierFlags:on timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code] atStart:NO]; };
+                for (int i = 0; i < 4; i++) if ((int)b & mod[i][1]) { on |= mod[i][1] | mod[i][2]; k(NSEventTypeFlagsChanged, mod[i][0]); }
+                k(NSEventTypeKeyDown, a); k(NSEventTypeKeyUp, a);
+                for (int i = 0; i < 4; i++) if ((int)b & mod[i][1]) { on &= ~(NSUInteger)(mod[i][1] | mod[i][2]); k(NSEventTypeFlagsChanged, mod[i][0]); } }
             if ([cmd isEqual:@"key"]) for (int d = 1; d >= 0; d--)
                 [w.contentView performSelector:d ? @selector(keyDown:) : @selector(keyUp:) withObject:[NSEvent keyEventWithType:d ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint modifierFlags:(NSUInteger)b
                     timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a]];
@@ -262,6 +269,7 @@ int main(int ac, char **av) { @autoreleasepool {
     [NSTimer scheduledTimerWithTimeInterval:5 repeats:YES block:^(NSTimer *t) { int f = atomic_exchange(&flips, 0), s = atomic_exchange(&shown, 0); if (f) fprintf(stderr, "a second: %.1f from Linux, %.1f shown, %.1f the same again; %d drawn over while on screen\n", f / 5., s / 5., atomic_exchange(&same, 0) / 5., atomic_exchange(&busy, 0));
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
     signal(SIGTERM, SIG_IGN); static dispatch_source_t term; term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; }); dispatch_resume(term); // as polite as closing the window
+    [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp handler:^(NSEvent *e) { if (e.modifierFlags & NSEventModifierFlagCommand) [view keyUp:e]; return e; }]; // with ⌘ held AppKit tells no window that a key is up: Linux would think it still down
     static id busy_; busy_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"Linux is running"]; // else App Nap stops Linux for seconds while its window is covered; without "latency critical" all its threads still fall to priority 20 after 30 to 40 s, and a busy Mac stops it for up to 0.3 s
     const char *mic = getenv("MIC"); krun_snd_microphone_allow(mic && !strcmp(mic, "1"));
     camera_start("vm/camera.sock"); [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
