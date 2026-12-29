@@ -9,7 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((87 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((88 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((89 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((91 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {
@@ -25,6 +25,7 @@ if [ "$GNOMAC_DESKTOP" = gnome ]; then
 fi
 sky_is light light
 echo "== 3d. Cmd shortcuts let go of their keys"; is "K, K, plain K, Ctrl-T: every key goes down and up in Linux" '125+ 37+ 37- 125- 125+ 37+ 37- 125- 37+ 37- 29+ 125+ 20+ 20- 29- 125-' "$(keys)"; tell key 53   # Escape: Plasma searches for a K typed on its desktop
+echo "== 3e. the trackpad"; scrolled firefox; scrolled google-chrome-stable; [ "$GNOMAC_DESKTOP" = kde ] || scrolled gtk
 echo "== 4. checks inside the machine"; copy_scripts
 V=e2e-verify; [ "$GNOMAC_DESKTOP" = kde ] && V=$V-kde; bash scripts/$V.sh "$DATA/$M"; echo "  -> exit $? (checks)"
 echo "== 4b. clipboard, both ways"; bash scripts/e2e-clip.sh "$M"

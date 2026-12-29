@@ -32,8 +32,11 @@ export default class Gnomac extends Extension {
         this._indicator = new QuickSettings.SystemIndicator();
         this._indicator.quickSettingsItems.push(button);
         Main.panel.statusArea.quickSettings.addExternalIndicator(this._indicator);
+        // Restart and Shut Down would say "Other users are logged in" and list the Mac's own ssh connections
+        Main.endSessionDialog._loadSessions = async () => {};
     }
     disable() {
+        delete Main.endSessionDialog._loadSessions;
         this._indicator.quickSettingsItems.forEach(i => i.destroy());
         this._indicator.destroy();
         global.backend.get_monitor_manager().disconnectObject(this);

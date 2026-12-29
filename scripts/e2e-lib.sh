@@ -117,6 +117,13 @@ P
   within 5 grep -q ready "$f"; for l in "chord 40 $cmd" "chord 40 $cmd" "key 40" "chord 17 $((cmd + 262144))"; do tell "$l"; sleep 0.5; done
   wait $!; sed 1d "$f" | xargs; rm "$f"
 }
+scrolled() { # firefox, google-chrome-stable or gtk: 600 points of trackpad, in small and big steps, move it as far (Firefox makes 495 pixels of them)
+  local y j; ssh_ 'cat > /tmp/e2e-scroll.py; rm -f /tmp/e2e-scroll.txt' < scripts/e2e-scroll.py; guest "GDK_BACKEND=wayland MOZ_ENABLE_WAYLAND=1 python3 /tmp/e2e-scroll.py $1" >/dev/null 2>&1 & j=$!
+  within 20 guest '[ -s /tmp/e2e-scroll.txt ]'; sleep 2; tell move 600 400; sleep 0.3
+  for _ in $(seq 20); do tell scroll -10; sleep 0.03; done; for _ in 1 2 3 4; do tell scroll -100; sleep 0.05; done; sleep 1.5
+  y=$(guest 'cat /tmp/e2e-scroll.txt; pkill -f "[e]2e-scroll-"; pkill -f "[e]2e-scroll.py gtk"'); wait $j
+  if [ "${y:-0}" -ge 400 ] && [ "$y" -le 750 ]; then echo "PASS 600 points of trackpad in $1: $y pixels"; else echo "FAIL 600 points of trackpad in $1: ${y:-no} pixels"; fi
+}
 overview_off() { # GNOME starts with it open
   guest "export \$(tr '\\0' '\\n' < /proc/\$(pgrep -xu \$(id -u) gnome-shell | head -1)/environ | grep ^DBUS_SESSION_BUS_ADDRESS=)
     gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive '<false>'" >/dev/null; sleep 2
