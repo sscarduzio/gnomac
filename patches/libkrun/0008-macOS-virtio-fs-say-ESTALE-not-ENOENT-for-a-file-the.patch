@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 04:08:31 +0100
+Subject: [PATCH] macOS virtio-fs: say ESTALE, not ENOENT, for a file the host
+ replaced
+
+When the host replaces a file or directory (an editor saving, git writing its
+index), the guest still knows the old inode until its entry times out. Opening
+it failed with ENOENT, so for up to 5 seconds programs in the guest saw no file
+at all: git listed the whole repository as untracked. With ESTALE Linux looks
+the path up again at once.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 32 ++++++++++++++++---
+ 1 file changed, 28 insertions(+), 4 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index c2c9836..c35368b 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -24,7 +24,7 @@ use utils::worker_message::WorkerMessage;
+ use crate::virtio::fs::filesystem::SecContext;
+ 
+ use super::super::super::linux_errno::{
+-    LINUX_EACCES, LINUX_EPERM, LINUX_ERANGE, LINUX_EROFS, LINUX_ETXTBSY, linux_error,
++    LINUX_EACCES, LINUX_EPERM, LINUX_ERANGE, LINUX_EROFS, LINUX_ESTALE, LINUX_ETXTBSY, linux_error,
+ };
+ use super::super::bindings;
+ use super::super::filesystem::{
+@@ -815,6 +815,16 @@ fn not_writable(err: &io::Error) -> bool {
+     )
+ }
+ 
++/// For a request that names an inode: the host replaced or removed the file since the guest looked
++/// it up. ESTALE makes Linux look the path up again, where ENOENT would tell the program that the
++/// file does not exist, until the entry times out.
++fn stale_if_gone(e: io::Error) -> io::Error {
++    match e.raw_os_error() {
++        Some(libc::ENOENT) => io::Error::from_raw_os_error(LINUX_ESTALE),
++        _ => e,
++    }
++}
++
+ impl PassthroughFs {
+     pub fn new(cfg: Config, inode_alloc: Arc<InodeAllocator>) -> io::Result<PassthroughFs> {
+         let root = CString::new(cfg.root_dir.as_os_str().as_encoded_bytes())?;
+@@ -929,7 +939,7 @@ impl PassthroughFs {
+             InodeHandle::Fd(fd) => unsafe { libc::dup(fd) },
+         };
+         if fd < 0 {
+-            return Err(linux_error(io::Error::last_os_error()));
++            return Err(stale_if_gone(linux_error(io::Error::last_os_error())));
+         }
+ 
+         // Safe because we just opened this fd.
+@@ -1110,10 +1120,17 @@ impl PassthroughFs {
+         Err(ebadf())
+     }
+ 
++    fn is_gone(&self, ctx: &Context, inode: Inode) -> bool {
++        self.do_getattr(ctx, inode)
++            .is_err_and(|e| e.raw_os_error() == Some(LINUX_ESTALE))
++    }
++
+     fn do_getattr(&self, ctx: &Context, inode: Inode) -> io::Result<(bindings::stat64, Duration)> {
+         let ihandle = self.inode_to_handle(inode, true)?;
+         let st = match ihandle {
+-            InodeHandle::Path(c_path) => lstat(ctx, self.cfg.ownership(), &c_path, false)?,
++            InodeHandle::Path(c_path) => {
++                lstat(ctx, self.cfg.ownership(), &c_path, false).map_err(stale_if_gone)?
++            }
+             InodeHandle::Fd(fd) => fstat(ctx, self.cfg.ownership(), fd, false)?,
+         };
+ 
+@@ -1619,7 +1636,14 @@ impl FileSystem for PassthroughFs {
+             .ok_or_else(ebadf)?;
+ 
+         let c_path = self.name_to_path(parent, name)?;
+-        let st = lstat(&ctx, self.cfg.ownership(), &c_path, false)?;
++        let st = lstat(&ctx, self.cfg.ownership(), &c_path, false).map_err(|e| {
++            // The directory itself may be gone, and another one be in its place.
++            if e.raw_os_error() == Some(libc::ENOENT) && self.is_gone(&ctx, parent) {
++                stale_if_gone(e)
++            } else {
++                e
++            }
++        })?;
+ 
+         debug!(
+             "lookup: inode={} path={}",
