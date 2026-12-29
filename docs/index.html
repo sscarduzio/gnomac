@@ -107,7 +107,7 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 <header class="hero">
   <a class="pill" href="https://github.com/sscarduzio/gnomac/releases/latest"><b>New</b> Fedora 45 · GNOME 51 or KDE Plasma 6 · Apple Silicon</a>
   <h1>Linux on your Mac.<em>Not a remote desktop.</em></h1>
-  <p class="lead">A full Linux desktop, GNOME or KDE Plasma, in a <b>native macOS window</b>, drawn by <b>your Mac's GPU</b> over Wayland.
+  <p class="lead">A full Linux desktop, GNOME or KDE Plasma, in a <b>native macOS window</b>, drawn by <b>your Mac's GPU</b> .
   No compression, no network in between.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
@@ -119,38 +119,38 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
     <img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME Shell running in a native window on macOS" width="1400" height="878">
     <span class="tag a">Native macOS window</span>
     <span class="tag b">Rendered on the Mac GPU</span>
-    <span class="tag c">Shown over Wayland</span>
+    <span class="tag c">No video in between</span>
   </div>
 
   <div class="stats">
     <div><b>0</b><span>video codecs in the display path</span></div>
-    <div><b>120 Hz</b><span>if your Mac's screen has it</span></div>
+    <div><b>1</b><span>app: nothing else to install</span></div>
     <div><b>2×</b><span>Retina, no compression</span></div>
-    <div><b>Seconds</b><span>to start, no boot</span></div>
-    <div><b>2 MB</b><span>native Rust + AppKit app</span></div>
+    <div><b>11 s</b><span>from off to KDE Plasma, on an M1 Max</span></div>
+    <div><b>40 MB</b><span>app, with all that runs Linux</span></div>
   </div>
 </header>
 
 <section id="why">
 <span class="eyebrow">Why it's different</span>
 <h2>Not a video of a screen</h2>
-<p>Remote desktops (RDP, VNC) compress the picture and send it as video. Gnomac doesn't: the Linux desktop arrives as
-<b>one Wayland window on your Mac, drawn by the Mac's GPU</b>. The picture is never compressed and never crosses a network.
+<p>Remote desktops (RDP, VNC) compress the picture and send it as video. Gnomac doesn't: Linux draws
+<b>on the Mac's GPU, and the memory it drew into is what the window shows</b>. The picture is never compressed and never crosses a network.
 Some VM apps draw on the Mac's GPU too. What Gnomac adds is GNOME or KDE set up with one click, and tied into your Mac.</p>
 
 <div class="path">
-  <span>GNOME Shell</span><i>→</i><span>zink (OpenGL on Vulkan)</span><i>→</i><span>Venus virtio-gpu</span><i>→</i><span>Mac GPU</span><i>→</i><span>native macOS window</span>
+  <span>GNOME or KDE Plasma</span><i>→</i><span>zink (OpenGL on Vulkan)</span><i>→</i><span>Venus virtio-gpu</span><i>→</i><span>Mac GPU</span><i>→</i><span>native macOS window</span>
 </div>
 
 <div class="tablewrap">
 <table>
 <tr><th></th><th>Remote desktop (RDP, VNC)</th><th>VM app without GPU</th><th>VM app with GPU (UTM with the option on, Parallels, Underlay)</th><th>Gnomac</th></tr>
 <tr><td>Picture</td><td>Compressed video</td><td>Drawn by the CPU</td><td>Drawn by the Mac's GPU</td><td>Drawn by the Mac's GPU, through Vulkan</td></tr>
-<tr><td>Setup</td><td>A second machine</td><td>Usually an ISO to install</td><td>From one click to an ISO to install</td><td>One click, once OrbStack is there</td></tr>
-<tr><td>Resize, full screen</td><td>Depends on the client</td><td>Guest tools</td><td>Varies</td><td>The desktop follows the Mac window, live</td></tr>
-<tr><td>Camera, mic, sound</td><td>Re-encoded</td><td>Basic</td><td>Varies</td><td>Uncompressed; late camera frames are dropped</td></tr>
-<tr><td>Mac integration</td><td>Depends on the client</td><td>Basic</td><td>Varies</td><td>Clipboard, phone passkeys, Chrome import, Mac home at the same path</td></tr>
-<tr><td>Start</td><td>Connect</td><td>Boot a VM</td><td>Boot a VM</td><td>About 2 seconds, once the Linux machine runs</td></tr>
+<tr><td>Setup</td><td>A second machine</td><td>Usually an ISO to install</td><td>From one click to an ISO to install</td><td>One click</td></tr>
+<tr><td>Resize, full screen</td><td>Depends on the client</td><td>Guest tools</td><td>Varies</td><td>The desktop follows the Mac window</td></tr>
+<tr><td>Camera, mic, sound</td><td>Re-encoded</td><td>Basic</td><td>Varies</td><td>Yes; camera and microphone only while a Linux program uses them</td></tr>
+<tr><td>Mac integration</td><td>Depends on the client</td><td>Basic</td><td>Varies</td><td>Clipboard, phone passkeys, Chrome import, a shared folder</td></tr>
+<tr><td>Start</td><td>Connect</td><td>Boot a VM</td><td>Boot a VM</td><td>Boots Linux: KDE is there in about 11 seconds (M1 Max)</td></tr>
 </table>
 </div>
 
@@ -159,34 +159,26 @@ Some VM apps draw on the Mac's GPU too. What Gnomac adds is GNOME or KDE set up 
 <span class="eyebrow">Features</span>
 <h2>A desktop you can actually live in</h2>
 <div class="grid">
-  <div class="card"><u>⚡</u><b>GPU-accelerated</b><span>GNOME Shell and GTK 4 apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
-  <div class="card"><u>⛶</u><b>Real macOS full screen</b><span>GNOME in its own Space at the display's full Retina resolution. Cmd works as Super there.</span></div>
-  <div class="card"><u>📁</u><b>Your files, where you expect</b><span>Downloads and Documents are the Mac's. The Mac home is at the same path inside Linux.</span></div>
-  <div class="card"><u>✨</u><b>One click to set up</b><span>Gnomac creates a Fedora 45 machine, installs GNOME and applies the fixes. Then it starts in seconds.</span></div>
+  <div class="card"><u>⚡</u><b>GPU-accelerated</b><span>The desktop and its apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
+  <div class="card"><u>⛶</u><b>Real macOS full screen</b><span>The desktop in its own Space, at Retina resolution. Cmd is Linux's Super key.</span></div>
+  <div class="card"><u>📁</u><b>One shared folder</b><span>~/Gnomac is on both sides, at the same path. Linux sees no other files of the Mac.</span></div>
+  <div class="card"><u>✨</u><b>One click to set up</b><span>Gnomac downloads Fedora 45 from Fedora, installs the desktop and sets it up.</span></div>
   <div class="card"><u>🖥️</u><b>KDE Plasma too</b><span>Pick GNOME or KDE Plasma in the app. Each has a machine of its own, so you can keep both and switch.</span></div>
-  <div class="card"><u>🎥</u><b>Camera, mic and sound without the lag</b><span>Sound and the Mac microphone are uncompressed 48 kHz PCM. Your voice arrives some 15 ms later. The Mac camera's picture is uncompressed too, and late frames are dropped, so it doesn't fall behind.</span></div>
-  <div class="card"><u>🪶</u><b>Tiny and native</b><span>A 2 MB Rust + AppKit app. Snapshots, backups, updates and resources from one window or the CLI.</span></div>
+  <div class="card"><u>🎥</u><b>Camera, mic and sound</b><span>Off until you turn them on, and then the camera and the microphone run only while a Linux program uses them.</span></div>
+  <div class="card"><u>🪶</u><b>Small and native</b><span>A 40 MB app, engine included. Snapshots, updates and resources from one window or the CLI.</span></div>
 </div>
-
-</section>
-<section>
-<span class="eyebrow">Check</span>
-<h2>Prove it to yourself</h2>
-<p>In a GNOME terminal, this prints the GPU driver GNOME Shell has loaded:</p>
-<pre>grep -om1 libvulkan_virtio.so /proc/$(pgrep -ox gnome-shell)/maps</pre>
 
 </section>
 <section id="how">
 <span class="eyebrow">How it works</span>
 <h2>How it's put together</h2>
-<p><a href="https://orbstack.dev">OrbStack</a> 2.3 provides the GPU and shows Linux GUI apps as Mac windows; it is the only backend
-and Gnomac never installs it for you. GNOME Shell runs in its devkit mode. Gnomac adds what was missing: a Vulkan
-layer for a GPU bug that left GNOME without text, a patched viewer for smooth drawing and real full screen, Cmd as Super,
-working Power Off, and a native settings app.</p>
-<p><img class="shot" src="architecture.svg" alt="Gnomac architecture: the Mac app drives an OrbStack machine running GNOME" width="800" height="340" loading="lazy"></p>
+<p>Linux is a virtual machine of its own, on <a href="https://github.com/libkrun/libkrun">libkrun</a>, and everything that runs it is inside the app.
+What Linux draws is run on the Mac's GPU, and one Mac window shows it. The app sets Linux up, keeps it up to date and ties it into the Mac:
+clipboard, sound, camera, a shared folder, and Linux's servers on the Mac's localhost.</p>
+<p><img class="shot" src="architecture.svg" alt="Gnomac architecture: the app sets Linux up over ssh, its engine runs Linux and shows its screen in a Mac window" width="800" height="340" loading="lazy"></p>
 <p><img class="shot" src="screenshots/settings-home.png" alt="Gnomac settings window" loading="lazy"></p>
-<p>Requirements: Apple Silicon, macOS 15 or newer, OrbStack 2.3.0 or newer, about 6 GB of disk.
-Limits are listed in the <a href="https://github.com/sscarduzio/gnomac#known-limits-orbstack">README</a>;
+<p>Requirements: Apple Silicon, macOS 27 or newer, 10 GB of free disk for the setup.
+Limits are listed in the <a href="https://github.com/sscarduzio/gnomac#known-limits">README</a>;
 the full design is in <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p>
 
 </section>
@@ -195,18 +187,21 @@ the full design is in <a href="https://github.com/sscarduzio/gnomac/blob/main/AR
 <h2>Built on open source</h2>
 <p>Gnomac is glue. The real work is in these projects:</p>
 <div class="grid">
-  <a class="card" href="https://gitlab.gnome.org/GNOME/mutter" style="text-decoration:none"><b style="color:var(--fg)">GNOME Shell and mutter</b><span>The desktop itself; Gnomac patches mutter's devkit viewer.</span></a>
-  <a class="card" href="https://www.mesa3d.org" style="text-decoration:none"><b style="color:var(--fg)">Mesa</b><span>Zink (OpenGL on Vulkan) and the Venus virtio-gpu Vulkan driver.</span></a>
+  <a class="card" href="https://www.gnome.org" style="text-decoration:none"><b style="color:var(--fg)">GNOME</b><span>One of the two desktops.</span></a>
+  <a class="card" href="https://www.mesa3d.org" style="text-decoration:none"><b style="color:var(--fg)">Mesa</b><span>OpenGL on Vulkan (Zink), and Vulkan from Linux (Venus) to the Mac's Metal (KosmicKrisp).</span></a>
   <a class="card" href="https://fedoraproject.org" style="text-decoration:none"><b style="color:var(--fg)">Fedora</b><span>The Linux distribution in the machine.</span></a>
-  <a class="card" href="https://pipewire.org" style="text-decoration:none"><b style="color:var(--fg)">PipeWire</b><span>Sound, and the Mac camera and mic as Linux devices.</span></a>
-  <a class="card" href="https://gstreamer.freedesktop.org" style="text-decoration:none"><b style="color:var(--fg)">GStreamer</b><span>Decodes the camera frames.</span></a>
+  <a class="card" href="https://pipewire.org" style="text-decoration:none"><b style="color:var(--fg)">PipeWire</b><span>Sound.</span></a>
+  <a class="card" href="https://kde.org/plasma-desktop/" style="text-decoration:none"><b style="color:var(--fg)">KDE Plasma</b><span>The other.</span></a>
+  <a class="card" href="https://github.com/libkrun/libkrun" style="text-decoration:none"><b style="color:var(--fg)">libkrun</b><span>Runs Linux on the Mac.</span></a>
+  <a class="card" href="https://gitlab.freedesktop.org/virgl/virglrenderer" style="text-decoration:none"><b style="color:var(--fg)">virglrenderer</b><span>Takes Linux's drawing to the Mac's GPU.</span></a>
+  <a class="card" href="https://github.com/containers/gvisor-tap-vsock" style="text-decoration:none"><b style="color:var(--fg)">gvproxy</b><span>Linux's network.</span></a>
   <a class="card" href="https://flathub.org" style="text-decoration:none"><b style="color:var(--fg)">Flatpak and Flathub</b><span>Apps.</span></a>
   <a class="card" href="https://github.com/madsmtm/objc2" style="text-decoration:none"><b style="color:var(--fg)">objc2</b><span>Rust bindings to AppKit for the Mac app.</span></a>
 </div>
-<p style="margin-top:1.4em">The idea of a small Mac app that sets up and opens a whole Linux desktop in one click comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>, which does it for Omarchy in a QEMU VM. Gnomac runs on <a href="https://orbstack.dev">OrbStack</a>, which is not open source.</p>
+<p style="margin-top:1.4em">The idea of a small Mac app that sets up and opens a whole Linux desktop in one click comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>, which does it for Omarchy in a QEMU VM. Up to version 0.3 Gnomac ran on <a href="https://orbstack.dev">OrbStack</a>.</p>
 </section>
 <div class="final"><h2>Try GNOME without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac">Star on GitHub</a></div></div>
-<footer>Gnomac is free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or OrbStack.</footer>
+<footer>Gnomac is free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or KDE.</footer>
 </main>
 </body>
 </html>
