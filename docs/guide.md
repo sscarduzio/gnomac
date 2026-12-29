@@ -148,7 +148,7 @@ If the Mac or another machine already uses that port, it stays theirs and Linux 
 
 ## System
 
-![System page](screenshots/settings-machine.png)
+![System page](screenshots/settings-system.png)
 
 The name, Shut Down, Resources, snapshots (take and restore; Linux shuts down for them), **Repair** (reruns
 setup: only steps that are out of date or broken run), and Delete. **Setup** shows how many setup steps are current. "Unknown"
