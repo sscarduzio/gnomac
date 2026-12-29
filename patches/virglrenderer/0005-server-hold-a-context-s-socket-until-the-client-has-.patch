@@ -1,0 +1,96 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 12:28:50 +0100
+Subject: [PATCH] server: hold a context's socket until the client has it
+
+On macOS a socket in transit (SCM_RIGHTS) that nobody else holds can be
+taken for garbage by the kernel's unp_gc(), which then flushes it: it arrives
+able to send, but not to receive. The server closed its copy of the client's end
+right after sending it, so about one context in a thousand was born dead:
+its first blob failed with "failed to send message: Invalid argument" (or
+"Broken pipe"), and the guest's Vulkan with VK_ERROR_OUT_OF_HOST_MEMORY.
+
+Close the copy at the client's next request instead. The client waits for the
+answer before it sends one.
+
+Only sockets are flushed: the shared memory of blobs and the pipe for fences,
+the other descriptors that travel, are not affected.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ server/render_client.c | 15 ++++++++++++++-
+ server/render_client.h |  7 +++++++
+ 2 files changed, 21 insertions(+), 1 deletion(-)
+
+diff --git a/server/render_client.c b/server/render_client.c
+index dbb6e0f..d458ac1 100644
+--- a/server/render_client.c
++++ b/server/render_client.c
+@@ -64,6 +64,14 @@ render_client_remove_record(struct render_client *client,
+    free(rec);
+ }
+ 
++static void
++render_client_close_sent_fd(struct render_client *client)
++{
++   if (client->sent_fd >= 0)
++      close(client->sent_fd);
++   client->sent_fd = -1;
++}
++
+ static void
+ render_client_clear_records(struct render_client *client)
+ {
+@@ -206,7 +214,7 @@ render_client_dispatch_create_context(struct render_client *client,
+ 
+    ok = render_socket_send_reply_with_fds(&client->socket, &reply, sizeof(reply),
+                                           &remote_fd, 1);
+-   close(remote_fd);
++   client->sent_fd = remote_fd;
+ 
+    return ok;
+ }
+@@ -263,6 +271,8 @@ render_client_dispatch(struct render_client *client)
+    if (!render_socket_receive_request(&client->socket, &req, sizeof(req), &req_size))
+       return false;
+ 
++   render_client_close_sent_fd(client);
++
+    if (req.header.op >= RENDER_CLIENT_OP_COUNT) {
+       render_log("invalid client op %d", req.header.op);
+       return false;
+@@ -286,6 +296,8 @@ render_client_destroy(struct render_client *client)
+ {
+    struct render_server *srv = client->server;
+ 
++   render_client_close_sent_fd(client);
++
+    if (srv->state == RENDER_SERVER_STATE_SUBPROCESS) {
+       assert(list_is_empty(&client->context_records));
+    } else {
+@@ -308,6 +320,7 @@ render_client_create(struct render_server *srv, int client_fd)
+    render_socket_init(&client->socket, client_fd);
+ 
+    list_inithead(&client->context_records);
++   client->sent_fd = -1;
+ 
+    return client;
+ }
+diff --git a/server/render_client.h b/server/render_client.h
+index 214ba20..9e607bc 100644
+--- a/server/render_client.h
++++ b/server/render_client.h
+@@ -15,6 +15,13 @@ struct render_client {
+    uint32_t init_flags;
+ 
+    struct list_head context_records;
++
++   /* The context socket that was sent last, or -1.  While a socket is in
++    * flight and nobody else holds it, macOS can take it for garbage and shut
++    * down its receiving side.  So it is held until the client's next request:
++    * the client sends none before it has received the socket.
++    */
++   int sent_fd;
+ };
+ 
+ struct render_client *
