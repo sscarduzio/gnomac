@@ -24,7 +24,7 @@ jobs:
       - run: shellcheck -S warning guest/*.sh guest/*/*.sh scripts/*.sh
       - name: Python (guest services, scripts)
         run: |
-          python3 -m py_compile guest/*.py scripts/*.py
+          python3 -m py_compile guest/*.py guest/*/*.py scripts/*.py
           ruff check --select F,E9 guest scripts
           python3 scripts/test_sinkauth.py
           python3 scripts/test_clip_sink.py
