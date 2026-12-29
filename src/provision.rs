@@ -40,6 +40,9 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "net.sh",
     "99-gnomac-fonts.conf",
     "50-gnomac-volume.conf",
+    "51-gnomac-sound.conf",
+    "camera.py",
+    "camera.service",
     "gnomac_drv_video.c",
     "mdk/build.sh",
     "mdk/fetch-srpm.sh",
@@ -222,6 +225,7 @@ pub const STEPS: &[Step] = &[
     fedora("machine", "Installing drivers: the Mac's GPU, sound", &["units/cache-back.service", "units/cache-back.timer"]),
     fedora("network", "Connecting Linux to the Mac's network: its names, its VPN", &["net.sh"]),
     fedora("video", "Installing Firefox, with the Mac's video chip", &["gnomac_drv_video.c"]),
+    fedora("camera", "Connecting the Mac's camera", &["camera.py", "camera.service"]),
     gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
     kde("kdehold", "Building the picture timing for KDE", &["kde/hold.cpp"]),
     omarchy(
@@ -238,7 +242,7 @@ pub const STEPS: &[Step] = &[
     omarchy("oma", "Omarchy settings: never locks", &["gnomac-settings.desktop"]),
     gnome("gnomewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/gnome-"]),
     kde("kdewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/kde-"]),
-    step("audio", "Audio: volume at 100%", &["50-gnomac-volume.conf"]),
+    step("audio", "Audio: volume at 100%, no gaps", &["50-gnomac-volume.conf", "51-gnomac-sound.conf"]),
     step("files", "Files: the folder shared with the Mac", &[]),
     // before the session: until that is there, setup goes by the apps chosen in Gnomac
     extra("chrome", "Installing Google Chrome"),
@@ -920,7 +924,7 @@ mod tests {
         // per desktop: each gets its own packages, settings and session; shared steps (fonts, audio, ...) in both
         let kde: Vec<_> = selected(Desktop::Kde, &[]).iter().map(|s| s.id).collect();
         let gn = ids(&[]);
-        for id in ["kdedesktop", "kdehold", "kde", "kdesession", "assets", "machine", "network", "video", "trust", "flatpak", "audio", "files"] {
+        for id in ["kdedesktop", "kdehold", "kde", "kdesession", "assets", "machine", "network", "video", "camera", "trust", "flatpak", "audio", "files"] {
             assert!(kde.contains(&id), "kde lacks {id}");
         }
         for id in ["desktop", "buildtools", "viewer", "gnome", "session"] {

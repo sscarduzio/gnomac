@@ -108,6 +108,18 @@ apply_video() {
   echo 'pref("gfx.webrender.all", true);' | sudo -n tee $FFPREF >/dev/null  # paint on the GPU, which Firefox does not know
 }
 
+# The Mac's camera, as a USB webcam: every program knows those. Firefox would ask for it through the desktop, which keeps a "no" for ever,
+# also when its question was only closed: this way it asks by itself, for each site
+CAMERA=/etc/systemd/system/mac-camera.service
+CAMPREF=/usr/lib64/firefox/browser/defaults/preferences/00-gnomac.js
+check_camera() { rpm -q "kernel-modules-extra-$(uname -r)" >/dev/null && same $D/camera.service $CAMERA && systemctl is-enabled -q mac-camera && [ -s $CAMPREF ]; }
+apply_camera() {
+  dnf_install "kernel-modules-extra-$(uname -r)"
+  echo 'pref("media.webrtc.camera.allow-pipewire", false);' | sudo -n tee $CAMPREF >/dev/null
+  sudo -n install -m 644 $D/camera.service $CAMERA; sudo -n systemctl daemon-reload
+  sudo -n systemctl enable -q mac-camera; sudo -n systemctl restart mac-camera || echo "no camera from the Mac now: Linux tries again at its next start"
+}
+
 check_viewer() {
   [ -x $D/mdk/mutter-devkit ] && [ "$(cat $D/mdk/mutter-devkit.version)" = "$(rpm -q --qf '%{VERSION}-%{RELEASE}' mutter-devkit)" ]
 }
@@ -258,9 +270,9 @@ apply_kdewall() {
 }
 
 WPC=~/.config/wireplumber/wireplumber.conf.d/50-gnomac-volume.conf
-check_audio() { same $D/50-gnomac-volume.conf $WPC && { userbus; systemctl --user is-active -q pipewire-pulse.socket; }; }
+check_audio() { same $D/50-gnomac-volume.conf $WPC && same $D/51-gnomac-sound.conf "${WPC%/*}/51-gnomac-sound.conf" && { userbus; systemctl --user is-active -q pipewire-pulse.socket; }; }
 apply_audio() {
-  install -D -m 644 $D/50-gnomac-volume.conf $WPC
+  install -D -m 644 $D/50-gnomac-volume.conf $WPC; install -m 644 $D/51-gnomac-sound.conf "${WPC%/*}/"
   userbus; systemctl --user try-restart wireplumber
   systemctl --user daemon-reload; systemctl --user start sockets.target  # installed a moment ago, with the user's systemd running: not started by itself
 }

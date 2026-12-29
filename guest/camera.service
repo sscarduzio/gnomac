@@ -1,0 +1,11 @@
+# /etc/systemd/system/mac-camera.service
+[Unit]
+Description=The Mac camera
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStartPre=/usr/sbin/modprobe -a vhci-hcd uvcvideo
+ExecStart=/usr/bin/python3 /opt/gnomac/camera.py
+ExecStop=/bin/sh -c "echo 8 > /sys/devices/platform/vhci_hcd.0/detach"
+[Install]
+WantedBy=multi-user.target

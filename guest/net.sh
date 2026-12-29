@@ -1,3 +1,4 @@
+#!/bin/bash
 # net.sh: (in Linux, as root, again does no harm) .local and one-word names are asked of the Mac too; and the Mac may send 64 kB at once: 7 times as fast, for a fifth of the work,
 # while the MTU stays 1500: a VPN in Linux derives its own from it, and the Mac sends no packets over 9 kB
 set -e
