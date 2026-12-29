@@ -15,6 +15,8 @@ r "session: GNOME runs under desk, on the machine's screen" "systemctl is-active
 r "session: settings daemons and AT-SPI registry run (custom shortcuts, media keys)" "pgrep -xu $(id -u) gsd-media-keys && pgrep -xu $(id -u) at-spi2-registr" "gsd-media-keys, at-spi2-registryd"
 r "session: the Shell's own Power Off works" "[ \"\$(call org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager CanShutdown)\" = 'u 3' ] && [ \"\$(gsettings get org.gnome.shell always-show-log-out)\" = true ]" "CanShutdown $(call org.gnome.SessionManager /org/gnome/SessionManager org.gnome.SessionManager CanShutdown)"
 r "screen: drawn by the Mac's GPU" "sudo -n grep -q libvulkan_virtio /proc/$SH/maps && sudo -n ls -l /proc/$SH/fd | grep -q renderD128" "zink on Venus: $(sudo -n grep -oE 'libvulkan_[a-z]+' /proc/"$SH"/maps | sort -u | xargs)"
+KIDS=$(for p in $(pgrep -P "$SH"); do sudo -n grep -qz '^LD_PRELOAD=' /proc/$p/environ && ps -o comm= $p; done | xargs)
+r "screen: picture timing is in GNOME (hold.c) and in nothing it starts" "sudo -n grep -q libgnomac-hold-gnome /proc/$SH/maps && [ -z '$KIDS' ] && ! journalctl -b -o cat --no-pager | grep -q 'cannot be preloaded'" "$(rpm -q mutter), started by it: $(pgrep -P "$SH" -l | cut -d' ' -f2 | xargs) ${KIDS:+with it: $KIDS}"
 SC=$(timeout 10 gdctl show 2>&1 | grep -i scale | head -1 | grep -oE '[0-9.]+')
 r "screen: Retina scale 2" "[ '${SC%.0}' = 2 ]" "scale $SC"
 EX=$(timeout 10 gnome-extensions info gnomac@gnomac 2>&1 | sed -n 's/^ *State: //p')

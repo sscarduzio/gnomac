@@ -30,8 +30,8 @@
   setup writes is the desktop's name, `~/.config/gnomac/desktop`; setup and opening refuse a machine made for the other
   one.
 - One setup or update of a machine at a time: a lock file next to the settings, shared by the app and the CLI.
-- KDE's picture timing (`kde/hold.cpp`) is compiled in Linux, so it fits the KWin that is there. If it doesn't fit, or KWin crashed with it,
-  KWin starts without it: the desktop comes up either way.
+- The picture timing (`kde/hold.cpp`, `gnome/hold.c`) is compiled in Linux, so it fits the KWin or GNOME that is there. If it doesn't fit, or the desktop
+  crashed with it (GNOME: ended within a minute), it starts without: the desktop comes up either way.
 - `apply_` runs as the default user; root parts use `sudo -n` (the machine's user has passwordless sudo).
 - Scripts are wrapped in `{ … } </dev/null` so bash parses all of the script before running it, and no command can
   read the rest of the script from stdin.
@@ -107,8 +107,8 @@ and `make.sh` installs Omarchy on that with pacman, in the order of Omarchy's ow
 that starts its session (`desk.service`), and one file Omarchy reads for such additions (`gnomac.lua`): the size and scale of the Mac's window.
 
 KDE only:
-- **Picture timing** (`kde/hold.cpp`, loaded into KWin): the virtual screen says "shown" before macOS has let go of the picture before. Drawn into again at once it could tear,
-  so that one goes back to KWin a little later.
+- **Picture timing** (`kde/hold.cpp`, loaded into KWin; `gnome/hold.c` for GNOME, where Firefox showed 40 pictures of a video a second without it): the virtual screen says "shown" before macOS has let go of the picture before. Drawn into again at once it could tear,
+  so that one goes back a little later.
 - **Stop time** (`kde/stop.conf`): plasmashell sometimes locks itself up while it closes, long after its layout is saved; it gets 2 s, not 40.
 - **Closing** (`kde/quit.js`, run in KWin): asks every window to close. Plasma's own log-out goes on two minutes after a "Cancel", and the unsaved text is gone.
 

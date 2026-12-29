@@ -13,8 +13,8 @@ DESKTOP_PKGS="gnome-shell gnome-session-wayland-session gnome-control-center nau
   xdg-desktop-portal-gnome adwaita-sans-fonts google-noto-sans-fonts google-noto-emoji-fonts
   pipewire wireplumber pipewire-pulseaudio pipewire-utils pipewire-gstreamer pulseaudio-utils
   gstreamer1-plugins-good gstreamer1-plugins-bad-free python3-gobject flatpak snapshot dbus-daemon gnome-keyring
-  gnome-settings-daemon"
-# loupe, papers and showtime: images, PDFs and video, which the browser would open else.
+  gnome-settings-daemon gcc"
+# gcc: hold.c. loupe, papers and showtime: images, PDFs and video, which the browser would open else.
 # KDE Plasma machines (gnomac setup --desktop kde): Plasma 6, the tools Gnomac drives it with (kwriteconfig6,
 # qdbus), viewers for images, PDFs, video and archives (without them the browser opens everything), and what hold.cpp builds with.
 KDE_PKGS="plasma-workspace plasma-desktop kwin konsole dolphin plasma-systemsettings plasma-discover plasma-discover-flatpak
@@ -307,11 +307,18 @@ install_units() {
   systemctl --user daemon-reload
   ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
 }
+# Picture timing in GNOME (hold.c, shell.conf). The copy of the source says which one the library was built from
+GHOLD=/usr/lib64/libgnomac-hold-gnome.so
+SHELL_DROPIN=$UNITS/org.gnome.Shell@.service.d/gnomac.conf
 check_session() {
+  [ -f $GHOLD ] && same $D/gnome/hold.c /usr/share/gnomac-hold-gnome.c && same $D/gnome/shell.conf $SHELL_DROPIN &&
   same_units $GNOME_UNITS && systemctl --user is-enabled -q mac-clip && desk $D/gnome/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/gnome/quit.sh ] &&
   [ -L $D/gnome/wl-copy ] && [ -L $D/gnome/wl-paste ]
 }
 apply_session() {
+  local t; t=$(mktemp -d); gcc -O2 -Wall -fPIC -shared -Wl,-z,lazy -o "$t/h.so" $D/gnome/hold.c
+  sudo -n install -m 755 "$t/h.so" $GHOLD; sudo -n install -m 644 $D/gnome/hold.c /usr/share/gnomac-hold-gnome.c; rm -r "$t"
+  install -D -m 644 $D/gnome/shell.conf "$SHELL_DROPIN"
   userbus; install_units $GNOME_UNITS
   sudo -n ln -sfn clip.py $D/gnome/wl-copy; sudo -n ln -sfn clip.py $D/gnome/wl-paste
   systemctl --user enable -q mac-clip; systemctl --user restart mac-clip
@@ -326,12 +333,12 @@ apply_kdedesktop() { dnf_install $KDE_PKGS; }
 # Picture timing in KWin (hold.cpp). KWin's file has a capability: for such a program only a set-user-id library in the system's own
 # folder is preloaded. Nothing in it is tied to one KWin: it steps aside by itself when a new one doesn't fit
 HOLD=/usr/lib64/libgnomac-hold.so
-check_kdehold() { [ -u $HOLD ]; }
+check_kdehold() { [ -u $HOLD ] && same $D/kde/hold.cpp /usr/share/gnomac-hold.cpp; }
 apply_kdehold() {
   local t; t=$(mktemp -d)
   # shellcheck disable=SC2046
   g++ -O2 -Wall -fPIC -shared -Wl,-z,lazy -o "$t/h.so" $D/kde/hold.cpp $(pkg-config --cflags Qt6Core)
-  sudo -n install -m 4755 "$t/h.so" $HOLD; rm -r "$t"
+  sudo -n install -m 4755 "$t/h.so" $HOLD; sudo -n install -m 644 $D/kde/hold.cpp /usr/share/gnomac-hold.cpp; rm -r "$t"
 }
 
 PLACES=~/.local/share/user-places.xbel
