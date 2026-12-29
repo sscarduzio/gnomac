@@ -26,6 +26,9 @@ pub struct Config {
     pub large_text: bool,
     /// Launch the desktop when the app opens
     pub launch_on_open: bool,
+    /// Linux programs may use the Mac's camera, its microphone. The engine sees to it
+    pub camera: bool,
+    pub mic: bool,
     /// Phone passkeys: Linux Chrome hears the passkey advertisements the Mac hears
     pub passkey: bool,
     /// Text and images copied on the Mac paste in Linux and back
@@ -48,6 +51,8 @@ impl Default for Config {
             dark: false,
             large_text: false,
             launch_on_open: false,
+            camera: false,
+            mic: false,
             passkey: false,
             clipboard: true,
             update_check: true,
@@ -75,6 +80,8 @@ pub const PREFS: &[Pref] = &[
     pref("dark", "dark", true, |c| &mut c.dark),
     pref("large_text", "large-text", true, |c| &mut c.large_text),
     pref("launch_on_open", "launch-on-open", false, |c| &mut c.launch_on_open),
+    pref("camera", "camera", false, |c| &mut c.camera),
+    pref("mic", "mic", false, |c| &mut c.mic),
     pref("passkey", "passkey", false, |c| &mut c.passkey),
     pref("clipboard", "clipboard", false, |c| &mut c.clipboard),
     pref("update_check", "update-check", false, |c| &mut c.update_check),
@@ -469,6 +476,24 @@ pub fn set_extras(
         install.iter().for_each(|id| c.choose_extra(id, true));
     })
     .map(|_| Default::default())
+}
+
+/// Let Linux programs use the Mac's camera or microphone, or not: remembered, and at once if Linux runs.
+pub fn set_media(o: &Vm, key: &'static str, on: bool) -> Result<(), String> {
+    let field = PREFS.iter().find(|p| p.key == key).ok_or("no such setting")?.field;
+    let mut was = false;
+    let cfg = Config::update(|c| was = std::mem::replace(field(c), on))?;
+    if !o.running(cfg.machine())? {
+        return Ok(());
+    }
+    if let Err(e) = o.tell(cfg.machine(), &format!("{key} {}", u8::from(on))) {
+        Config::update(|c| *field(c) = was)?; // never says off while it is on
+        return Err(e);
+    }
+    if key == "camera" && on {
+        o.peek(cfg.machine(), "sudo -n systemctl restart mac-camera", vm::SLOW)?; // plugs it in
+    }
+    Ok(())
 }
 
 /// Turn phone passkeys on or off and remember it. The app's poller connects (`reconcile_passkeys`).

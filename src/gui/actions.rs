@@ -632,6 +632,10 @@ fn save(change: impl FnOnce(&mut Config)) -> Option<Config> {
 }
 
 fn toggle_pref(p: &'static app::Pref, running: bool) {
+    if matches!(p.key, "camera" | "mic") {
+        let on = !Config::load().get(p.key);
+        return work("Switching", move || app::set_media(&vm::require()?, p.key, on).map(|_| String::new()));
+    }
     let Some(c) = save(|c| *(p.field)(c) ^= true) else { return };
     if p.in_guest && running {
         work("Applying", move || app::apply_prefs(&vm::require()?, &c, p.key).map(|_| String::new()));

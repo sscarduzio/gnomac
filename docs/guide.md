@@ -108,8 +108,9 @@ The row shows how it goes and, if it fails, why. An import that takes too long i
 
 ![Permissions page](screenshots/settings-permissions.png)
 
-Programs in Linux find the Mac's camera as **Mac Camera**, and its microphone. Each is on only while a program in Linux uses it (the camera
-light and the microphone's dot tell you), and macOS asks once whether Gnomac may. To say no later: System Settings → Privacy & Security.
+**Mac Camera** and **Mac Microphone** (both off at first) let programs in Linux use them. While on, each works only while a program in Linux
+uses it (the camera light and the microphone's dot tell you), and macOS asks once whether Gnomac may. Turned off, the camera is unplugged from
+Linux and the microphone gives silence, at once, also in the middle of a call.
 Sound plays through the Mac out of the box. Nothing inside Linux asks for a password: your Mac account is the security boundary.
 
 **Phone Passkeys** (off at first) let you sign in to a website in Linux Chrome with a passkey on your phone, as on the Mac: choose

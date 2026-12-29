@@ -32,6 +32,7 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
                             Linux shuts down for them, and comes back after a snapshot
   delete                    delete the machine and all its files
   set passkey on|off        sign in to websites in Linux Chrome with a passkey on your phone
+  set camera|mic on|off      let Linux programs use the Mac's camera or microphone (off at first)
   set immersive|keyboard|dark|large-text|clipboard|launch-on-open|update-check on|off
 GNOMAC_DESKTOP and GNOMAC_MACHINE choose another desktop or machine for one command; neither is saved.";
 
@@ -136,6 +137,8 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["snapshots"] => vm()?.snapshots(cfg.machine())?.iter().for_each(|s| println!("{}\t{}", s.name, s.created)),
         ["restore", name] => println!("restored; the disk as it was is snapshot {}", app::restore(&vm()?, cfg.machine(), name)?),
         ["delete"] => app::delete(&vm()?, cfg.machine())?,
+        ["set", "camera", onoff @ ("on" | "off")] => app::set_media(&vm()?, "camera", *onoff == "on")?,
+        ["set", "mic", onoff @ ("on" | "off")] => app::set_media(&vm()?, "mic", *onoff == "on")?,
         ["set", "passkey", onoff @ ("on" | "off")] => app::set_passkey(&vm()?, &cfg, *onoff == "on")?,
         ["set", key, onoff @ ("on" | "off")] => {
             let p = app::PREFS.iter().find(|p| p.cli == *key).ok_or(USAGE)?;
@@ -163,6 +166,7 @@ fn print_status(cfg: &Config) {
         None => println!("machine: '{}' does not exist", cfg.machine()),
         Some(m) => println!("machine: {} {} ({} {}, {}), {} on disk", m.name, m.state, m.distro, m.version, cfg.desktop.name(), vm::human_bytes(m.disk_bytes)),
     }
+    println!("camera: {}, microphone: {}", if cfg.camera { "on" } else { "off" }, if cfg.mic { "on" } else { "off" });
     if let Some(r) = &s.setup {
         println!("setup: {}/{} steps current", r.done, r.total);
         println!("apps: {}", r.extras.join(", "));

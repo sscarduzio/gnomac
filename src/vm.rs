@@ -321,7 +321,10 @@ impl Vm {
             };
         }
         cmd.env_remove("FULL").envs(full.then_some(("FULL", "1")));
-        cmd.env("CLIPBOARD", if crate::app::Config::load().clipboard { "1" } else { "0" });
+        let c = crate::app::Config::load();
+        for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic)] {
+            cmd.env(k, if on { "1" } else { "0" });
+        }
         cmd.arg(dir).stdin(Stdio::null()).stdout(log.try_clone().map_err(|e| e.to_string())?).stderr(log);
         // Ctrl-C in the terminal where `gnomac start` ran is not for Linux
         let child = cmd.process_group(0).spawn().map_err(|e| format!("{}: {e}", self.engine.display()))?;
@@ -336,7 +339,7 @@ impl Vm {
         std::fs::read_to_string(self.root.join(machine).join("pid")).ok()?.trim().parse().ok()
     }
 
-    /// One line to the machine's window: "close", "full", "say TEXT".
+    /// One line to the machine's window: "close", "full", "say TEXT", "camera 1", "mic 0".
     pub fn tell(&self, machine: &str, line: &str) -> Result<(), String> {
         let ctl = self.dir(machine)?.join("ctl");
         // a pipe: without O_NONBLOCK this would wait for a window that isn't there

@@ -165,10 +165,10 @@ pub fn version_text(update: Option<&str>, checking: bool) -> String {
     }
 }
 
-/// The engine's: on only while a program in Linux uses them.
+/// The camera's and the microphone's rows. The switch is ours, the engine's to keep; macOS has its own on top.
 pub const MEDIA: [&str; 2] = [
-    "Programs in Linux find \"Mac Camera\". It is on only while one of them films. macOS asks once; to say no later: System Settings → Privacy & Security → Camera.",
-    "On only while a program in Linux records. macOS asks once; to say no later: System Settings → Privacy & Security → Microphone.",
+    "While on, Linux programs find \"Mac Camera\", and it films only while one of them uses it. macOS asks once for permission.",
+    "While on, Linux programs can record, and the Mac listens only while one of them does. Off, they hear silence. macOS asks once for permission.",
 ];
 
 /// The passkeys' row: what it is, or what is wrong with it.

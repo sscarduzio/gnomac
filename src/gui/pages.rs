@@ -397,8 +397,8 @@ impl Builder<'_> {
 
     fn permissions(&mut self) -> Views {
         let rows = [
-            self.row("camera.fill", NSColor::systemGreenColor(), "Camera", text::MEDIA[0], None),
-            self.row("mic.fill", NSColor::systemRedColor(), "Microphone", text::MEDIA[1], None),
+            self.switch_row("camera.fill", NSColor::systemGreenColor(), "Mac Camera", text::MEDIA[0], pref("camera")),
+            self.switch_row("mic.fill", NSColor::systemRedColor(), "Mac Microphone", text::MEDIA[1], pref("mic")),
             self.switch_row("person.badge.key.fill", NSColor::systemBlueColor(), "Phone Passkeys", lbl::PASSKEY, act::PASSKEY),
             self.row("speaker.wave.2.fill", NSColor::systemPinkColor(), "Sound", "Plays through the Mac's speakers out of the box.", None),
             self.row(
@@ -567,6 +567,9 @@ impl Builder<'_> {
         fs.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command);
         item("Shut Down Linux", act::CLOSE, "");
         item("Update System", act::UPDATE, "");
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
+        item("Mac Camera in Linux", pref("camera"), "");
+        item("Mac Microphone in Linux", pref("mic"), "");
         menu.addItem(&NSMenuItem::separatorItem(mtm));
         item("Show Gnomac", act::SHOW_WINDOW, "");
         menu.addItem(&menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"));
