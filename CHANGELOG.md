@@ -10,6 +10,8 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **KDE: no more stumble as a video starts.** Soon after it went full screen it fell to 40 pictures a second for two or three seconds.
 - **KDE: pages heavy on graphics, about twice as fast in full screen.** An app that can't keep up with the display is now painted for instead of
   handing its pictures to the Mac: a very heavy page went from 30 to 60 pictures a second. Films are still handed over, which saves power.
+- **Trackpad:** pages in Chrome and Firefox stay with your fingers; Chrome followed a tenth of a second late. Websites that you installed as apps from
+  Chrome's own menu start Chrome without this, unless it is open already.
 - **Omarchy, experimental:** a third desktop to choose next to GNOME and KDE Plasma, straight from Omarchy's own servers, in a machine of its own.
 - **Machines from Gnomac 0.3 and older stay in OrbStack, untouched:** this version sets up a new one, on an engine of its own.
 

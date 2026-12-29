@@ -30,3 +30,7 @@ disable-user-extensions=false
 always-show-log-out=true
 # No Fedora welcome tour (shown when this is older than the Shell's last tour change)
 welcome-dialog-last-shown-version='999'
+
+# The Mac has turned the direction of scrolling already, as its own setting says
+[org/gnome/desktop/peripherals/touchpad]
+natural-scroll=false

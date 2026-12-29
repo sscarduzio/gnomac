@@ -32,6 +32,9 @@ end
 
 gnomac_screen()
 
+-- Two fingers sideways go as far as on the Mac; Omarchy slows touchpads down to 0.4, too little to go back in Chrome
+hl.device({ name = "gnomac-touchpad", scroll_factor = 1 })
+
 -- Cmd-Space, Omarchy's key for its menu, is Spotlight's on the Mac
 o.bind("ALT + SPACE", "Omarchy menu", { menu = "root" })
 

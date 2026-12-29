@@ -9,7 +9,7 @@ set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 . scripts/e2e-lib.sh
 export GNOMAC_DESKTOP=${GNOMAC_DESKTOP:-gnome}
-if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((89 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((92 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
+if [ "$GNOMAC_DESKTOP" = kde ]; then M=${1:-gnomac-kde-e2e}; LEAST=$((91 + CAMERA_CHECKS)); else M=${1:-gnomac-e2e}; LEAST=$((94 + CAMERA_CHECKS)); fi; export GNOMAC_MACHINE=$M
 setup() { "$BIN" setup --extras chrome,t3code; }
 again() { local o; o=$(setup) || return 1; echo "$o"; grep -q 'setup complete' <<<"$o" && ! grep -q '[0-9]/[0-9].*[^)]$' <<<"$o"; }
 {

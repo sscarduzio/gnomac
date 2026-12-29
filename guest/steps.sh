@@ -105,12 +105,14 @@ apply_network() {
 # made for an older one; if it ever doesn't, or finds the engine without this, programs decode by themselves.
 VIDEO=/usr/lib64/dri-freeworld/virtio_gpu_drv_video.so
 FFPREF=/usr/lib64/firefox/defaults/pref/gnomac.js
+# Paint on the GPU, which Firefox does not know. Scrolling: the page stays with the fingers (no animation behind them), and goes sideways as far as they do
+ffpref() { printf 'pref("%s", %s);\n' gfx.webrender.all true general.smoothScroll.mouseWheel false apz.gtk.pangesture.pixel_delta_mode_multiplier '"10"'; }
 video_driver() { # where to
   local t; t=$(mktemp -d)
   cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden -o "$t/v.so" $D/gnomac_drv_video.c
   sudo -n install -D -m 755 "$t/v.so" "$1"; rm -r "$t"
 }
-check_video() { [ -s $VIDEO ] && [ -s $FFPREF ] && rpm -q firefox ffmpeg-free libva-utils >/dev/null; }
+check_video() { [ -s $VIDEO ] && ffpref | cmp -s - $FFPREF && rpm -q firefox ffmpeg-free libva-utils >/dev/null; }
 apply_video() {
   dnf_install firefox ffmpeg-free libva-utils gcc libva-devel libdrm-devel
   video_driver $VIDEO
@@ -119,7 +121,7 @@ apply_video() {
   rpm -q libavcodec-freeworld >/dev/null || {
     dnf_install "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" && dnf_install libavcodec-freeworld
   } || echo "RPM Fusion can't be reached: Firefox decodes H.264 video in software, VP9 on the Mac's video chip"
-  echo 'pref("gfx.webrender.all", true);' | sudo -n tee $FFPREF >/dev/null  # paint on the GPU, which Firefox does not know
+  ffpref | sudo -n tee $FFPREF >/dev/null
 }
 
 # Omarchy: beside Mesa's, which pacman looks after
@@ -400,12 +402,17 @@ apply_kdesession() {
 # ---------- Omarchy machines: Omarchy itself is there from the start (omarchy/make.sh) ----------
 OMAWAKE=~/.local/state/omarchy/indicators/stay-awake
 OMALOCK=/etc/pam.d/omarchy-lock-password
-check_oma() { [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
+oma_flags() { # Chrome's and Chromium's, which are there: scrolling as on Fedora (CHROME_FEATURE). The last --enable-features counts, so ours goes into Omarchy's
+  local f; for f in ~/.config/chrome-flags.conf ~/.config/chromium-flags.conf; do [ ! -f $f ] || grep -q $CHROME_FEATURE $f || "$@" $f || return 1; done
+}
+oma_flag() { grep -q ^--enable-features= $1 || echo --enable-features= >> $1; sed -i "s|^--enable-features=|&$CHROME_FEATURE,|; \$a --disable-smooth-scrolling" $1; }
+check_oma() { oma_flags false && [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
 apply_oma() {
   # The Mac locks and sleeps itself. Omarchy's lock screen would ask for a Linux password, which the user doesn't have:
   # without this file it says so, and doesn't lock
   sudo -n rm -f $OMALOCK
   mkdir -p ${OMAWAKE%/*}; touch $OMAWAKE  # no screensaver
+  oma_flags oma_flag
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
 }
 
@@ -429,14 +436,22 @@ apply_omasession() {
 # Optional extras
 # has_<app>: is it still there at all? (Someone may have removed it inside Linux; the app also asks this for its status.)
 has_chrome() { rpm -q google-chrome-stable >/dev/null; }
-check_chrome() { has_chrome; }
+# Scrolling as in Firefox above: without the first, pages follow the fingers a tenth of a second late; without the second they go sideways 12 times as far.
+# Chrome reads no file with flags on Fedora: hence a command of the same name, before its own in the PATH, and a launcher that takes it
+CHROME_FEATURE=WaylandUnscaledTouchpadScrolling:scroll_scaling_factor/1
+CHROME=/usr/local/bin/google-chrome-stable
+CHROMEAPP=/usr/local/share/applications/google-chrome.desktop
+chrome_cmd() { printf '#!/bin/sh\nexec /usr/bin/google-chrome-stable --disable-smooth-scrolling --enable-features=%s "$@"\n' $CHROME_FEATURE; }
+check_chrome() { has_chrome && chrome_cmd | cmp -s - $CHROME && [ -s $CHROMEAPP ]; }
 apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
   retry sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
   dnf_install google-chrome-stable
+  chrome_cmd | sudo -n install -D -m 755 /dev/stdin $CHROME
+  sed "s|^Exec=/usr/bin/google-chrome-stable|Exec=$CHROME|" /usr/share/applications/google-chrome.desktop | sudo -n install -D -m 644 /dev/stdin $CHROMEAPP
 }
-remove_chrome() { ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable; }
+remove_chrome() { sudo -n rm -f $CHROME $CHROMEAPP; ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable; }
 
 TG=org.telegram.desktop
 has_telegram() { flatpak info --user $TG >/dev/null 2>&1; }
@@ -449,12 +464,12 @@ remove_telegram() { ! has_telegram || flatpak uninstall --user -y --noninteracti
 WA=~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop
 WAICON=~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg
 has_whatsapp() { [ -f $WA ] && has_chrome; }
-check_whatsapp() { has_whatsapp && [ -f $WAICON ]; }
+check_whatsapp() { has_whatsapp && [ -f $WAICON ] && grep -q ^Exec=/usr/local/bin $WA; }
 apply_whatsapp() {
   has_chrome || { echo "WhatsApp needs Google Chrome, which is not installed"; return 1; }
   mkdir -p ${WA%/*} ${WAICON%/*}
   printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="8" y="8" width="112" height="112" rx="26" fill="#25b75a"/><path d="M64 28a36 36 0 0 0-31 54.500L28 100l18-4.700A36 36 0 1 0 64 28z" fill="#fff"/><path d="M52 47c-3 1-6 5-5 10 2 11 13 22 24 24 5 1 9-2 10-5l-1-4-9-4-4 4c-5-2-9-6-11-11l4-4-4-9z" fill="#25b75a"/></svg>' > $WAICON
-  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
+  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/local/bin/google-chrome-stable --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
 }
 remove_whatsapp() { rm -f $WA $WAICON; }
 

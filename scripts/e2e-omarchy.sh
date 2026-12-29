@@ -66,4 +66,4 @@ O=$(GNOMAC_DESKTOP=gnome "$BIN" setup 2>&1); ok "GNOME's setup refuses this mach
 O=$("$BIN" install telegram 2>&1); ok "Gnomac's apps are refused" grep -q 'installer of its own' <<<"$O"
 echo "== last. status"; "$BIN" status; t "$BIN" stop
 } 2>&1 | clean | tee $OUT/"$M"-run.txt
-finish "$OUT/$M-run.txt" $((91 + CAMERA_CHECKS))
+finish "$OUT/$M-run.txt" $((92 + CAMERA_CHECKS))

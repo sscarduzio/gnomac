@@ -118,11 +118,19 @@ P
   within 5 grep -q ready "$f"; for l in "chord 40 $cmd" "chord 40 $cmd" "key 40" "chord 17 $((cmd + 262144))"; do tell "$l"; sleep 0.5; done
   wait $!; sed 1d "$f" | xargs; rm "$f"
 }
-scrolled() { # firefox, google-chrome-stable or gtk: 600 points of trackpad, in small and big steps, move it as far (Firefox makes 495 pixels of them)
-  local y j; ssh_ 'cat > /tmp/e2e-scroll.py; rm -f /tmp/e2e-scroll.txt' < scripts/e2e-scroll.py; guest "GDK_BACKEND=wayland MOZ_ENABLE_WAYLAND=1 python3 /tmp/e2e-scroll.py $1" >/dev/null 2>&1 & j=$!
+at_page() { [ "$(guest 'cat /tmp/e2e-scroll.at')" = "$1" ]; }
+swipe() { tell scroll 0 "$1" 1; for _ in $(seq 39); do sleep 0.01; tell scroll 0 "$1" 2; done; tell scroll 0 0 4; }  # 800 points sideways
+scrolled() { # firefox, google-chrome-stable or gtk: 600 points of trackpad, in small and big steps, move it as far (Firefox makes 495 pixels of them); in a browser two fingers sideways go back and forward
+  local y j swiped; ssh_ 'cat > /tmp/e2e-scroll.py; rm -f /tmp/e2e-scroll.txt /tmp/e2e-scroll.at' < scripts/e2e-scroll.py; guest "GDK_BACKEND=wayland MOZ_ENABLE_WAYLAND=1 python3 /tmp/e2e-scroll.py $1" >/dev/null 2>&1 & j=$!
   within 20 guest '[ -s /tmp/e2e-scroll.txt ]'; sleep 2; tell move 600 400; sleep 0.3
   for _ in $(seq 20); do tell scroll -10; sleep 0.03; done; for _ in 1 2 3 4; do tell scroll -100; sleep 0.05; done; sleep 1.5
-  y=$(guest 'cat /tmp/e2e-scroll.txt; pkill -f "[e]2e-scroll-"; pkill -f "[e]2e-scroll.py gtk"'); wait $j
+  y=$(guest 'cat /tmp/e2e-scroll.txt')
+  if [ "$1" != gtk ]; then
+    swiped="no second page"; tell click 600 400
+    if within 5 at_page /2; then sleep 1; swipe 20; swiped="not back"; if within 5 at_page /; then sleep 1; swipe -20; swiped="not forward"; if within 5 at_page /2; then swiped=; fi; fi; fi
+    if [ -z "$swiped" ]; then echo "PASS two fingers sideways go back and forward in $1"; else echo "FAIL two fingers sideways in $1: $swiped"; fi
+  fi
+  guest 'pkill -f "[e]2e-scroll-"; pkill -f "[e]2e-scroll.py gtk"'; wait $j
   if [ "${y:-0}" -ge 400 ] && [ "$y" -le 750 ]; then echo "PASS 600 points of trackpad in $1: $y pixels"; else echo "FAIL 600 points of trackpad in $1: ${y:-no} pixels"; fi
 }
 overview_off() { # GNOME starts with it open

@@ -70,7 +70,7 @@ M1 Max, macOS 27, OrbStack 2.3.0, Fedora 45. The machines are deleted afterwards
   The same day on KDE Plasma, on a machine in daily use that 0.2.1 had set up and this version updated (4 s, 14 of 14 steps): signing in to a real Google account
   in Linux Chrome with the phone's passkey worked. Before that, the update was rehearsed on a throwaway 0.2.1 machine: Chrome's cookies, passwords, bookmarks and
   history and T3 Code's settings were the same afterwards, and restoring the snapshot brought the old state back.
-- The Mac's swipes: macOS lets no program play a trackpad for Linux's window. By hand, before a release that changes scrolling: swipe back and forward in Linux Chrome, scroll a wide table, let a long page run on.
+- The Mac's swipes: the runs hand the window made-up ones (distance, back and forward). Real fingers by hand, before a release that changes scrolling: the same, and scroll a wide table, let a long page run on.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
 ## Found by these tests
