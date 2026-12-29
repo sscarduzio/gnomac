@@ -219,11 +219,11 @@ static void machine(char **av) {
     KrunMmioDeviceManager m = krun_mmio_device_manager_new();
     KrunConsoleBuilder cb = krun_console_device_builder(); int none[2]; pipe(none); int n = none[0], log = open(getenv("SERIAL") ?: "serial.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     TRY(krun_console_builder_add_default_console(cb, n, log, log, &e)); KrunConsoleDevice c; TRY(c = krun_console_builder_build(cb, &e)); krun_mmio_device_manager_add(m, c);
-    KrunBlockDevice b; TRY(b = krun_block_device_new(KRUN_STR("root"), KRUN_PATH(av[1]), strstr(av[1], ".img") ? KRUN_DISK_FORMAT_RAW : KRUN_DISK_FORMAT_QCOW2, &e)); krun_block_device_set_sync_mode(b, getenv("SYNC") ? atoi(getenv("SYNC")) : KRUN_SYNC_MODE_FULL); // full: what Linux has flushed survives a power cut
+    KrunBlockDevice b; TRY(b = krun_block_device_new(KRUN_STR("root"), KRUN_PATH(av[1]), strstr(av[1], ".img") ? KRUN_DISK_FORMAT_RAW : KRUN_DISK_FORMAT_QCOW2, &e)); krun_block_device_set_sync_mode(b, getenv("SYNC") ? atoi(getenv("SYNC")) : KRUN_SYNC_MODE_BARRIER); // barrier: a power cut can cost the newest writes, never their order. SYNC=2, full: all that Linux has flushed survives, at a seventh of the speed for many small files
     krun_mmio_device_manager_add(m, b);
     KrunBlockDevice s; TRY(s = krun_block_device_new(KRUN_STR("seed"), KRUN_PATH(av[2]), KRUN_DISK_FORMAT_RAW, &e)); krun_block_device_set_read_only(s, true); krun_mmio_device_manager_add(m, s);
     if (getenv("DISK2")) { KrunBlockDevice d; TRY(d = krun_block_device_new(KRUN_STR("second"), KRUN_PATH(getenv("DISK2")), KRUN_DISK_FORMAT_RAW, &e)); // /dev/vdc: Gnomac installs Omarchy on it
-        krun_block_device_set_sync_mode(d, getenv("SYNC") ? atoi(getenv("SYNC")) : KRUN_SYNC_MODE_FULL); krun_mmio_device_manager_add(m, d); }
+        krun_block_device_set_sync_mode(d, getenv("SYNC") ? atoi(getenv("SYNC")) : KRUN_SYNC_MODE_BARRIER); krun_mmio_device_manager_add(m, d); }
     uint8_t mac[] = {0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}; KrunNetDevice net;
     TRY(net = krun_net_device_new_unixgram_path(KRUN_STR("net0"), KRUN_PATH(av[3]), mac, 1 | 2 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14, KRUN_NET_FLAGS_VFKIT, &e)); krun_mmio_device_manager_add(m, net);
     KrunRngDevice r; TRY(r = krun_rng_device_new(&e)); krun_mmio_device_manager_add(m, r);
