@@ -3,7 +3,20 @@
 # while the MTU stays 1500: a VPN in Linux derives its own from it, and the Mac sends no packets over 9 kB
 set -e
 if command -v authselect >/dev/null; then authselect current | grep -q with-mdns4 && authselect disable-feature with-mdns4 >/dev/null
-else sed -i 's/ mdns[a-z0-9_]* \[NOTFOUND=return\]//' /etc/nsswitch.conf; fi # Omarchy
+else # Omarchy, whose omarchy-settings writes this file anew with each of its updates
+  mkdir -p /etc/pacman.d/hooks; cat > /etc/pacman.d/hooks/zz-gnomac-names.hook <<'X'
+[Trigger]
+Operation = Install
+Operation = Upgrade
+Type = Package
+Target = omarchy-settings
+[Action]
+Description = Gnomac: .local names are asked of the Mac
+When = PostTransaction
+Exec = /usr/bin/sed -i 's/ mdns[a-z0-9_]* \[NOTFOUND=return\]//' /etc/nsswitch.conf
+X
+  sh -c "$(sed -n 's/^Exec = //p' /etc/pacman.d/hooks/zz-gnomac-names.hook)"
+fi
 mkdir -p /etc/systemd/resolved.conf.d; printf '[Resolve]\nDNS=192.168.127.1\nDomains=~local\nResolveUnicastSingleLabel=yes\n' > /etc/systemd/resolved.conf.d/gnomac.conf
 printf '[connection-gnomac]\nmatch-device=interface-name:eth0\nethernet.mtu=1500\n' > /etc/NetworkManager/conf.d/gnomac.conf
 cat > /etc/NetworkManager/dispatcher.d/50-gnomac <<'X'
