@@ -1,17 +1,18 @@
 #!/usr/bin/python3
 # Guest side of phone passkeys ("Use a phone or tablet" in Chrome's passkey window: a QR code). Chrome wants to hear the
-# phone's Bluetooth advertisement, which proves that the phone is near; the rest goes over the internet. The machine has no
+# phone's Bluetooth advertisement, which proves that the phone is near; the rest goes over the internet. Linux here has no
 # Bluetooth, so this stands in for BlueZ on the system bus, with just what Chrome's search for phones uses, and Gnomac
 # passes on the passkey advertisements the Mac itself hears, as it hears them.
 # - Only Chrome is told of the adapter: the desktops would show Bluetooth controls that do nothing.
 # - The Mac listens only while Chrome searches: this tells it over the same connection, "1" searching / "0" not.
 # - The adapter is on only while Gnomac is connected, which it is only while the Mac's Bluetooth is on and allowed.
 # - Chrome (159) looks for BlueZ once, when it starts: this runs from the machine's start on, while the switch is on.
-# Authenticated by sinkauth.py. Usage: passkey-sink.py <port>
-import os, sys, threading
+# Gnomac comes in through ssh: there `passkey-sink.py mac` joins ssh's stdin and stdout to SOCKET, which lies in the user's own
+# folder, closed to everyone else: no port, no password. (The user's own programs could read a password just as well.)
+import os, socket, sys, threading
 from gi.repository import Gio, GLib
-import sinkauth
 
+SOCKET = f'/run/user/{os.getuid()}/gnomac-passkey'
 CHROME = '/opt/google/chrome/chrome'
 ADAPTER = '/org/bluez/hci0'
 UUIDS = {b'\xff\xf9': '0000fff9-0000-1000-8000-00805f9b34fb', b'\xfd\xe2': '0000fde2-0000-1000-8000-00805f9b34fb'}  # FIDO's, and Google's older one
@@ -123,6 +124,11 @@ def gone(_bus, _sender, _path, _interface, _signal, args):
 def connected(c):
     global conn
     was, conn = conn, c
+    if was:  # a new connection replaces one that hangs
+        try:
+            was.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
     tell()
     if bool(was) != bool(c):
         for sender in chromes:
@@ -131,7 +137,6 @@ def connected(c):
 
 
 def serve(c):
-    sinkauth.ack(c)
     GLib.idle_add(connected, c)
     try:
         f = c.makefile('rb')
@@ -145,14 +150,38 @@ def serve(c):
     GLib.idle_add(lambda: conn is c and connected(None))
 
 
+def listen():
+    if os.path.exists(SOCKET):
+        os.unlink(SOCKET)
+    os.umask(0o077)
+    s = socket.socket(socket.AF_UNIX)
+    s.bind(SOCKET)
+    s.listen()
+    while True:
+        threading.Thread(target=serve, args=(s.accept()[0],), daemon=True).start()
+
+
+def mac():
+    s = socket.socket(socket.AF_UNIX)
+    s.connect(SOCKET)
+
+    def to_mac():
+        while d := s.recv(64):
+            os.write(1, d)
+        os._exit(0)
+    threading.Thread(target=to_mac, daemon=True).start()
+    while d := os.read(0, 4096):
+        s.sendall(d)
+
+
 def main():
     for path, i in (('/', 0), (ADAPTER, 1), (ADAPTER, 2)):
         bus.register_object(path, INFO.interfaces[i], call, None, None)
     bus.signal_subscribe('org.freedesktop.DBus', 'org.freedesktop.DBus', 'NameOwnerChanged', '/org/freedesktop/DBus', None, 0, gone)
     # never in a real BlueZ's place: no replacing, and the unit doesn't start on a machine with Bluetooth
     Gio.bus_own_name_on_connection(bus, 'org.bluez', Gio.BusNameOwnerFlags.DO_NOT_QUEUE, None, lambda *_: (say("can't be org.bluez"), os._exit(1)))
-    threading.Thread(target=sinkauth.serve, args=(int(sys.argv[1]), 'passkey-sink', serve), daemon=True).start()
+    threading.Thread(target=listen, daemon=True).start()
     GLib.MainLoop().run()
 
 
-main()
+mac() if sys.argv[1:] == ['mac'] else main()

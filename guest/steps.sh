@@ -125,15 +125,6 @@ check_viewer() {
 }
 apply_viewer() { sudo -n bash $D/mdk/build.sh; }
 
-# The Mac's camera and microphone as PipeWire devices
-check_media() { [ -x $D/mac-media ] && [ $D/mac-media -nt $D/mac-media.c ]; }
-apply_media() {
-  # shellcheck disable=SC2046
-  sudo -n cc -O2 -Wall $D/mac-media.c -o $D/mac-media.new $(pkg-config --cflags --libs libpipewire-0.3 glib-2.0) -lm
-  sudo -n mv $D/mac-media.new $D/mac-media
-  userbus; for u in mac-camera mac-mic; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
-}
-
 # Trust the Mac user (the Mac is the security boundary): no polkit prompts, and a login keyring with an empty
 # password so Chrome and other apps never ask for a keyring password (the user has no Linux password).
 KR=~/.local/share/keyrings/login.keyring
@@ -288,13 +279,12 @@ apply_files() {
 
 UNITS=~/.config/systemd/user
 # The session, shared by both desktops. $1: the desktop's session unit; the rest: units of the bridges that always
-# listen (they idle until Gnomac connects with the bridge token, see sinkauth.py). Camera and mic are the user's choice.
+# listen (they idle until the engine connects with the bridge token, see sinkauth.py).
 PASSKEY_BUS=/etc/dbus-1/system.d/gnomac-passkey.conf
 passkey_bus() { sed "s/@USER@/$(id -un)/" $D/passkey-bus.conf; }
 same_session() {
   same "$1" $UNITS/gnomac-session.service && shift &&
   for u in "$@"; do same "$u" $UNITS/"${u##*/}" && systemctl --user is-enabled -q "${u##*/}" || return 1; done &&
-  same $D/units/mac-camera.service $UNITS/mac-camera.service && same $D/units/mac-mic.service $UNITS/mac-mic.service &&
   same $D/units/mac-passkey.service $UNITS/mac-passkey.service && passkey_bus | cmp -s - $PASSKEY_BUS &&
   [ -s ~/.config/gnomac/session.env ] &&
   [ "$(loginctl show-user "$(id -un)" -p Linger --value)" = yes ] &&
@@ -303,15 +293,14 @@ same_session() {
 install_session() {
   mkdir -p $UNITS
   install -m 644 "$1" $UNITS/gnomac-session.service; shift
-  install -m 644 "$@" $D/units/mac-camera.service $D/units/mac-mic.service $D/units/mac-passkey.service $UNITS/
+  install -m 644 "$@" $D/units/mac-passkey.service $UNITS/
   passkey_bus | sudo -n tee $PASSKEY_BUS >/dev/null
   sudo -n busctl call org.freedesktop.DBus / org.freedesktop.DBus ReloadConfig
   session_env
   systemctl --user daemon-reload
   systemctl --user enable gnomac-session.service "${@##*/}"
-  systemctl --user restart "${@##*/}"
-  # Camera/mic/passkey bridges the user turned on: restart them so a changed sink (or its auth) takes effect now
-  for u in mac-camera mac-mic mac-passkey; do ! systemctl --user is-active -q $u || systemctl --user restart $u; done
+  [ $# = 0 ] || systemctl --user restart "${@##*/}"
+  ! systemctl --user is-active -q mac-passkey || systemctl --user restart mac-passkey  # the user's choice; if on, a changed one takes effect now
   sudo -n loginctl enable-linger "$(id -un)"
   sudo -n visudo -cqf $D/gnomac.sudoers && sudo -n install -m 440 $D/gnomac.sudoers /etc/sudoers.d/gnomac
 }
@@ -324,8 +313,8 @@ session_env() {
     | grep -v "['\"\\\\]" | sed -E "s/^([^=]+)=(.*)$/\1='\2'/" > ~/.config/gnomac/session.env.tmp &&
     mv ~/.config/gnomac/session.env.tmp ~/.config/gnomac/session.env
 }
-check_session() { same_session $D/units/gnomac-session.service $D/units/mac-keys.service; }
-apply_session() { userbus; install_session $D/units/gnomac-session.service $D/units/mac-keys.service; }
+check_session() { same_session $D/units/gnomac-session.service; }
+apply_session() { userbus; install_session $D/units/gnomac-session.service; }
 
 # ---------- KDE Plasma machines (steps with a kde_ prefix replace desktop, buildtools, viewer, gnome, session) ----------
 check_kdedesktop() { rpm -q $KDE_PKGS >/dev/null; }
@@ -344,6 +333,7 @@ apply_kdehold() {
 
 PLACES=~/.local/share/user-places.xbel
 check_kde() {
+  same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop &&
   sudo -n cmp -s $D/kde/kscreenlockerrc /etc/xdg/kscreenlockerrc && sudo -n cmp -s $D/kde/powerdevilrc /etc/xdg/powerdevilrc && sudo -n cmp -s $D/kde/kwinrc /etc/xdg/kwinrc &&
   [ "$(kreadconfig6 --file kded5rc --group Module-kded_plasma_welcome --key autoload)" = false ] &&
   [ "$(kreadconfig6 --file kwalletrc --group Wallet --key Enabled)" = false ] &&
@@ -351,6 +341,7 @@ check_kde() {
   grep -qF "file://$GNOMAC_SHARED\"" $PLACES 2>/dev/null
 }
 apply_kde() {
+  install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
   # The Mac locks and sleeps itself: no Plasma lock screen (it would ask for a Linux password), no dimming,
   # blanking or suspend. System files with [$i]: nothing in the session turns them back on.
   sudo -n install -m 644 $D/kde/kscreenlockerrc $D/kde/powerdevilrc /etc/xdg/
@@ -382,7 +373,6 @@ PY
 
 KWIN_DROPIN=$UNITS/plasma-kwin_wayland.service.d/gnomac.conf
 STOP_DROPIN=$UNITS/plasma-.service.d/gnomac.conf
-PORTAL_DROPIN=$UNITS/xdg-desktop-portal.service.d/gnomac.conf
 DESK=/etc/systemd/system/desk.service
 QUIT=/usr/local/bin/gnomac-quit
 KDE_UNITS="$D/kde/mac-clip.service $D/kde/gnomac-off.service $D/units/mac-passkey.service"
@@ -463,39 +453,28 @@ apply_oma() {
 }
 
 OMA_DROPIN=$UNITS/omarchy-hyprland.service.d/gnomac.conf
-OMA_BRIDGES="$D/units/mac-keys.service $D/omarchy/mac-clip.service"
 check_omasession() {
-  same_session $D/omarchy/gnomac-session.service $OMA_BRIDGES && same $D/omarchy/hyprland.conf $OMA_DROPIN &&
-  same $D/omarchy/portal.conf $PORTAL_DROPIN && [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
+  same_session $D/omarchy/gnomac-session.service $D/omarchy/mac-clip.service && same $D/omarchy/hyprland.conf $OMA_DROPIN &&
+  [ -L $UNITS/graphical-session.target.wants/xdg-desktop-portal.service ]
 }
 apply_omasession() {
   userbus
   install -D -m 644 $D/omarchy/hyprland.conf $OMA_DROPIN
-  install -D -m 644 $D/omarchy/portal.conf $PORTAL_DROPIN
-  install_session $D/omarchy/gnomac-session.service $OMA_BRIDGES
+  install_session $D/omarchy/gnomac-session.service $D/omarchy/mac-clip.service
   systemctl --user add-wants graphical-session.target xdg-desktop-portal.service
 }
 
 # Optional extras
 # has_<app>: is it still there at all? (Someone may have removed it inside Linux; the app also asks this for its status.)
 has_chrome() { rpm -q google-chrome-stable >/dev/null; }
-check_chrome() { has_chrome && grep -q WebRtcPipeWireCamera ~/.local/share/applications/google-chrome.desktop 2>/dev/null; }
+check_chrome() { has_chrome; }
 apply_chrome() {
   printf '[google-chrome]\nname=google-chrome\nbaseurl=https://dl.google.com/linux/chrome/rpm/stable/aarch64\nenabled=1\ngpgcheck=1\ngpgkey=https://dl.google.com/linux/linux_signing_key.pub\n' |
     sudo -n tee /etc/yum.repos.d/google-chrome.repo >/dev/null
   retry sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
   dnf_install google-chrome-stable
-  # Chrome's PipeWire camera (the Mac camera bridge) needs a flag, spelled exactly so: Chrome ignores a name it doesn't know
-  # (scripts/e2e-verify.sh and the canary look for it in Chrome). User override, packaged file untouched
-  mkdir -p ~/.local/share/applications
-  sed -E 's|^(Exec=/usr/bin/google-chrome-stable)|\1 --enable-features=WebRtcPipeWireCamera|' \
-    /usr/share/applications/google-chrome.desktop > ~/.local/share/applications/google-chrome.desktop
 }
-
-remove_chrome() {
-  ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable
-  rm -f ~/.local/share/applications/google-chrome.desktop
-}
+remove_chrome() { ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable; }
 
 TG=org.telegram.desktop
 has_telegram() { flatpak info --user $TG >/dev/null 2>&1; }
@@ -508,12 +487,12 @@ remove_telegram() { ! has_telegram || flatpak uninstall --user -y --noninteracti
 WA=~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop
 WAICON=~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg
 has_whatsapp() { [ -f $WA ] && has_chrome; }
-check_whatsapp() { has_whatsapp && [ -f $WAICON ] && grep -q WebRtcPipeWireCamera $WA; }
+check_whatsapp() { has_whatsapp && [ -f $WAICON ]; }
 apply_whatsapp() {
   has_chrome || { echo "WhatsApp needs Google Chrome, which is not installed"; return 1; }
   mkdir -p ${WA%/*} ${WAICON%/*}
   printf '%s\n' '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128"><rect x="8" y="8" width="112" height="112" rx="26" fill="#25b75a"/><path d="M64 28a36 36 0 0 0-31 54.500L28 100l18-4.700A36 36 0 1 0 64 28z" fill="#fff"/><path d="M52 47c-3 1-6 5-5 10 2 11 13 22 24 24 5 1 9-2 10-5l-1-4-9-4-4 4c-5-2-9-6-11-11l4-4-4-9z" fill="#25b75a"/></svg>' > $WAICON
-  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --enable-features=WebRtcPipeWireCamera --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
+  printf '[Desktop Entry]\nType=Application\nName=WhatsApp\nComment=WhatsApp Web in Google Chrome\nExec=/usr/bin/google-chrome-stable --app=https://web.whatsapp.com/\nIcon=gnomac-whatsapp\nTerminal=false\nCategories=Network;InstantMessaging;\nStartupWMClass=chrome-web.whatsapp.com__-Default\n' > $WA
 }
 remove_whatsapp() { rm -f $WA $WAICON; }
 

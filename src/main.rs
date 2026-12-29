@@ -32,7 +32,6 @@ With no arguments it opens the app (window + menu-bar item). Commands, for scrip
                             Linux shuts down for them, and comes back after a snapshot
   delete                    delete the machine and all its files
   set passkey on|off        sign in to websites in Linux Chrome with a passkey on your phone
-  set camera|mic on|off      Mac camera/microphone into Linux; remembered, resumed when the desktop opens
   set immersive|keyboard|dark|large-text|clipboard|launch-on-open|update-check on|off
 GNOMAC_DESKTOP and GNOMAC_MACHINE choose another desktop or machine for one command; neither is saved.";
 
@@ -137,14 +136,7 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["snapshots"] => vm()?.snapshots(cfg.machine())?.iter().for_each(|s| println!("{}\t{}", s.name, s.created)),
         ["restore", name] => println!("restored; the disk as it was is snapshot {}", app::restore(&vm()?, cfg.machine(), name)?),
         ["delete"] => app::delete(&vm()?, cfg.machine())?,
-        [kind @ ("camera" | "mic"), onoff @ ("on" | "off")] | ["set", kind @ ("camera" | "mic" | "passkey"), onoff @ ("on" | "off")] => {
-            let k = match *kind {
-                "camera" => bridge::Kind::Camera,
-                "mic" => bridge::Kind::Mic,
-                _ => bridge::Kind::Passkey,
-            };
-            app::set_bridge(&vm()?, &cfg, k, *onoff == "on")?
-        }
+        ["set", "passkey", onoff @ ("on" | "off")] => app::set_passkey(&vm()?, &cfg, *onoff == "on")?,
         ["set", key, onoff @ ("on" | "off")] => {
             let p = app::PREFS.iter().find(|p| p.cli == *key).ok_or(USAGE)?;
             let c = Config::update(|c| *(p.field)(c) = *onoff == "on")?;
@@ -181,7 +173,6 @@ fn print_status(cfg: &Config) {
     if s.viewer_stale() {
         println!("viewer: built for an older mutter: run `gnomac setup` to rebuild it");
     }
-    println!("camera bridge: {}\nmic bridge: {} (setting; the Gnomac app does the capture)", cfg.camera, cfg.mic);
     s.snapshots.iter().flatten().for_each(|x| println!("snapshot: {} ({})", x.name, x.created));
     if let Some(e) = s.error {
         println!("error: {e}");

@@ -35,7 +35,6 @@ if [ ! -f /etc/vulkan/implicit_layer.d/orb_uint8_layer.json ] && [ ! -f ~/.local
 fi
 # Software GL is set on gnome-shell only; the gnomac@gnomac extension unsets it once the Shell's GL is up.
 SW=; [ "${SHELL_GPU:-1}" = 1 ] || SW=LIBGL_ALWAYS_SOFTWARE=1
-python3 "$(dirname "$SELF")/chrome-camera.py"
 exec dbus-run-session -- bash -c '
   # until it answers, 3 s at most (by asking: a killed one leaves its socket file behind)
   up() { local end=$((SECONDS + 3)); until timeout 1 "$@" >/dev/null 2>&1 || [ $SECONDS -ge $end ]; do sleep .02; done; }

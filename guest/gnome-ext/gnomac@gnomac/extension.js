@@ -3,8 +3,8 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as QuickSettings from 'resource:///org/gnome/shell/ui/quickSettings.js';
 import {Extension} from 'resource:///org/gnome/shell/extensions/extension.js';
 
-// OrbStack's `mac` command opens the URL on the Mac: Gnomac comes to the front on its settings.
-const openSettings = () => GLib.spawn_async(null, ['/opt/orbstack-guest/bin/mac', 'open', 'gnomac://settings'], null, 0, null);
+// Gnomac comes to the front on its settings.
+const openSettings = () => GLib.spawn_async(null, ['/usr/bin/python3', '/opt/gnomac/open.py', 'settings'], null, 0, null);
 
 export default class Gnomac extends Extension {
     enable() {

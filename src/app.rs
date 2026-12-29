@@ -1,5 +1,5 @@
 //! What the GUI and the CLI both do: settings, status, and the machine/window operations.
-use crate::bridge::{self, Kind};
+use crate::bridge;
 use crate::provision::{Desktop, Recorded};
 use crate::vm::{self, Machine, Snapshot, Vm};
 use crate::{first, provision};
@@ -26,9 +26,6 @@ pub struct Config {
     pub large_text: bool,
     /// Launch the desktop when the app opens
     pub launch_on_open: bool,
-    /// Bridges the user turned on: resumed whenever the desktop opens (after a logout, reboot or machine stop)
-    pub camera: bool,
-    pub mic: bool,
     /// Phone passkeys: Linux Chrome hears the passkey advertisements the Mac hears
     pub passkey: bool,
     /// Text and images copied on the Mac paste in Linux and back
@@ -51,8 +48,6 @@ impl Default for Config {
             dark: false,
             large_text: false,
             launch_on_open: false,
-            camera: false,
-            mic: false,
             passkey: false,
             clipboard: true,
             update_check: true,
@@ -80,8 +75,6 @@ pub const PREFS: &[Pref] = &[
     pref("dark", "dark", true, |c| &mut c.dark),
     pref("large_text", "large-text", true, |c| &mut c.large_text),
     pref("launch_on_open", "launch-on-open", false, |c| &mut c.launch_on_open),
-    pref("camera", "camera", false, |c| &mut c.camera),
-    pref("mic", "mic", false, |c| &mut c.mic),
     pref("passkey", "passkey", false, |c| &mut c.passkey),
     pref("clipboard", "clipboard", false, |c| &mut c.clipboard),
     pref("update_check", "update-check", false, |c| &mut c.update_check),
@@ -478,46 +471,26 @@ pub fn set_extras(
     .map(|_| Default::default())
 }
 
-/// Turn a bridge on or off and remember it. The app's poller starts/stops the capture (`reconcile_bridges`).
+/// Turn phone passkeys on or off and remember it. The app's poller connects (`reconcile_passkeys`).
 /// A stopped machine is left stopped: the setting is saved and its unit follows at the next open_window.
-pub fn set_bridge(o: &Vm, cfg: &Config, kind: Kind, on: bool) -> Result<(), String> {
+pub fn set_passkey(o: &Vm, cfg: &Config, on: bool) -> Result<(), String> {
     if o.running(cfg.machine())? {
-        bridge::guest(o, cfg.machine(), kind, on)?;
-        if kind == Kind::Camera && on && !cfg.camera {
-            bridge::ask_again(o, cfg.machine());
-        }
+        bridge::guest(o, cfg.machine(), on)?;
     }
-    Config::update(|c| {
-        *match kind {
-            Kind::Camera => &mut c.camera,
-            Kind::Mic => &mut c.mic,
-            Kind::Passkey => &mut c.passkey,
-        } = on
-    })
-    .map(drop)
+    Config::update(|c| c.passkey = on).map(drop)
 }
 
-/// Capture exactly the bridges the saved setting has on, into the current machine, while it runs. Called by the app's
-/// poller. `busy`: an action runs (it may be stopping the machine): nothing new is started.
-pub fn reconcile_bridges(cfg: &Config, machine_running: bool, busy: bool) {
-    for (k, on) in [(Kind::Camera, cfg.camera), (Kind::Mic, cfg.mic), (Kind::Passkey, cfg.passkey)] {
-        let want = on && machine_running;
-        let current = bridge::capturing(k);
-        if current.as_deref().is_some_and(|m| !want || m != cfg.machine() || bridge::state(k) == bridge::State::Refused) {
-            bridge::pause(k);
-        }
-        if want && !busy && bridge::capturing(k).is_none() {
-            bridge::capture(cfg.machine(), k);
-        }
+/// Passkeys as the saved setting says, for the current machine, while it runs. Called by the app's poller.
+/// `busy`: an action runs (it may be stopping the machine): nothing new is started.
+pub fn reconcile_passkeys(cfg: &Config, machine_running: bool, busy: bool) {
+    let want = cfg.passkey && machine_running;
+    if !want || !busy {
+        bridge::connect(want.then(|| cfg.machine()));
     }
-}
-
-fn pause_bridges() {
-    Kind::ALL.into_iter().for_each(bridge::pause); // no capture retrying against a stopped host
 }
 
 pub fn stop_machine(o: &Vm, machine: &str) -> Result<(), String> {
-    pause_bridges();
+    bridge::connect(None);
     o.stop(machine).inspect_err(|_| {
         show_window(o, machine); // with the question
     })
@@ -529,16 +502,13 @@ pub fn open_window(o: &Vm, cfg: &Config) -> Result<(), String> {
     show_soon(o, machine);
     boot(o, cfg)?;
     provision::refuse_other_desktop(o, machine, cfg.desktop)?;
-    // an older Gnomac's machine, its upgrade put off, may not have them all: it opens all the same
-    let unit = |on: bool, k: Kind| format!("systemctl --user {} --now {} || true\n", if on { "enable" } else { "disable" }, k.unit());
-    // The preferences changed since they were last applied (the machine was off, or the other desktop selected) and the bridges.
+    // The preferences changed since they were last applied (the machine was off, or the other desktop selected) and passkeys: an
+    // older Gnomac's machine, its upgrade put off, may not have those, and opens all the same.
     // The desktop runs already, unless someone stopped it
     let script = format!(
-        "userbus\n(set +e; trap - ERR\n{}\n)\n{}{}{}sudo -n systemctl start {DESKTOP_UNIT}",
+        "userbus\n(set +e; trap - ERR\n{}\n)\nsystemctl --user {} --now mac-passkey || true\nsudo -n systemctl start {DESKTOP_UNIT}",
         prefs_script(cfg, ""),
-        unit(cfg.camera, Kind::Camera),
-        unit(cfg.mic, Kind::Mic),
-        unit(cfg.passkey, Kind::Passkey)
+        if cfg.passkey { "enable" } else { "disable" }
     );
     o.script_within(machine, &provision::step_script(&script, &shared_dir().to_string_lossy()), Some(vm::SLOW), &mut |_| {}).map(drop)
 }
@@ -634,13 +604,11 @@ pub fn toggle_fullscreen(o: &Vm, cfg: &Config) -> Result<(), String> {
 /// Put a snapshot back; Linux is off afterwards. Returns the name of the snapshot that keeps what was replaced.
 pub fn restore(o: &Vm, machine: &str, snapshot: &str) -> Result<String, String> {
     stop_machine(o, machine)?;
-    bridge::forget_token(machine); // the snapshot may hold an older one
     o.restore(machine, snapshot)
 }
 
 pub fn delete(o: &Vm, machine: &str) -> Result<(), String> {
     stop_machine(o, machine)?;
-    bridge::forget_token(machine); // a new machine with this name makes its own
     o.delete(machine)?;
     let _ = std::fs::remove_file(lock_file(machine));
     Ok(())
@@ -745,7 +713,7 @@ mod tests {
 
     #[test]
     fn config_roundtrip() {
-        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\nmic=1\n");
+        let c = Config::parse("machine=desk-2\nextras=chrome, bogus ,t3code\nimmersive=1\nkeyboard_match=0\npasskey=1\n");
         assert_eq!(
             c,
             Config {
@@ -753,7 +721,7 @@ mod tests {
                 extras: vec!["chrome".into(), "t3code".into()],
                 immersive: true,
                 keyboard_match: false,
-                mic: true,
+                passkey: true,
                 ..Config::default()
             }
         );
@@ -934,16 +902,16 @@ mod tests {
         // no folder yet
         assert!(Config::update_file(&path, &none, |c| c.dark = true).unwrap().dark);
         // which ones were switched is remembered, also when it is switched back
-        let c = Config::update_file(&path, &none, |c| (c.dark, c.mic) = (false, true)).unwrap();
+        let c = Config::update_file(&path, &none, |c| (c.dark, c.passkey) = (false, true)).unwrap();
         assert_eq!((c.switched.as_slice(), &Config::read(&path)), (["dark"].as_slice(), &c));
         std::fs::write(&path, "machine=desk\ndark=1\n").unwrap();
-        let c = Config::update_file(&path, &none, |c| c.mic = true).unwrap();
-        assert_eq!((c.machine(), c.dark, c.mic), ("desk", true, true));
+        let c = Config::update_file(&path, &none, |c| c.passkey = true).unwrap();
+        assert_eq!((c.machine(), c.dark, c.passkey), ("desk", true, true));
         assert_eq!(Config::read(&path), c);
         // an override is in force, not saved
         let env = Overrides { machine: Some("x".into()), desktop: None };
-        assert_eq!(Config::update_file(&path, &env, |c| c.camera = true).unwrap().machine(), "x");
-        assert_eq!(Config::read(&path), Config { camera: true, ..c });
+        assert_eq!(Config::update_file(&path, &env, |c| c.immersive = true).unwrap().machine(), "x");
+        assert_eq!(Config::read(&path), Config { immersive: true, ..c });
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left");
         // it can't be written: an error, and the old file stays
         assert!(Config::update_file(&path.join("x"), &none, |_| {}).is_err());

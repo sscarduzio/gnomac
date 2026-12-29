@@ -1,9 +1,8 @@
-# Shared by the Mac bridges' guest services (key-sink, clip-sink, passkey-sink; the camera's and microphone's is mac-media.c). Their ports are reachable from
-# every OrbStack machine and container, so a client must first send the token from ~/.config/gnomac/bridge.token (0600,
-# created once; Gnomac reads it through `orbctl run`), as one line within 5 s. The service's handler answers
+# For the clipboard's service (clip-sink.py): any program in Linux can reach its port, so a client must first send the token from
+# ~/.config/gnomac/bridge.token (0600, created once; the engine reads it through ssh), as one line within 5 s. The service's handler answers
 # "ok\n" (ack()) once it can take input: clients count as connected only after that. A newly authenticated
 # client replaces the current one (a stale connection from a Mac app that went to sleep must not hold the slot).
-# Wrong tokens are dropped without an answer. Also here: what several sinks ask about the desktop.
+# Wrong tokens are dropped without an answer. Also here: what it asks about the desktop.
 import fcntl, os, re, secrets, socket, subprocess, threading
 
 TOKEN_PATH = os.path.expanduser('~/.config/gnomac/bridge.token')
@@ -44,17 +43,6 @@ def pid_of(name):
     """The user's process with this exact name, or None."""
     out = subprocess.run(['pgrep', '-xu', str(os.getuid()), name], capture_output=True, text=True).stdout.split()
     return int(out[0]) if out else None
-
-
-def desktop_bus():
-    """The open desktop's session bus: gnome-shell --devkit runs on one of its own, the others on the user's."""
-    from gi.repository import Gio
-    address = f'unix:path=/run/user/{os.getuid()}/bus'
-    if desktop() == 'gnome':
-        with open(f'/proc/{pid_of("gnome-shell")}/environ', errors='replace') as f:
-            address = re.search(r'DBUS_SESSION_BUS_ADDRESS=([^\0]+)', f.read()).group(1)
-    return Gio.DBusConnection.new_for_address_sync(
-        address, Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION, None, None)
 
 
 def wayland_env():
@@ -104,7 +92,7 @@ def serve(port, name, handle):
                     cur[0] = None
             c.close()
 
-    srv = socket.create_server(('0.0.0.0', port), reuse_port=True)
+    srv = socket.create_server(('127.0.0.1', port), reuse_port=True)
     while True:
         c, _ = srv.accept()
         threading.Thread(target=client, args=(c,), daemon=True).start()

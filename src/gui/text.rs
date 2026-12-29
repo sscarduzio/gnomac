@@ -1,7 +1,7 @@
 //! What the window says: plain functions of the status and settings.
 use super::actions::upper;
 use super::*;
-use crate::bridge::{LAN_DENIED, State};
+use crate::bridge::State;
 use crate::provision::Desktop;
 
 /// The first line of an error, short enough for a label.
@@ -165,36 +165,22 @@ pub fn version_text(update: Option<&str>, checking: bool) -> String {
     }
 }
 
-/// The camera's, microphone's or passkeys' row: what it is, or what is wrong with it.
-pub fn bridge_text(kind: Kind, on: bool, state: State) -> String {
-    if kind == Kind::Passkey {
-        return match state {
-            _ if !on => "Sign in to websites in Linux Chrome with a passkey on your phone: scan Chrome's QR code. Uses the Mac's Bluetooth.",
-            State::Off => "On: starts with the desktop.",
-            State::Connecting => "On: waiting for the machine. If macOS asks whether Gnomac may use Bluetooth, allow it.",
-            State::Ready => "On. The Mac listens for your phone only while Chrome shows a passkey QR code.",
-            State::InUse => "Listening for your phone.",
-            State::Denied => "macOS doesn't let Gnomac use Bluetooth. Allow it in System Settings → Privacy & Security → Bluetooth.",
-            State::NoDevice => "The Mac's Bluetooth is off: turn it on to use a phone.",
-            State::Refused => "The machine's helper refuses the connection: use Repair in Machine.",
-            State::NoLan => LAN_DENIED,
-        }
-        .into();
-    }
-    let (name, pane) = if kind == Kind::Camera { ("camera", "Camera") } else { ("microphone", "Microphone") };
+/// The engine's: on only while a program in Linux uses them.
+pub const MEDIA: [&str; 2] = [
+    "Programs in Linux find \"Mac Camera\". It is on only while one of them films. macOS asks once; to say no later: System Settings → Privacy & Security → Camera.",
+    "On only while a program in Linux records. macOS asks once; to say no later: System Settings → Privacy & Security → Microphone.",
+];
+
+/// The passkeys' row: what it is, or what is wrong with it.
+pub fn passkey_text(on: bool, state: State) -> &'static str {
     match state {
-        _ if !on && kind == Kind::Camera => "Appears in Linux as \"Mac Camera\" while on. macOS asks once for permission.".into(),
-        _ if !on => "Appears in Linux as \"Mac Microphone\" while on. macOS asks once for permission.".into(),
-        State::Off => "On: connects when the machine runs.".into(),
-        State::Connecting => "On: connecting to the machine…".into(),
-        State::Ready => format!("On. The Mac's {name} runs only while a Linux app uses it."),
-        State::InUse => "In use by a Linux app.".into(),
-        State::Denied => {
-            format!("macOS doesn't let Gnomac use the {name}. Allow it in System Settings → Privacy & Security → {pane}, then turn this off and on.")
-        }
-        State::NoDevice => format!("No {name} found on this Mac. Connect one, then turn this off and on."),
-        State::Refused => "The machine's helper refuses the connection: use Repair in Machine.".into(),
-        State::NoLan => LAN_DENIED.into(),
+        _ if !on => "Sign in to websites in Linux Chrome with a passkey on your phone: scan Chrome's QR code. Uses the Mac's Bluetooth.",
+        State::Off => "On: starts with the desktop.",
+        State::Connecting => "On: waiting for Linux. If macOS asks whether Gnomac may use Bluetooth, allow it.",
+        State::Ready => "On. The Mac listens for your phone only while Chrome shows a passkey QR code.",
+        State::InUse => "Listening for your phone.",
+        State::Denied => "macOS doesn't let Gnomac use Bluetooth. Allow it in System Settings → Privacy & Security → Bluetooth.",
+        State::NoBluetooth => "The Mac's Bluetooth is off: turn it on to use a phone.",
     }
 }
 
@@ -252,12 +238,6 @@ mod tests {
         let locked = Status { locked: true, ..with("running", None) };
         assert!(look(&locked).0.starts_with("Another Gnomac"));
         assert_eq!(look(&Status { vm: Some(Err("no engine".into())), ..Default::default() }), ("No engine".into(), "Launch"));
-        assert!(bridge_text(Kind::Camera, true, State::Denied).contains("Privacy & Security → Camera"));
-        assert!(bridge_text(Kind::Passkey, true, State::NoDevice).contains("Bluetooth is off"));
-        assert!(!bridge_text(Kind::Mic, false, State::Denied).contains("macOS doesn't"));
-        // kept off the local network: every row names the setting, none sends to Repair
-        for t in [bridge_text(Kind::Camera, true, State::NoLan), bridge_text(Kind::Passkey, true, State::NoLan)] {
-            assert!(t.contains("Privacy & Security → Local Network") && !t.contains("Repair"), "{t}");
-        }
+        assert!(passkey_text(true, State::NoBluetooth).contains("Bluetooth is off") && !passkey_text(false, State::Denied).contains("doesn't"));
     }
 }

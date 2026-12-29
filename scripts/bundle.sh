@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build dist/Gnomac.app: Gnomac itself (every file for Linux and the Swift camera/mic capture are compiled into it) and the
+# Build dist/Gnomac.app: Gnomac itself (every file for Linux and the Bluetooth part in Swift are compiled into it) and the
 # engine that runs Linux (scripts/engine.sh; ENGINE=<folder or file> takes it from this Mac). It needs nothing else installed.
 #   scripts/bundle.sh          the app, signed ad-hoc: macOS asks again for camera and microphone after every build
 #   SIGN=<identity>            signed with that identity instead; GNOMAC_REQUIRE_CERT=1 is the Gnomac certificate (releases)
@@ -40,11 +40,11 @@ P
 plist "$ID.app" "$NAME" "$NAME" '<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
 <key>CFBundleIconFile</key><string>AppIcon</string>
 <key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>Gnomac</string><key>CFBundleURLSchemes</key><array><string>gnomac</string></array></dict></array>
-<key>NSCameraUsageDescription</key><string>Streams the Mac camera into Linux.</string>
-<key>NSMicrophoneUsageDescription</key><string>Streams the Mac microphone into Linux.</string>
+<key>NSCameraUsageDescription</key><string>Programs in Linux can then see you, for example in a video call. The camera is on only while one of them uses it.</string>
+<key>NSMicrophoneUsageDescription</key><string>Programs in Linux can then hear you, for example in a video call. The microphone is on only while one of them records.</string>
 <key>NSLocalNetworkUsageDescription</key><string>Lets programs in Linux reach other devices on your network. Gnomac itself needs none of them.</string>
 <key>NSBluetoothAlwaysUsageDescription</key><string>Hears your phone when you sign in to a website in Linux Chrome with a passkey on it.</string>' > "$C/Info.plist"
-# Without the usage strings macOS kills the app (SIGABRT) on its first camera/mic access.
+# Without the usage strings macOS kills the app (SIGABRT) on its first use of camera, microphone or Bluetooth.
 # The Gnomac certificate: macOS ties the camera, microphone and data permissions to it, so they survive updates and no other app can
 # claim them. Its key is in a keychain (login keychain here, a temporary one in CI from the GNOMAC_SIGN_P12 secret).
 CERT=40a76beb10ef20e653551805455b9077487441f2  # SHA-1 of "Gnomac Self-Signed" (public; the key is the secret)

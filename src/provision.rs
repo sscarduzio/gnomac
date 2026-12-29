@@ -25,16 +25,13 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "prefs.sh",
     "gnome-session.sh",
     "flatpak-venus.sh",
-    "mac-media.c",
     "handover.h",
-    "chrome-camera.py",
+    "open.py",
     "passkey-sink.py",
     "passkey-bus.conf",
-    "key-sink.py",
     "session-manager.py",
     "sinkauth.py",
     "clip-sink.py",
-    "portal-name.py",
     "gnomac-settings.desktop",
     "49-gnomac.rules",
     "net.sh",
@@ -58,12 +55,9 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "gnome-ext/gnomac@gnomac/extension.js",
     "gnome-ext/gnomac@gnomac/metadata.json",
     "units/gnomac-session.service",
-    "units/mac-camera.service",
-    "units/mac-mic.service",
     "units/mac-passkey.service",
     "units/cache-back.service",
     "units/cache-back.timer",
-    "units/mac-keys.service",
     "gnomac.sudoers",
     "openai.asc",
     "dconf/00-gnomac",
@@ -90,12 +84,9 @@ pub const ASSETS: &[(&str, &str)] = assets![
     "omarchy/session.sh",
     "omarchy/prefs.sh",
     "omarchy/window.c",
-    "omarchy/keys.c",
-    "omarchy/virtual-keyboard.xml",
     "omarchy/build.sh",
     "omarchy/gnomac-session.service",
     "omarchy/hyprland.conf",
-    "omarchy/portal.conf",
     "omarchy/mac-clip.service",
 ];
 
@@ -228,18 +219,20 @@ pub const STEPS: &[Step] = &[
     fedora("camera", "Connecting the Mac's camera", &["camera.py", "camera.service"]),
     gnome("viewer", "Building the patched GNOME window viewer", &["mdk/"]),
     kde("kdehold", "Building the picture timing for KDE", &["kde/hold.cpp"]),
-    omarchy(
-        "omawindow",
-        "Building the window and key helpers (Retina, Cmd as Super)",
-        &["omarchy/window.c", "handover.h", "omarchy/keys.c", "omarchy/virtual-keyboard.xml", "omarchy/build.sh"],
-    ),
-    Step { desktops: &[Desktop::Gnome, Desktop::Omarchy], ..step("media", "Building the camera and microphone helper", &["mac-media.c"]) },
+    omarchy("omawindow", "Building the window helper (Retina)", &["omarchy/window.c", "handover.h", "omarchy/build.sh"]),
     step("trust", "Trusting the Mac user: no Linux password prompts", &["49-gnomac.rules"]),
     fedora("spare", "Removing what nobody uses from Fedora's image", &[]),
     fedora("flatpak", "Setting up Flathub: GPU drivers, your Mac's languages", &["flatpak-venus.sh"]),
-    Step { version: 5, ..gnome("gnome", "GNOME settings: Option key, extension, never locks or sleeps", &["gnome-ext/", "dconf/", "gnomac-settings.desktop"]) },
-    kde("kde", "Plasma settings: the Mac's folder, never locks or sleeps", &["kde/kscreenlockerrc", "kde/kwinrc", "kde/powerdevilrc"]),
-    omarchy("oma", "Omarchy settings: never locks", &["gnomac-settings.desktop"]),
+    Step {
+        version: 5,
+        ..gnome("gnome", "GNOME settings: Option key, extension, never locks or sleeps", &["gnome-ext/", "dconf/", "gnomac-settings.desktop", "open.py"])
+    },
+    kde(
+        "kde",
+        "Plasma settings: the Mac's folder, never locks or sleeps",
+        &["kde/kscreenlockerrc", "kde/kwinrc", "kde/powerdevilrc", "gnomac-settings.desktop", "open.py"],
+    ),
+    omarchy("oma", "Omarchy settings: never locks", &["gnomac-settings.desktop", "open.py"]),
     gnome("gnomewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/gnome-"]),
     kde("kdewall", "Gnomac's wallpaper, unless you chose one", &["wallpaper/gnomac-", "wallpaper/kde-"]),
     step("audio", "Audio: volume at 100%, no gaps", &["50-gnomac-volume.conf", "51-gnomac-sound.conf"]),
@@ -260,14 +253,13 @@ pub const STEPS: &[Step] = &[
     gnome(
         "session",
         "Installing the GNOME autostart unit",
-        &["units/", "gnomac.sudoers", "key-sink.py", "chrome-camera.py", "passkey-", "sinkauth.py", "session-manager.py", "gnome-session.sh"],
+        &["units/gnomac-session.service", "units/mac-passkey.service", "gnomac.sudoers", "passkey-", "session-manager.py", "gnome-session.sh"],
     ),
     kde(
         "kdesession",
         "Installing the KDE Plasma session",
         &[
             "units/mac-passkey.service",
-            "chrome-camera.py",
             "passkey-",
             "sinkauth.py",
             "clip-sink.py",
@@ -283,25 +275,21 @@ pub const STEPS: &[Step] = &[
         "omasession",
         "Installing the Omarchy autostart unit",
         &[
-            "units/mac-",
+            "units/mac-passkey.service",
             "gnomac.sudoers",
-            "key-sink.py",
-            "chrome-camera.py",
             "passkey-",
             "sinkauth.py",
             "clip-sink.py",
             "omarchy/session.sh",
             "omarchy/gnomac-session.service",
             "omarchy/hyprland.conf",
-            "omarchy/portal.conf",
             "omarchy/mac-clip.service",
-            "portal-name.py",
         ],
     ),
 ];
 
 /// Steps an open desktop doesn't notice, as it doesn't an extra; after any other one it must be reopened to use what changed.
-const QUIET: &[&str] = &["buildtools", "assets", "fonts", "trust", "spare", "flatpak", "files", "media"];
+const QUIET: &[&str] = &["buildtools", "assets", "fonts", "trust", "spare", "flatpak", "files"];
 
 /// The apps Gnomac installs on request, a needed one before what needs it: (step, name).
 pub const EXTRAS: &[(&str, &str)] = &[
@@ -933,7 +921,7 @@ mod tests {
         assert!(!gn.contains(&"kde") && !gn.contains(&"kdesession"));
         // Omarchy is not on Fedora: nothing of that, and no extras even when chosen for another desktop
         let oma: Vec<_> = selected(Desktop::Omarchy, &["chrome".into(), "claude".into()]).iter().map(|s| s.id).collect();
-        assert_eq!(oma, ["assets", "omadesktop", "omawindow", "media", "trust", "oma", "audio", "files", "omasession"]);
+        assert_eq!(oma, ["assets", "omadesktop", "omawindow", "trust", "oma", "audio", "files", "omasession"]);
         assert!(oma.iter().all(|id| *id == "assets" || !step_code(id).unwrap().lines().any(|l| l.contains("dnf") || l.contains("rpm "))));
     }
 
@@ -1071,10 +1059,10 @@ mod tests {
         assert!(step_version(get("gnome"), Desktop::Gnome).starts_with("5."));
         // a KDE-only file changes nothing for GNOME machines
         let paths = |d| assets_for(d).map(|a| a.0).collect::<Vec<_>>();
-        assert!(!paths(Desktop::Gnome).iter().any(|p| p.starts_with("kde/") || p.starts_with("omarchy/") || ["clip-sink.py", "portal-name.py"].contains(p)));
+        assert!(!paths(Desktop::Gnome).iter().any(|p| p.starts_with("kde/") || p.starts_with("omarchy/") || *p == "clip-sink.py"));
         assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("omarchy/")) && !paths(Desktop::Omarchy).iter().any(|p| p.starts_with("kde/")));
         assert!(!paths(Desktop::Kde).iter().any(|p| p.starts_with("mdk/") || p.starts_with("gnome-ext/") || *p == "units/gnomac-session.service"));
-        assert!(paths(Desktop::Kde).contains(&"clip-sink.py") && !paths(Desktop::Kde).contains(&"units/mac-keys.service"));
+        assert!(paths(Desktop::Kde).contains(&"clip-sink.py"));
         assert_ne!(step_version(get("assets"), Desktop::Gnome), step_version(get("assets"), Desktop::Kde));
         assert!(QUIET.iter().all(|q| STEPS.iter().any(|s| s.id == *q)));
         // pinned FNV-1a test vector, so a hash change is deliberate
@@ -1105,7 +1093,9 @@ mod tests {
         let s = assets_script(Desktop::Gnome);
         assert_eq!(s.matches(&format!("<<'{EOF_MARK}'")).count(), assets_for(Desktop::Gnome).count());
         assert!(
-            s.starts_with("set -euo pipefail\nD=/opt/gnomac\n") && s.contains("chmod 755 $D/mdk/build.sh") && s.contains("chmod 644 $D/units/mac-mic.service")
+            s.starts_with("set -euo pipefail\nD=/opt/gnomac\n")
+                && s.contains("chmod 755 $D/mdk/build.sh")
+                && s.contains("chmod 644 $D/units/mac-passkey.service")
         );
     }
 
