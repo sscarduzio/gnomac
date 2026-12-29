@@ -42,7 +42,7 @@ sudo mkdir -p /etc/systemd/user.conf.d; printf '[Manager]\nDefaultTimeoutStopSec
 # plasmashell sometimes locks itself up while it closes (KGuiAddons' clipboard), its layout long saved: then it is ended without a core dump
 sudo mkdir -p /etc/systemd/user/plasma-.service.d; printf '[Service]\nTimeoutStopSec=2\nTimeoutStopFailureMode=kill\n' | sudo tee /etc/systemd/user/plasma-.service.d/gnomac.conf >/dev/null
 # the Mac window has a splash of its own
-printf '[KSplash]\nEngine=none\nTheme=None\n' > ~/.config/ksplashrc
+mkdir -p ~/.config; printf '[KSplash]\nEngine=none\nTheme=None\n' > ~/.config/ksplashrc
 # Linux keeps file cache until it runs short, so the Mac would never see that memory again. Once a minute, when idle (load under 1) and above 1 GB, the 256 MB unused for longest go
 sudo tee /etc/systemd/system/cache-back.service >/dev/null <<'X'
 [Service]
