@@ -10,7 +10,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
   new versions are for all, under General.
 - **Gnomac's window stays where it is when Linux opens,** and Gnomac stays in the Dock while it is open. A gear in the title bar of Linux's window brings it back,
   as does "Gnomac Settings" in Linux; in Omarchy that is also in its menu, under Setup.
-- **VoiceOver and Voice Control** can press everything in the window, also the pages at the side and the machines in the list, and switches say their names. Hide (⌘H) and Minimize (⌘M) work.
+- **VoiceOver and Voice Control** can press everything in the window, also the pages at the side and the machines in the list, and switches say their names. Hide (⌘H), Minimize (⌘M), and copying and pasting in its text fields work.
 - **Two at once:** machines can run side by side. If your Mac may be short of memory for it, Gnomac asks first.
 - **In Terminal:** `gnomac machines`, `gnomac --machine NAME ...` and `gnomac rename NAME`. `gnomac setup` on a Mac without a machine now sets up KDE Plasma, as the window
   suggests, not GNOME: `--desktop gnome` for that. Commands are about the machine used last. The `machine=` lines in the old settings file are no longer read once a machine was used.

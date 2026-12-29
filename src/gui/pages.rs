@@ -858,7 +858,7 @@ pub(super) fn menu_item(mtm: MainThreadMarker, title: &str, action: objc2::runti
     unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(action), &ns(key)) }
 }
 
-/// The menus: the app's own, and Window. The keys work only through them.
+/// The menus: the app's own, Edit and Window. The keys work only through them.
 fn main_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu> {
     let back = menu_item(mtm, "Machines", sel!(rowAct:), "[");
     unsafe { back.setTarget(Some(target)) };
@@ -875,9 +875,18 @@ fn main_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu> {
         line(),
         menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"),
     ];
+    let edit = [
+        menu_item(mtm, "Undo", sel!(undo:), "z"),
+        menu_item(mtm, "Redo", sel!(redo:), "Z"), // a capital: with ⇧
+        line(),
+        menu_item(mtm, "Cut", sel!(cut:), "x"),
+        menu_item(mtm, "Copy", sel!(copy:), "c"),
+        menu_item(mtm, "Paste", sel!(paste:), "v"),
+        menu_item(mtm, "Select All", sel!(selectAll:), "a"),
+    ];
     let window = [menu_item(mtm, "Minimize", sel!(performMiniaturize:), "m"), menu_item(mtm, "Close Window", sel!(performClose:), "w")];
     let main = NSMenu::new(mtm);
-    for (title, items) in [("Gnomac", &app[..]), ("Window", &window[..])] {
+    for (title, items) in [("Gnomac", &app[..]), ("Edit", &edit[..]), ("Window", &window[..])] {
         let (item, menu) = (NSMenuItem::new(mtm), NSMenu::initWithTitle(mtm.alloc(), &ns(title)));
         items.iter().for_each(|i| menu.addItem(i));
         item.setSubmenu(Some(&menu));
