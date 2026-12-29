@@ -27,3 +27,18 @@ sudo systemctl daemon-reload; sudo gpasswd -a t video >/dev/null; rpm -q kwin pl
 sudo mkdir -p /etc/systemd/user.conf.d; printf '[Manager]\nDefaultTimeoutStopSec=3s\n' | sudo tee /etc/systemd/user.conf.d/gnomac.conf >/dev/null
 # the Mac window has a splash of its own
 printf '[KSplash]\nEngine=none\nTheme=None\n' > ~/.config/ksplashrc
+# Linux keeps file cache until it runs short, so the Mac would never see that memory again. Once a minute, when idle (load under 1) and above 1 GB, the 256 MB unused for longest go
+sudo tee /etc/systemd/system/cache-back.service >/dev/null <<'X'
+[Service]
+Type=oneshot
+ExecStart=/bin/sh -c 'read l x </proc/loadavg; [ $${l%%.*} = 0 ] || exit 0; while read k v u; do [ $$k = Cached: ] && [ $$v -gt 1000000 ] && echo 256M swappiness=0 >/sys/fs/cgroup/memory.reclaim; done </proc/meminfo; true'
+X
+sudo tee /etc/systemd/system/cache-back.timer >/dev/null <<'X'
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=1min
+AccuracySec=10s
+[Install]
+WantedBy=timers.target
+X
+sudo systemctl daemon-reload; sudo systemctl enable -q --now cache-back.timer

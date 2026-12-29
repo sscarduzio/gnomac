@@ -16,7 +16,8 @@
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
 
-static _Atomic int W, H, Hz = 60; static _Atomic bool told; // the app says what is going on
+static _Atomic int W, H, Hz = 60, Dpi = 192; // 96 for each step of the Mac's own scale: desktops then choose exactly 2 on Retina, 1 elsewhere
+static _Atomic bool told; // the app says what is going on
 static id<MTLDevice> gpu; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe_; static CAMetalLayer *layer;
 static NSMutableDictionary<NSNumber *, id<MTLTexture>> *shared; static uint32_t next_id = 1;
 static id<MTLTexture> front, plain; static uint8_t *cpu; static dispatch_queue_t draw; static _Atomic int waiting, flips, shown;
@@ -58,7 +59,7 @@ static void show(id surf) {
     [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = NO; direct.contents = surf; [CATransaction commit]; [CATransaction flush]; shown++;
 }
 static KrunResult info(void *u, uint32_t i, KrunDisplayInfoWriter w, KrunError *e) {
-    krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, Hz); krun_display_info_writer_dpi(w, 220); krun_display_info_writer_destroy(w); return 0; }
+    krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, Hz); krun_display_info_writer_dpi(w, Dpi); krun_display_info_writer_destroy(w); return 0; }
 static KrunResult conf(void *u, uint32_t s, uint32_t w, uint32_t h, uint32_t f, KrunError *e) {
     fprintf(stderr, "screen by copy, %ux%u format %u\n", w, h, f); free(cpu); cpu = calloc(w * h, 4);
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f == 1 || f == 2 ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
@@ -207,6 +208,7 @@ static void machine(char **av) {
     uint8_t mac[] = {0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}; KrunNetDevice net;
     TRY(net = krun_net_device_new_unixgram_path(KRUN_STR("net0"), KRUN_PATH(av[3]), mac, 1 | 2 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14, KRUN_NET_FLAGS_VFKIT, &e)); krun_mmio_device_manager_add(m, net);
     KrunRngDevice r; TRY(r = krun_rng_device_new(&e)); krun_mmio_device_manager_add(m, r);
+    KrunBalloonDevice o; TRY(o = krun_balloon_device_new(&e)); krun_balloon_device_set_free_page_reporting_mode(o, KRUN_FREE_PAGE_REPORTING_MODE_REPLACE); krun_mmio_device_manager_add(m, o); // memory that Linux frees goes back to the Mac; the default mode gives nothing back
     if (getenv("SHARE")) { KrunFsDevice f; TRY(f = krun_fs_device_new(KRUN_STR("mac"), KRUN_PATH(getenv("SHARE")), &e)); // real permissions, and all belongs to Linux's first user
         TRY(krun_fs_device_set_permission_semantics(f, KRUN_PERMISSION_SEMANTICS_LINUX_SIMPLIFIED_FIXED_OWNER, &e)); TRY(krun_fs_device_set_fixed_owner(f, 1000, 1000, &e)); krun_mmio_device_manager_add(m, f); }
     if (has("snd")) { KrunSndDevice a; TRY(a = krun_snd_device_new(&e)); krun_mmio_device_manager_add(m, a); }
@@ -231,7 +233,7 @@ int main(int ac, char **av) { @autoreleasepool {
     MTLRenderPipelineDescriptor *pd_ = [MTLRenderPipelineDescriptor new]; pd_.vertexFunction = [l newFunctionWithName:@"v"]; pd_.fragmentFunction = [l newFunctionWithName:@"f"]; pd_.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     pipe_ = [gpu newRenderPipelineStateWithDescriptor:pd_ error:&err]; if (!pipe_) { NSLog(@"%@", err); return 1; }
     NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyRegular;
-    CGFloat k = NSScreen.mainScreen.backingScaleFactor; Hz = (int)NSScreen.mainScreen.maximumFramesPerSecond ?: 60; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
+    CGFloat k = NSScreen.mainScreen.backingScaleFactor; Dpi = (int)(96 * k); Hz = (int)NSScreen.mainScreen.maximumFramesPerSecond ?: 60; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     w.title = @"Gnomac"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
