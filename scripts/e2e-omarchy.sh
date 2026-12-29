@@ -43,6 +43,7 @@ ok "a terminal opens" within 10 shown e2e-foot; sleep 1; tell move 720 450
 for k in 4 14 37 37 31 36; do tell key $k; done; sleep 2; is "typed on the Mac, read in Linux" hello "$(guest 'cat /tmp/e2e-typed')"
 picture less; F1=$(shasum "$OUT/shots/$M-less.png"); for _ in 1 2 3 4 5; do tell scroll -200; sleep 0.1; done; sleep 1; picture scrolled
 ok "two fingers scroll" test "$(shasum "$OUT/shots/$M-scrolled.png" | cut -c1-40)" != "${F1:0:40}"; guest 'systemctl --user stop e2e-foot'
+is "Cmd shortcuts let go of their keys: K, K, plain K, Ctrl-T" '125+ 37+ 37- 125- 125+ 37+ 37- 125- 37+ 37- 29+ 125+ 20+ 20- 29- 125-' "$(keys)"; tell key 53; sleep 1; tell key 53; sleep 1
 two() { [ "$(windows | wc -w | tr -d ' ')" = "$1" ]; }; for k in 36 36; do tell chord $k 1048576; sleep 2; done; ok "Cmd-Return twice: two terminals" within 10 two 2; picture chords
 for k in 13 13; do tell chord $k 1048576; sleep 1; done; ok "Cmd-W twice: both closed" within 10 two 0
 echo "== 7. closing with unsaved work"
@@ -56,7 +57,7 @@ echo "== 10. Omarchy's own menu: Restart, Log Out, Shut Down"
 oma() { guest "PATH=/usr/share/omarchy/bin:\$PATH OMARCHY_PATH=/usr/share/omarchy HYPRLAND_INSTANCE_SIGNATURE=\$(systemctl --user show-environment | sed -n s/^HYPRLAND_INSTANCE_SIGNATURE=//p) $1"; }
 within 60 desktop_up; sleep 5; B=$(boot_id); P=$(guest 'pgrep -xo Hyprland'); oma "omarchy-system logout"
 new() { local p; p=$(guest 'pgrep -xo Hyprland') && [ "$p" != "$P" ]; }; ok "Log Out: a new Omarchy" within 60 new; ok "Log Out: with its shell" within 60 desktop_up; is "Log Out: the same Linux" "$B" "$(boot_id)"; sleep 8
-oma "omarchy-system reboot"; ok "Restart: Linux goes off (only a running Gnomac starts it again: e2e-app.sh)" within 60 in_state stopped; t "$BIN" open; ok "Restart: the desktop is back" within 60 desktop_up; sleep 8
+oma "omarchy-system reboot"; ok "Restart: Linux comes back by itself" within 90 rebooted_since "$B"; ok "Restart: with the desktop" within 60 desktop_up; sleep 8
 oma "omarchy-system shutdown"; ok "Shut Down: machine stopped" within 60 in_state stopped; sleep 10; ok "Shut Down: still stopped 10 s later" in_state stopped
 echo "== 11. update: a snapshot, then Omarchy's own"; t "$BIN" update | tail -4; t "$BIN" close; t "$BIN" open; ok "the updated desktop opens" within 60 desktop_up
 ok "the update brought no lock screen back" guest '[ ! -e /etc/pam.d/omarchy-lock-password ]'; ok "nor greetd" guest '! systemctl is-active -q greetd'; sleep 8; picture updated
@@ -65,4 +66,4 @@ O=$(GNOMAC_DESKTOP=gnome "$BIN" setup 2>&1); ok "GNOME's setup refuses this mach
 O=$("$BIN" install telegram 2>&1); ok "Gnomac's apps are refused" grep -q 'installer of its own' <<<"$O"
 echo "== last. status"; "$BIN" status; t "$BIN" stop
 } 2>&1 | clean | tee $OUT/"$M"-run.txt
-finish "$OUT/$M-run.txt" $((89 + CAMERA_CHECKS))
+finish "$OUT/$M-run.txt" $((90 + CAMERA_CHECKS))

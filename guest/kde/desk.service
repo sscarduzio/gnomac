@@ -4,6 +4,8 @@ Description=KDE Plasma (gnomac)
 # After the text consoles: a desktop started while one of them still lets go of the terminal ends at once
 After=systemd-user-sessions.service getty@tty1.service kmsconvt@tty1.service
 Conflicts=getty@tty1.service kmsconvt@tty1.service
+# Never give up: right after a stop the first starts may find no display yet, and five in 10 s would be systemd's limit
+StartLimitIntervalSec=0
 [Service]
 User=@USER@
 PAMName=login
@@ -14,6 +16,8 @@ Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=
 # Klipper would put last session's copy back at start, over what the Mac's clipboard has by then (told to forget it by its own setting, it empties
 # the clipboard a few seconds after the start, whoever filled it)
 ExecStartPre=-/usr/bin/rm -rf /home/@USER@/.local/share/klipper
+# What a crash or a restart of this unit left of the last desktop: KWin and the panel are the user manager's, and an old KWin without a screen would stay
+ExecStartPre=-/usr/bin/systemctl --user stop graphical-session.target
 ExecStart=/usr/bin/startplasma-wayland
 # after Log Out there would be nothing to log in with
 Restart=always

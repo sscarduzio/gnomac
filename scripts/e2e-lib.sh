@@ -47,7 +47,7 @@ camera() { # machine
 }
 skip() { echo "SKIP $2 [$1 checks]"; }
 ok() { local what=$1; shift; if "$@"; then echo "PASS $what"; else echo "FAIL $what"; fi; }
-is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:80}, got ${3:0:80})"; fi; }
+is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:300}, got ${3:0:300})"; fi; }
 t() { local s; s=$(date +%s); "$@"; local rc=$?; echo "  -> exit $rc in $(( $(date +%s) - s )) s"; return $rc; }
 within() { local n=$1; shift; for _ in $(seq "$n"); do "$@" && return; sleep 1; done; return 1; }  # seconds, command
 not() { ! "$@"; }
@@ -101,6 +101,23 @@ S
 }
 tell() { [ -p "$DATA/$M/ctl" ] && echo "$*" > "$DATA/$M/ctl"; }  # to the machine's window
 hypr() { guest "hyprctl -i 0 $1"; }
+# Cmd-K twice, a plain K and Ctrl-Cmd-T on the Mac, as Linux's keyboard gives them: "125+ 37+ ..." (evdev's code, + down, - up)
+keys() {
+  local f cmd=1048576 l; f=$(mktemp)
+  ssh_ sudo python3 -Iu - > "$f" <<'P' &
+import os, select, struct, subprocess, time
+n = subprocess.check_output("grep -lE '^E:ID_INPUT_KEYBOARD=1' /run/udev/data/c13:* | head -1 | sed 's/.*://'", shell=True)
+f = os.open("/dev/input/event%d" % (int(n) - 64), os.O_RDONLY); print("ready"); end = time.time() + 7
+while time.time() < end:
+    if select.select([f], [], [], 0.2)[0]:
+        b = os.read(f, 2400)
+        for i in range(0, len(b), 24):
+            t, c, v = struct.unpack("16xHHi", b[i:i + 24])
+            if t == 1: print("%d%s" % (c, "-+"[v] if v < 2 else "r"))
+P
+  within 5 grep -q ready "$f"; for l in "chord 40 $cmd" "chord 40 $cmd" "key 40" "chord 17 $((cmd + 262144))"; do tell "$l"; sleep 0.5; done
+  wait $!; sed 1d "$f" | xargs; rm "$f"
+}
 overview_off() { # GNOME starts with it open
   guest "export \$(tr '\\0' '\\n' < /proc/\$(pgrep -xu \$(id -u) gnome-shell | head -1)/environ | grep ^DBUS_SESSION_BUS_ADDRESS=)
     gdbus call --session -d org.gnome.Shell -o /org/gnome/Shell -m org.freedesktop.DBus.Properties.Set org.gnome.Shell OverviewActive '<false>'" >/dev/null; sleep 2

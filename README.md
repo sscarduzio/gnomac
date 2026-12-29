@@ -59,6 +59,7 @@ Linux programs are Ctrl+C and Ctrl+V, as on any Linux.
 Linux sees. Linux's own files are in its disk, in `~/Library/Application Support/Gnomac/machines/<machine>/` on the Mac.
 
 **Closing the window shuts Linux down.** Programs with unsaved work ask first, and Cancel keeps everything open.
+The desktop's own power menu works too: **Restart** brings Linux back in a new window after about 15 seconds, **Shut Down** closes the window.
 
 | Page | Settings |
 |---|---|

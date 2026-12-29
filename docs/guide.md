@@ -22,6 +22,8 @@ Linux runs in one Mac window, with its whole screen in it. Cmd is Linux's Super 
 Copy and paste in Linux programs are Ctrl+C and Ctrl+V. ⌃⌥⌘F switches macOS full screen on and off.
 
 Closing the window shuts Linux down. Programs with unsaved work ask first; Cancel there keeps Linux open.
+Restart in the desktop's own menu brings Linux back in a new window; Shut Down closes it. In KDE Plasma's own menu a Cancel only holds for two minutes: then
+Plasma goes on and the unsaved text is lost, unless you press **Cancel Logout** in its notice.
 
 ## Home
 
