@@ -28,6 +28,8 @@ TTYPath=/dev/tty1
 StandardInput=tty
 StandardOutput=journal
 Environment=XDG_SESSION_TYPE=wayland XDG_SESSION_CLASS=user XDG_CURRENT_DESKTOP=KDE
+# KDE's clipboard history puts the last session's copy back over the Mac's as it starts, or, told not to keep it, empties the clipboard: let it find none
+ExecStartPre=-/usr/bin/rm -rf /home/t/.local/share/klipper
 ExecStart=/usr/bin/startplasma-wayland
 X
 sudo systemctl daemon-reload; sudo gpasswd -a t video >/dev/null; rpm -q kwin plasma-desktop firefox; df -h / | tail -1
