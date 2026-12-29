@@ -150,6 +150,20 @@ impl<'a> Builder<'a> {
         b
     }
 
+    /// All of `v` is a button, which nobody sees: VoiceOver and the keyboard can press it too.
+    fn over(&self, v: &NSView, name: &str, action: objc2::runtime::Sel, tag: isize) {
+        let b = unsafe { NSButton::buttonWithTitle_target_action(&ns(""), Some(self.target), Some(action), self.mtm) };
+        b.setTransparent(true);
+        b.setTag(tag);
+        b.setAccessibilityLabel(Some(&ns(name)));
+        b.setTranslatesAutoresizingMaskIntoConstraints(false);
+        v.addSubview(&b);
+        b.leadingAnchor().constraintEqualToAnchor(&v.leadingAnchor()).setActive(true);
+        b.trailingAnchor().constraintEqualToAnchor(&v.trailingAnchor()).setActive(true);
+        b.topAnchor().constraintEqualToAnchor(&v.topAnchor()).setActive(true);
+        b.bottomAnchor().constraintEqualToAnchor(&v.bottomAnchor()).setActive(true);
+    }
+
     /// Icon tile, title, subtitle, and a control on the right.
     fn row(&mut self, sym: &str, color: Retained<NSColor>, title: &str, sub: impl Into<Sub>, control: Option<Retained<NSView>>) -> Retained<NSView> {
         let mtm = self.mtm;
@@ -166,6 +180,9 @@ impl<'a> Builder<'a> {
         let ic = tile(mtm, sym, &color, 32.0);
         let mut v: Vec<&NSView> = vec![&ic, &texts];
         if let Some(c) = &control {
+            if !narrow {
+                c.setAccessibilityLabel(Some(&ns(title))); // a switch has no text of its own
+            }
             v.push(c);
         }
         let r = hstack(mtm, &v, 14.0);
@@ -433,6 +450,7 @@ impl<'a> Builder<'a> {
     fn machine(&mut self) -> Views {
         let mtm = self.mtm;
         let snapshots = self.popup();
+        snapshots.setAccessibilityLabel(Some(&ns("Snapshot")));
         size(&snapshots, Some(210.0), None);
         self.ui.snapshots = Some(snapshots.clone());
         let snap = hstack(mtm, &[&snapshots, &self.button("Restore…", act::RESTORE), &self.button("Take", act::SNAPSHOT)], 6.0);
@@ -559,9 +577,7 @@ impl<'a> Builder<'a> {
         bar.iter().for_each(|b| size(b, Some(wide), None));
         // a click beside the buttons goes in; not on the whole row, where it would take theirs
         let into = hstack(mtm, &[&icon, &texts], 14.0);
-        into.setIdentifier(Some(&ns(&m.machine)));
-        let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self.target), Some(sel!(enter:))) };
-        into.addGestureRecognizer(&g);
+        self.over(&into, &m.name, sel!(act:), tag(act::ENTER));
         let r = hstack(mtm, &[&into, &buttons], 14.0);
         r.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 16.0, bottom: 12.0, right: 16.0 });
         size(&r, Some(CARD), None);
@@ -687,14 +703,13 @@ impl<'a> Builder<'a> {
                 side.addView_inGravity(&head, NSStackViewGravity::Top);
                 side.setCustomSpacing_afterView(12.0, &head);
             }
-            for (name, sym, color) in PAGES.iter().enumerate().filter(|(i, _)| (*i < MACHINES) == inner).map(|p| p.1) {
+            for (i, (name, sym, color)) in PAGES.iter().enumerate().filter(|(i, _)| (*i < MACHINES) == inner) {
                 let t = tile(mtm, sym, &color(), 26.0);
                 let l = label(mtm, name, 14.0, false, None);
                 let item = hstack(mtm, &[&t, &l], 10.0);
                 item.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 8.0, bottom: 5.0, right: 8.0 });
                 size(&item, Some(SIDEBAR - 32.0), None);
-                let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self.target), Some(sel!(page:))) };
-                item.addGestureRecognizer(&g);
+                self.over(&item, name, sel!(page:), i as isize);
                 side.addView_inGravity(&item, NSStackViewGravity::Top);
                 self.ui.sidebar.push((item, l));
             }
@@ -843,17 +858,31 @@ pub(super) fn menu_item(mtm: MainThreadMarker, title: &str, action: objc2::runti
     unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(action), &ns(key)) }
 }
 
-/// The app's own menu: Machines (⌘[), Close Window (⌘W), Quit (⌘Q).
+/// The menus: the app's own, and Window. The keys work only through them.
 fn main_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu> {
-    let (main, item, menu) = (NSMenu::new(mtm), NSMenuItem::new(mtm), NSMenu::new(mtm));
     let back = menu_item(mtm, "Machines", sel!(rowAct:), "[");
     unsafe { back.setTarget(Some(target)) };
     back.setTag(act::BACK);
-    menu.addItem(&back);
-    menu.addItem(&menu_item(mtm, "Close Window", sel!(performClose:), "w"));
-    menu.addItem(&menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"));
-    item.setSubmenu(Some(&menu));
-    main.addItem(&item);
+    let others = menu_item(mtm, "Hide Others", sel!(hideOtherApplications:), "h");
+    others.setKeyEquivalentModifierMask(NSEventModifierFlags::Command | NSEventModifierFlags::Option);
+    let line = || NSMenuItem::separatorItem(mtm);
+    let app = [
+        back,
+        line(),
+        menu_item(mtm, "Hide Gnomac", sel!(hide:), "h"),
+        others,
+        menu_item(mtm, "Show All", sel!(unhideAllApplications:), ""),
+        line(),
+        menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"),
+    ];
+    let window = [menu_item(mtm, "Minimize", sel!(performMiniaturize:), "m"), menu_item(mtm, "Close Window", sel!(performClose:), "w")];
+    let main = NSMenu::new(mtm);
+    for (title, items) in [("Gnomac", &app[..]), ("Window", &window[..])] {
+        let (item, menu) = (NSMenuItem::new(mtm), NSMenu::initWithTitle(mtm.alloc(), &ns(title)));
+        items.iter().for_each(|i| menu.addItem(i));
+        item.setSubmenu(Some(&menu));
+        main.addItem(&item);
+    }
     main
 }
 

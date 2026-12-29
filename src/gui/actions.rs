@@ -548,7 +548,9 @@ impl Controller {
             side(&m, |s| s.message = format!("⚠️ {why}"));
         }
         let c = cfg();
-        if VISIBLE.load(Ordering::SeqCst) {
+        // covered, every 5 s: a program that presses buttons for someone (VoiceOver, Voice Control) would find them as they were
+        static COVERED: AtomicU32 = AtomicU32::new(0);
+        if VISIBLE.load(Ordering::SeqCst) || COVERED.fetch_add(1, Ordering::SeqCst).is_multiple_of(10) {
             let v = View::now(c, None);
             let ui = self.ivars().borrow();
             ui.draw_labels(&v);

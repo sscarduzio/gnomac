@@ -489,14 +489,6 @@ define_class!(
             self.handle(sender.tag());
         }
 
-        /// A click on a machine in the list, beside its buttons.
-        #[unsafe(method(enter:))]
-        fn enter_row(&self, g: &NSGestureRecognizer) {
-            if let Some(m) = g.view().and_then(|v| v.identifier()) {
-                self.enter(&m.to_string(), 0);
-            }
-        }
-
         #[unsafe(method(desktopPicked:))]
         fn desktop_picked(&self, sender: &NSButton) {
             if let Some(n) = &self.ivars().borrow().new
@@ -508,12 +500,8 @@ define_class!(
         }
 
         #[unsafe(method(page:))]
-        fn page(&self, g: &NSGestureRecognizer) {
-            let Some(v) = g.view() else { return };
-            let i = self.ivars().borrow().sidebar.iter().position(|(b, _)| Retained::as_ptr(b).cast::<NSView>() == Retained::as_ptr(&v));
-            if let Some(i) = i {
-                self.show_page(i);
-            }
+        fn page(&self, sender: &NSControl) {
+            self.show_page(sender.tag() as usize);
         }
 
         #[unsafe(method(tick:))]
