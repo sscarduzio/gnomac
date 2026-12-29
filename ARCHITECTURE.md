@@ -81,6 +81,8 @@ Branch `open-base` of this repository, with its own history. `scripts/bundle.sh`
 - **Machine folder** (`~/Library/Application Support/Gnomac/machines/<name>/`): `disk.img`, `seed.iso` (user and ssh key for the first start), `key`, `known_hosts`, `machine.json`,
   `lock` (held while Linux runs), `snapshots/`, and logs (`win.log`, `start.log`, `ports.log`). `ctl` takes commands for the window, one a line: `full`, `say TEXT`, and for the tests `shot`, `size W H`,
   `click X Y`, `key CODE`.
+- **Disk flushes** are barriers: the Mac keeps the order of writes but doesn't wait until they are on the drive. After a power cut or a crash of the Mac the newest writes can be
+  missing, and the disk should stay intact (not tested with a real power cut). A crash of Linux or of Gnomac alone loses nothing that Linux had confirmed as saved. `SYNC=2`, read by the engine, is the strictest mode; the app has no switch for it.
 - Snapshots are APFS copies of the disk, made with Linux off: they take no space until one of the two changes.
 
 ## Desktops

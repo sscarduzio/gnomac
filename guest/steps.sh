@@ -93,8 +93,13 @@ apply_machine() {
 }
 
 # Linux's side of the network
-check_network() { [ -x /etc/NetworkManager/dispatcher.d/50-gnomac ]; }
-apply_network() { sudo -n bash $D/net.sh; }
+# To Linux the whole Mac is one address. Its ssh server would lock that out for 15 s and more after four wrong keys, from whatever program, and Gnomac with it
+SSHD=/etc/ssh/sshd_config.d/10-gnomac.conf
+check_network() { [ -x /etc/NetworkManager/dispatcher.d/50-gnomac ] && sudo -n test -s $SSHD; }
+apply_network() {
+  sudo -n bash $D/net.sh
+  echo 'PerSourcePenaltyExemptList 192.168.127.1' | sudo -n tee $SSHD >/dev/null && sudo -n systemctl reload sshd
+}
 
 # The Mac's video chip, for Firefox and everything else that asks VA-API: a driver where libva looks before Mesa's own. libva takes drivers
 # made for an older one; if it ever doesn't, or finds the engine without this, programs decode by themselves.

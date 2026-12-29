@@ -139,6 +139,8 @@ setup: only steps that are out of date or broken run), and Delete. **Setup** sho
 anywhere means Linux didn't answer; Gnomac keeps asking.
 
 Each machine is a folder on the Mac, `~/Library/Application Support/Gnomac/machines/<machine>/`, with Linux's disk in it. The disk can grow to 100 GB and takes only what is in it.
+If the Mac loses power or crashes, the last moments of work in Linux can be missing; the order of what was written is kept, so the disk itself should stay intact.
+If only Linux or Gnomac crashes, nothing is lost that Linux had confirmed as saved.
 Machines that Gnomac 0.3 and older made are in OrbStack; this version leaves them alone.
 
 ## Startup
