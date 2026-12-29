@@ -63,7 +63,7 @@ last applied in that machine (`~/.local/state/gnomac/prefs`, `guest/pref.sh`), o
 already started with the machine. So what you change inside Linux stays until you change that preference in Gnomac.
 The keyboard layout is an xkb symbols file, made from what macOS says each key types with Shift, Option and both, dead keys too (`src/keyboard.rs`), so it works for every
 layout. `/etc/xkb/symbols/mac_a` and `mac_b` take turns, because a desktop reads a layout again only when its name changes; a file that xkb refuses is deleted and nothing
-changes. A layout without Latin letters gets U.S. as a second one, for shortcuts. `gnomac watch`, which runs as long as Linux, hears from macOS that another layout was chosen. Immersive Mode is read when Linux starts.
+changes. A desktop that started before `/etc/xkb` was there would not find them: it keeps its layout, and gets the Mac's at the first open after a restart. A layout without Latin letters gets U.S. as a second one, for shortcuts. `gnomac watch`, which runs as long as Linux, hears from macOS that another layout was chosen. Immersive Mode is read when Linux starts.
 
 ## The engine
 Branch `open-base` of this repository, with its own history. `scripts/bundle.sh` puts a finished build of it into the app ([docs/releasing.md](docs/releasing.md)).

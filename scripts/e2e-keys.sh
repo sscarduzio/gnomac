@@ -10,6 +10,20 @@ as() { GNOMAC_LAYOUT=com.apple.keylayout.$1 "${@:2}"; }
 newest() { grep -q "$1" <<<"$(guest 'cat "$(ls -t /etc/xkb/symbols/mac_* | head -1)"')"; }
 {
 about "Gnomac keyboard layouts: $GNOMAC_DESKTOP on '$M'"; "$BIN" stop; as Finnish "$BIN" open || exit 1; within 60 desktop_up; sleep 15
+# a machine from before: no /etc/xkb when its desktop starts, and a layout of its own
+own=:
+case $GNOMAC_DESKTOP in
+  kde) own='kwriteconfig6 --file kxkbrc --group Layout --key LayoutList fi; kwriteconfig6 --file kxkbrc --group Layout --key Use true'
+    now() { guest 'busctl --user call org.kde.keyboard /Layouts org.kde.KeyboardLayouts getLayoutsList' | cut -d'"' -f2; };;
+  omarchy) own="printf 'XKBLAYOUT=fi\nXKBVARIANT=\n' > ~/.config/omarchy/keyboard-layouts"
+    now() { hypr 'getoption input:kb_layout' | sed -n 's/^str: //p'; };;
+  *) gset set org.gnome.desktop.input-sources sources "\"[('xkb', 'fi')]\""
+    now() { gset get org.gnome.desktop.input-sources sources | cut -d"'" -f4; };;
+esac
+guest "$own; sudo -n rm -r /etc/xkb; sed -i /^keyboard_match=/d ~/.local/state/gnomac/prefs"; "$BIN" stop; "$BIN" start; within 60 desktop_up; sleep 15
+is "without /etc/xkb: the desktop has its own layout" "fi no" "$(now) $(guest '[ -e /etc/xkb ] && echo yes || echo no')"
+as German "$BIN" open; sleep 5; is "the first open leaves it alone" fi "$(now)"
+"$BIN" stop; as German "$BIN" open; within 60 desktop_up; ok "after a restart it is the Mac's" within 30 eval '[[ $(now) == mac_? ]]'
 guest 'cat > /tmp/e2e-keys.py' < scripts/e2e-keys.py
 for x in "$@"; do
   as "$x" "$BIN" set keyboard on; sleep 1; swift scripts/e2e-keys.swift "$x" | guest 'cat > /tmp/keys.txt'
@@ -24,4 +38,4 @@ B=$(guest 'cat ~/.local/state/gnomac/prefs; ls /etc/xkb/symbols | grep -v mac_; 
 is "a file that xkb refuses is not taken" "$B" "$(guest 'cat ~/.local/state/gnomac/prefs; ls /etc/xkb/symbols | grep -v mac_; ls -t /etc/xkb/symbols/mac_* | head -1')"
 "$BIN" stop
 } 2>&1 | tee "$OUT/$M-keys.txt"
-finish "$OUT/$M-keys.txt" $((2 * $# + 3))
+finish "$OUT/$M-keys.txt" $((2 * $# + 6))
