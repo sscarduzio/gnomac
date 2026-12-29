@@ -31,7 +31,7 @@
   one.
 - One setup or update of a machine at a time: a lock file next to the settings, shared by the app and the CLI.
 - The picture timing (`kde/hold.cpp`, `gnome/hold.c`) is compiled in Linux, so it fits the KWin or GNOME that is there. If it doesn't fit, or the desktop
-  crashed with it (GNOME: ended within a minute), it starts without: the desktop comes up either way.
+  crashed with it (GNOME: within a minute), it starts without: the desktop comes up either way.
 - `apply_` runs as the default user; root parts use `sudo -n` (the machine's user has passwordless sudo).
 - Scripts are wrapped in `{ … } </dev/null` so bash parses all of the script before running it, and no command can
   read the rest of the script from stdin.
