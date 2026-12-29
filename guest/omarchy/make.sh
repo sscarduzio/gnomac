@@ -79,6 +79,8 @@ retry pacstrap -C /root/pacman.conf -K -M $T --needed base sudo mkinitcpio btrfs
   base-devel git efibootmgr systemd-ukify omarchy-keyring archlinuxarm-keyring lua51 luarocks neovim omarchy-settings omarchy-nvim omarchy omarchy-boot-systemd openssh $apps 2>&1 |
   awk '/^Packages \([0-9]+\)/ {gsub(/[^0-9]/, "", $2); n = $2}
     /^installing / {i++; p = int(45 + 40 * (n && i < n ? i / n : 1)); if (p > was) {print "GNOMAC_PROGRESS " (was = p); fflush()}; next}
+    /^\( *[0-9]+\/[0-9]+\)/ {hook = $0}
+    /^error: command failed/ {print "in " hook}
     /^(error|::|==> ERROR)/ || / conflict/ {print; fflush()}'
 kill $loading 2>/dev/null || true
 
