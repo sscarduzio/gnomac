@@ -42,7 +42,7 @@ guest 'seq 1 400 > /tmp/e2e-lines; systemd-run --user -q --collect --unit e2e-fo
 ok "a terminal opens" within 10 shown e2e-foot; sleep 1; tell move 720 450
 for k in 4 14 37 37 31 36; do tell key $k; done; sleep 2; is "typed on the Mac, read in Linux" hello "$(guest 'cat /tmp/e2e-typed')"
 picture less; F1=$(shasum "$OUT/shots/$M-less.png"); for _ in 1 2 3 4 5; do tell scroll -200; sleep 0.1; done; sleep 1; picture scrolled
-ok "two fingers scroll" test "$(shasum "$OUT/shots/$M-scrolled.png" | cut -c1-40)" != "${F1:0:40}"; guest 'systemctl --user stop e2e-foot'
+ok "two fingers scroll" test "$(shasum "$OUT/shots/$M-scrolled.png" | cut -c1-40)" != "${F1:0:40}"; guest 'systemctl --user stop e2e-foot'; scrolled google-chrome-stable
 is "Cmd shortcuts let go of their keys: K, K, plain K, Ctrl-T" '125+ 37+ 37- 125- 125+ 37+ 37- 125- 37+ 37- 29+ 125+ 20+ 20- 29- 125-' "$(keys)"; tell key 53; sleep 1; tell key 53; sleep 1
 two() { [ "$(windows | wc -w | tr -d ' ')" = "$1" ]; }; for k in 36 36; do tell chord $k 1048576; sleep 2; done; ok "Cmd-Return twice: two terminals" within 10 two 2; picture chords
 for k in 13 13; do tell chord $k 1048576; sleep 1; done; ok "Cmd-W twice: both closed" within 10 two 0
@@ -66,4 +66,4 @@ O=$(GNOMAC_DESKTOP=gnome "$BIN" setup 2>&1); ok "GNOME's setup refuses this mach
 O=$("$BIN" install telegram 2>&1); ok "Gnomac's apps are refused" grep -q 'installer of its own' <<<"$O"
 echo "== last. status"; "$BIN" status; t "$BIN" stop
 } 2>&1 | clean | tee $OUT/"$M"-run.txt
-finish "$OUT/$M-run.txt" $((90 + CAMERA_CHECKS))
+finish "$OUT/$M-run.txt" $((91 + CAMERA_CHECKS))
