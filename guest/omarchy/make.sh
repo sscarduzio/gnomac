@@ -4,7 +4,7 @@
 # is asked anything. Run as root in Fedora's image, which the app starts for this alone and then throws away: it only lends pacman, its
 # ssh keys, its user and its name (from seed.iso) to the new Linux. The app puts OMARCHY_KEY and ALARM_KEY before this text.
 set -euo pipefail
-trap 'kill ${loading:-} 2>/dev/null; echo "make.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
+trap 'kill ${loading:-} 2>/dev/null || true; echo "make.sh: failed at line $LINENO: $BASH_COMMAND" >&2' ERR
 U=$(id -nu 1000) DISK=/dev/vdc T=/mnt CHANNEL=stable OPT=noatime,compress=zstd:1
 OMA_FPR=40DFB630FF42BCFFB047046CF0134EE680CAC571 ALARM_FPR=68B3537F39A313B3E574D06777193F152BDBE6A6
 progress() { echo "GNOMAC_PROGRESS $1"; }
@@ -70,7 +70,9 @@ tar -C /root/oma -xf /root/cache/omarchy-[0-9]*.pkg.tar.*[!g]
 apps=$(OMARCHY_PATH=/root/oma/usr/share/omarchy bash /root/oma/usr/bin/omarchy-pkg-defaults aarch64 | sort -u | comm -12 - <(omarchy_pacman -Slq | sort -u))
 [ "$(wc -l <<<"$apps")" -gt 100 ]
 # how far the download is, of some 3 GB
-{ was=5; while sleep 3; do p=$((5 + $(du -sm $T/var/cache/pacman/pkg | cut -f1) / 75)); [ $p -le $was ] || [ $p -gt 45 ] || progress $((was = p)); done; } & loading=$!
+# (pacman renames files while du counts: du fails then, but its number is good; none at all is no news)
+count() { local p was=5; while sleep 3; do p=$((5 + $({ du -sm $T/var/cache/pacman/pkg 2>/dev/null || true; } | awk '{s = $1} END {print s + 0}') / 75)); [ $p -le $was ] || [ $p -gt 45 ] || progress $((was = p)); done; }
+count & loading=$!
 # shellcheck disable=SC2086
 retry pacstrap -C /root/pacman.conf -K -M $T --needed base sudo mkinitcpio btrfs-progs dosfstools zram-generator linux-omarchy linux-omarchy-headers \
   mesa vulkan-virtio vulkan-icd-loader pipewire pipewire-alsa pipewire-jack pipewire-pulse gst-plugin-pipewire libpulse wireplumber \
