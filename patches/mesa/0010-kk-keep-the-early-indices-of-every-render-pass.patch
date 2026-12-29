@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 01:41:56 +0100
+Subject: [PATCH] kk: keep the early indices of every render pass
+
+A command buffer with several render passes emptied the geometry heap once
+per pass. The early work of all passes runs before the first draw, so the
+indices of a later pass took the place of an earlier one's.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/kosmickrisp/vulkan/kk_cmd_buffer.c | 1 +
+ src/kosmickrisp/vulkan/kk_cmd_buffer.h | 7 ++++++-
+ src/kosmickrisp/vulkan/kk_cmd_draw.c   | 3 ++-
+ 3 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.c b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+index a4acfac..515c417 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.c
+@@ -215,6 +215,7 @@ kk_reset_cmd_buffer_internal(struct kk_cmd_buffer *cmd)
+ 
+    memset(&cmd->state, 0, sizeof(cmd->state));
+    cmd->uses_heap = false;
++   cmd->heap_emptied_late = false;
+    cmd->metal.has_early = false;
+    cmd->index_written = false;
+ 
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_buffer.h b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+index 7b1c3e9..ef6d50c 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_buffer.h
++++ b/src/kosmickrisp/vulkan/kk_cmd_buffer.h
+@@ -282,6 +282,8 @@ struct kk_cmd_buffer {
+ 
+    /* Does the command buffer use the geometry heap? */
+    bool uses_heap;
++   /* Was the heap emptied in the main part, after all of the early work? */
++   bool heap_emptied_late;
+    /* Set at vkBeginCommandBuffer. One-time-submit buffers skip command
+     * enqueueing in the trampolines since they can never be replayed. */
+    bool one_time_submit;
+@@ -400,7 +402,10 @@ kk_cmd_buffer_dirty_all_gfx(struct kk_cmd_buffer *cmd)
+    /* We just flushed out the heap use. If we want to use it again, we'll need
+     * to queue a free for it again.
+     */
+-   cmd->uses_heap = false;
++   /* Not with early work: it all runs before the first draw, so the draws of
++    * every render pass need their indices at the same time. */
++   if (!cmd->metal.has_early)
++      cmd->uses_heap = false;
+ }
+ 
+ void kk_cmd_release_dynamic_ds_state(struct kk_cmd_buffer *cmd);
+diff --git a/src/kosmickrisp/vulkan/kk_cmd_draw.c b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+index c1917b9..5cd70eb 100644
+--- a/src/kosmickrisp/vulkan/kk_cmd_draw.c
++++ b/src/kosmickrisp/vulkan/kk_cmd_draw.c
+@@ -1131,6 +1131,7 @@ kk_heap(struct kk_cmd_buffer *cmd)
+                                MTL_VISIBILITY_OPTION_RESOURCE_ALIAS);
+ 
+       cmd->uses_heap = true;
++      cmd->heap_emptied_late |= cmd->metal.compute != cmd->metal.early;
+    }
+ 
+    return dev->heap->gpu;
+@@ -1773,7 +1774,7 @@ kk_unroll_geometry_early(struct kk_cmd_buffer *cmd,
+       return false;
+ 
+    /* The heap must have been emptied in the same place */
+-   if (cmd->uses_heap && !cmd->metal.has_early)
++   if (cmd->heap_emptied_late)
+       return false;
+ 
+    mtl_compute_encoder *early = cs_get_early(cmd);
