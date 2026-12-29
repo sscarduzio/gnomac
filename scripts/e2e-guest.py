@@ -15,7 +15,7 @@ def shell():
             e = dict(v.split('=', 1) for v in open(f'/proc/{p[0]}/environ').read().split('\0') if '=' in v)
             if name == 'gnome-shell':
                 e['WAYLAND_DISPLAY'] = os.environ.get('WAYLAND_DISPLAY', 'wayland-0')
-            return name == 'gnome-shell', {k: e[k] for k in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP') if k in e}
+            return name == 'gnome-shell', {k: e[k] for k in ('WAYLAND_DISPLAY', 'DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE') if k in e}
     raise SystemExit('no desktop is open')
 
 
