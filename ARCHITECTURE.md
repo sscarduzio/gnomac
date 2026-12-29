@@ -106,7 +106,8 @@ KDE only:
 - **Stop time** (`kde/stop.conf`): plasmashell sometimes locks itself up while it closes, long after its layout is saved; it gets 2 s, not 40.
 - **Closing** (`kde/quit.js`, run in KWin): asks every window to close. Plasma's own log-out goes on two minutes after a "Cancel", and the unsaved text is gone.
 
-Video: Firefox decodes VP9 on the Mac's video chip through a VA-API driver of ours (`gnomac_drv_video.c`), H.264 on the processor for now.
+Video: Firefox and Google Chrome decode VP9 and H.264 on the Mac's video chip through a VA-API driver of ours (`gnomac_drv_video.c`). For H.264 Firefox needs `libavcodec-freeworld`:
+setup installs it from RPM Fusion's free repository, which it adds to the machine. If that can't be reached, setup says so and goes on, and Firefox decodes H.264 in software.
 
 ## What connects Linux and the Mac
 Camera, microphone, sound and clipboard are the engine's, passkeys the app's.

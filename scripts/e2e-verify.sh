@@ -22,7 +22,7 @@ r "session: Gnomac's extension is on" "[ '$EX' = ACTIVE ]" "${EX:-not there}"
 r "settings: launcher and Quick Settings button for Gnomac's settings" "[ -f ~/.local/share/applications/gnomac-settings.desktop ] && [ -f /opt/gnomac/open.py ] && grep -q open.py /opt/gnomac/gnome-ext/gnomac@gnomac/extension.js" "gnomac-settings.desktop, open.py"
 r "quiet first start: no welcome tour, no lock notice" "[ \"\$(gsettings get org.gnome.shell welcome-dialog-last-shown-version)\" != \"''\" ] && [ -f ~/.local/share/gnome-shell/lock-warning-shown ]" "welcome-dialog-last-shown-version, lock-warning-shown"
 FT=$(fonts 2>&1); r "fonts: every language shows as text, those of last resort only fill gaps" "[ \"\$FT\" = 'every script has a font' ]" "$FT"
-r "video: the Mac's chip is offered for VP9 and H.264" "V=\$(vainfo --display drm 2>&1); grep -q VP9Profile0 <<<\"\$V\" && grep -q H264High <<<\"\$V\"" "$(vainfo --display drm 2>&1 | sed -n 's/.*Driver version: //p')"
+r "video: the Mac's chip is offered for VP9 and H.264" "V=\$(vainfo --display drm 2>&1); grep -q VP9Profile0 <<<\"\$V\" && grep -q H264High <<<\"\$V\" && rpm -q libavcodec-freeworld" "$(vainfo --display drm 2>&1 | sed -n 's/.*Driver version: //p')"
 SINK=$(timeout 5 pactl get-default-sink); VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@)
 r "sound: a real sound card, volume 100%" "[[ '$SINK' == alsa_output* && '$VOL' == 'Volume: 1.00' ]]" "$SINK, $VOL"
 r "security: SELinux enforces" "[ \"\$(getenforce)\" = Enforcing ]" "$(getenforce)"

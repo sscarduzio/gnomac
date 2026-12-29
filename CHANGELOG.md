@@ -4,6 +4,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 
 ## Unreleased
 
+- **H.264 video in Firefox is decoded by the Mac's video chip**, as VP9 is. Setup adds RPM Fusion's free repository to the machine for it (10 MB to download).
 - **KDE: full-screen video stays smooth.** After some seconds a video at 60 pictures a second could fall to 40: Plasma sent each picture just before the Mac took
   the next one, and every third came too late. Now none do, and each is on the screen a sixtieth of a second sooner.
 - **KDE: no more stumble as a video starts.** Soon after it went full screen it fell to 40 pictures a second for two or three seconds.

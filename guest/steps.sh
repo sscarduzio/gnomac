@@ -102,6 +102,11 @@ apply_video() {
   local t; t=$(mktemp -d)
   cc -O2 -Wall -Wno-unused-parameter -fPIC -shared -fvisibility=hidden -o "$t/v.so" $D/gnomac_drv_video.c
   sudo -n install -D -m 755 "$t/v.so" $VIDEO; rm -r "$t"
+  # Fedora's own libavcodec has no H.264 for the chip. RPM Fusion's goes beside it, and Firefox and every other program take that one.
+  # It comes from their servers to this machine, never with Gnomac: H.264 is patented in places
+  rpm -q libavcodec-freeworld >/dev/null || {
+    dnf_install "https://download1.rpmfusion.org/free/fedora/rpmfusion-free-release-$(rpm -E %fedora).noarch.rpm" && dnf_install libavcodec-freeworld
+  } || echo "RPM Fusion can't be reached: Firefox decodes H.264 video in software, VP9 on the Mac's video chip"
   echo 'pref("gfx.webrender.all", true);' | sudo -n tee $FFPREF >/dev/null  # paint on the GPU, which Firefox does not know
 }
 

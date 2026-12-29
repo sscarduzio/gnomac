@@ -185,7 +185,7 @@ Releases: push a `v*` tag matching `Cargo.toml`; the workflow builds, (optionall
 the DMG and updates the Homebrew cask. See [docs/releasing.md](docs/releasing.md).
 
 ## Known limits
-- H.264 video in Firefox is decoded by the processor for now; VP9 by the Mac's video chip.
+- Fedora's Chromium decodes video on the processor; Firefox and Google Chrome use the Mac's video chip (VP9, H.264).
 - Ports under 1024, and those of containers started as root, don't appear on the Mac's `localhost` (use `podman` without `sudo`).
 - No IPv6 to the outside.
 - Linux sees only `~/Gnomac`, no other folder of the Mac.
