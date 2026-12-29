@@ -114,7 +114,7 @@ pub(super) fn card(mtm: MainThreadMarker, rows: &[Retained<NSView>]) -> Retained
     s
 }
 
-struct Builder<'a> {
+pub(super) struct Builder<'a> {
     mtm: MainThreadMarker,
     target: &'a AnyObject,
     ui: Ui,
@@ -127,7 +127,11 @@ struct Builder<'a> {
 /// A page's views, top to bottom.
 type Views = Vec<Retained<NSView>>;
 
-impl Builder<'_> {
+impl<'a> Builder<'a> {
+    pub(super) fn new(mtm: MainThreadMarker, target: &'a AnyObject) -> Self {
+        Builder { mtm, target, ui: Ui::default(), pad: 12.0, side: 250.0 }
+    }
+
     fn switch(&mut self, tag: isize) -> Retained<NSView> {
         let s = NSSwitch::new(self.mtm);
         unsafe {
@@ -193,13 +197,15 @@ impl Builder<'_> {
         show_logo(mtm, Some(&icon));
         self.ui.logo = Some(icon.clone());
         size(&icon, Some(150.0), Some(150.0));
-        let title = label(mtm, "Gnomac", 34.0, true, None);
+        let title = label(mtm, "", 30.0, true, None);
+        one_line(&title);
+        size(&title, Some(400.0), None);
         let status = label(mtm, "", 15.0, false, Some(NSColor::secondaryLabelColor()));
         status.setPreferredMaxLayoutWidth(400.0);
         let detail = label(mtm, "", 12.5, false, Some(NSColor::tertiaryLabelColor()));
         detail.setPreferredMaxLayoutWidth(400.0);
-        self.ui.labels.extend([(lbl::STATUS, status.clone()), (lbl::DETAIL, detail.clone())]);
-        let launch = unsafe { NSButton::buttonWithTitle_target_action(&ns("Launch"), Some(self.target), Some(sel!(act:)), mtm) };
+        self.ui.labels.extend([(lbl::NAME, title.clone()), (lbl::STATUS, status.clone()), (lbl::DETAIL, detail.clone())]);
+        let launch = unsafe { NSButton::buttonWithTitle_target_action(&ns("Open"), Some(self.target), Some(sel!(act:)), mtm) };
         launch.setTag(act::LAUNCH);
         launch.setKeyEquivalent(&ns("\r")); // default button: drawn in the accent color
         launch.setControlSize(NSControlSize::Large);
@@ -222,14 +228,6 @@ impl Builder<'_> {
     }
 
     fn home(&mut self) -> Views {
-        let desktops = self.popup();
-        provision::DESKTOPS.iter().for_each(|d| desktops.addItemWithTitle(&ns(d.listed())));
-        unsafe {
-            desktops.setTarget(Some(self.target));
-            desktops.setAction(Some(sel!(act:)));
-        }
-        desktops.setTag(act::DESKTOP);
-        self.ui.desktop = Some(desktops.clone());
         let quick = [
             self.switch_row(
                 "arrow.up.left.and.arrow.down.right",
@@ -239,13 +237,6 @@ impl Builder<'_> {
                 pref("immersive"),
             ),
             self.switch_row("keyboard.fill", NSColor::systemIndigoColor(), "Mac Keyboard Layout", lbl::KEYBOARD, pref("keyboard_match")),
-            self.row(
-                "rectangle.stack.fill",
-                NSColor::systemIndigoColor(),
-                "Desktop",
-                "Each has a machine of its own, kept when you switch.",
-                Some(view(&desktops)),
-            ),
             self.switch_row("circle.lefthalf.filled", NSColor::darkGrayColor(), "Dark Style", lbl::DARK, pref("dark")),
             self.button_row("cpu", NSColor::systemPinkColor(), "Resources", lbl::RESOURCES, "Configure…", act::RESOURCES),
         ];
@@ -414,7 +405,10 @@ impl Builder<'_> {
 
     fn sharing(&mut self) -> Views {
         let clip = "What you copy on one side pastes on the other. Takes effect the next time the desktop opens.";
-        let folder = format!("{} is one folder for both, at the same path in Linux. Linux sees no other files of this Mac.", app::shared_dir().display());
+        let folder = format!(
+            "{} is one folder for the Mac and all machines, at the same path in Linux. Linux sees no other files of this Mac.",
+            app::shared_dir().display()
+        );
         let rows = [
             self.switch_row("doc.on.clipboard", NSColor::systemIndigoColor(), "Share Clipboard", clip, pref("clipboard")),
             self.button_row("folder.fill", NSColor::systemBlueColor(), "Shared Folder", folder.as_str(), "Show in Finder", act::FINDER),
@@ -429,7 +423,7 @@ impl Builder<'_> {
                 "globe",
                 NSColor::systemBlueColor(),
                 "Linux Servers on the Mac",
-                "A server on port 3000 in Linux is http://localhost:3000 on this Mac. Other devices can't reach it.",
+                "A server on port 3000 in Linux is http://localhost:3000 on this Mac. Other devices can't reach it. If two machines use the same port, the first one has it.",
                 None,
             ),
         ];
@@ -444,23 +438,167 @@ impl Builder<'_> {
         let snap = hstack(mtm, &[&snapshots, &self.button("Restore…", act::RESTORE), &self.button("Take", act::SNAPSHOT)], 6.0);
         let stop = self.button("Shut Down", act::CLOSE);
         let rows = [
+            self.button_row("textformat", NSColor::systemBlueColor(), "Name", lbl::FOLDER, "Rename…", act::RENAME),
             self.row("cpu.fill", NSColor::systemPurpleColor(), "State", lbl::MACHINE, Some(view(&stop))),
             self.button_row("slider.horizontal.3", NSColor::systemPinkColor(), "Resources", lbl::RESOURCES, "Configure…", act::RESOURCES),
             self.row("clock.arrow.circlepath", NSColor::systemOrangeColor(), "Snapshots", lbl::SNAPSHOTS, Some(view(&snap))),
             self.button_row("wrench.and.screwdriver.fill", NSColor::systemGrayColor(), "Setup", lbl::SETUP, "Repair", act::REPAIR),
-            self.button_row(
-                "trash.fill",
-                NSColor::systemRedColor(),
-                "Delete Machine",
-                "Removes Linux and everything in it. Your Mac files stay.",
-                "Delete…",
-                act::DELETE,
-            ),
+            self.button_row("trash.fill", NSColor::systemRedColor(), "Delete Machine", lbl::DELETE, "Delete…", act::DELETE),
         ];
         vec![view(&card(mtm, &rows))]
     }
 
-    fn startup(&mut self) -> Views {
+    /// The outer level's first page: all machines (`machines`), and what else there is to say.
+    fn list(&mut self) -> Views {
+        let list = vstack(self.mtm, &[], 14.0);
+        self.ui.list = Some(list.clone());
+        let l = label(self.mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
+        l.setPreferredMaxLayoutWidth(CARD - 32.0);
+        self.ui.list_note = Some(l.clone());
+        let s = hstack(self.mtm, &[&l], 0.0);
+        s.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 16.0, bottom: 0.0, right: 16.0 });
+        vec![view(&list), s.into_super()]
+    }
+
+    /// The list, or without any machine the start of it all.
+    pub(super) fn machines(&mut self, all: Vec<Shows>, none: bool) -> (Views, Vec<Row>) {
+        let mtm = self.mtm;
+        if none {
+            return (vec![self.first_start()], vec![]);
+        }
+        let hint = label(mtm, "Each is a Linux of its own, with its own apps, files and settings.", 13.0, false, Some(NSColor::secondaryLabelColor()));
+        hint.setContentHuggingPriority_forOrientation(1.0, NSLayoutConstraintOrientation::Horizontal);
+        let new = self.button("New…", act::NEW);
+        new.setImage(symbol("plus", 11.0).as_deref());
+        new.setImagePosition(NSCellImagePosition::ImageLeft);
+        let top = hstack(mtm, &[&hint, &new], 10.0);
+        top.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 4.0, bottom: 0.0, right: 0.0 });
+        size(&top, Some(CARD), None);
+        let (rows, views): (Vec<_>, Vec<_>) = all.into_iter().enumerate().map(|(i, m)| self.machine_row(i, m)).unzip();
+        let all = card(mtm, &views);
+        // more than fit in the window are scrolled
+        let height = all.fittingSize().height;
+        let room = H - 90.0 - 30.0 - 14.0 - 60.0;
+        (vec![view(&top), if height > room { scrolled(mtm, &all, height, room) } else { view(&all) }], rows)
+    }
+
+    fn first_start(&mut self) -> Retained<NSView> {
+        let mtm = self.mtm;
+        let icon = NSImageView::new(mtm);
+        show_logo(mtm, Some(&icon));
+        size(&icon, Some(170.0), Some(170.0));
+        let title = label(mtm, "Gnomac", 34.0, true, None);
+        let text = label(
+            mtm,
+            "A full Linux desktop in a window on your Mac. Pick one, and Gnomac downloads and sets it up. Your Mac's own files and settings aren't touched.",
+            14.0,
+            false,
+            Some(NSColor::secondaryLabelColor()),
+        );
+        text.setAlignment(NSTextAlignment::Center);
+        text.setPreferredMaxLayoutWidth(420.0);
+        let go = self.button("Set Up Linux…", act::NEW);
+        go.setKeyEquivalent(&ns("\r"));
+        go.setControlSize(NSControlSize::Large);
+        go.setFont(Some(&NSFont::systemFontOfSize(15.0)));
+        let s = vstack(mtm, &[&icon, &title, &text, &go], 8.0);
+        s.setAlignment(NSLayoutAttribute::CenterX);
+        s.setCustomSpacing_afterView(20.0, &text);
+        s.setEdgeInsets(NSEdgeInsets { top: 36.0, left: 24.0, bottom: 40.0, right: 24.0 });
+        size(&s, Some(CARD), None);
+        style(&s, &NSColor::colorWithWhite_alpha(0.5, 0.07), 14.0, true);
+        s.into_super()
+    }
+
+    fn machine_row(&mut self, i: usize, m: Shows) -> (Row, Retained<NSView>) {
+        let mtm = self.mtm;
+        let tag = |what: isize| act::ROW + 10 * i as isize + act::IN_ROW.iter().position(|a| *a == what).expect("in a row") as isize;
+        let (letter, color) = match m.desktop {
+            provision::Desktop::Kde => ("K", NSColor::systemBlueColor()),
+            provision::Desktop::Gnome => ("G", NSColor::systemPurpleColor()),
+            provision::Desktop::Omarchy => ("O", NSColor::systemGreenColor()),
+        };
+        let icon = tile(mtm, letter, &color, 36.0);
+        let name = label(mtm, &m.name, 14.0, true, None);
+        one_line(&name);
+        let dot = NSView::new(mtm);
+        size(&dot, Some(8.0), Some(8.0));
+        let (color, state) = match m.dot {
+            text::Dot::Running => (NSColor::systemGreenColor(), "running"),
+            text::Dot::Off => (NSColor::tertiaryLabelColor(), "off"),
+            text::Dot::Busy => (NSColor::systemBlueColor(), "busy"),
+            text::Dot::Unfinished => (NSColor::systemOrangeColor(), "not finished"),
+            text::Dot::Problem => (NSColor::systemRedColor(), "problem"),
+        };
+        style(&dot, &color, 4.0, false);
+        dot.setAccessibilityLabel(Some(&ns(state)));
+        let text = label(mtm, "", 12.0, false, Some(NSColor::secondaryLabelColor()));
+        text.setMaximumNumberOfLines(2);
+        text.cell().expect("a label's cell").setTruncatesLastVisibleLine(true);
+        let below = hstack(mtm, &[&dot, &text], 6.0);
+        let bar = m.bar.then(|| {
+            let bar = NSProgressIndicator::new(mtm);
+            bar.setIndeterminate(false);
+            bar.setControlSize(NSControlSize::Small);
+            bar
+        });
+        let mut views: Vec<&NSView> = vec![&name, &below];
+        views.extend(bar.iter().map(|b| &***b as &NSView));
+        let texts = vstack(mtm, &views, 3.0);
+        let open = self.button(m.button.0, tag(m.button.1));
+        open.setEnabled(m.button.2);
+        let settings = self.button("Settings", tag(act::ENTER));
+        let more = self.more(&m, &tag);
+        more.setHidden(m.bar); // nothing in it can be done during a setup
+        let buttons = hstack(mtm, &[&open, &settings, &more], 6.0);
+        // the texts get what the buttons leave
+        let wide = CARD - 16.0 - 36.0 - 14.0 - 14.0 - buttons.fittingSize().width - 16.0;
+        size(&texts, Some(wide), None);
+        size(&name, Some(wide), None);
+        text.setPreferredMaxLayoutWidth(wide - 14.0);
+        bar.iter().for_each(|b| size(b, Some(wide), None));
+        // a click beside the buttons goes in; not on the whole row, where it would take theirs
+        let into = hstack(mtm, &[&icon, &texts], 14.0);
+        into.setIdentifier(Some(&ns(&m.machine)));
+        let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self.target), Some(sel!(enter:))) };
+        into.addGestureRecognizer(&g);
+        let r = hstack(mtm, &[&into, &buttons], 14.0);
+        r.setEdgeInsets(NSEdgeInsets { top: 12.0, left: 16.0, bottom: 12.0, right: 16.0 });
+        size(&r, Some(CARD), None);
+        r.heightAnchor().constraintGreaterThanOrEqualToAnchor_constant(&texts.heightAnchor(), 24.0).setActive(true);
+        (Row { shows: m, text, bar }, r.into_super())
+    }
+
+    /// The "…" at the end of a machine's row.
+    fn more(&self, m: &Shows, tag: &dyn Fn(isize) -> isize) -> Retained<NSPopUpButton> {
+        let p = NSPopUpButton::initWithFrame_pullsDown(self.mtm.alloc(), NSRect::ZERO, true);
+        p.setAutoenablesItems(false);
+        p.addItemWithTitle(&ns("")); // what the button itself shows
+        if let Some(it) = p.itemAtIndex(0) {
+            it.setImage(symbol("ellipsis", 12.0).as_deref());
+        }
+        if let Some(c) = p.cell().and_then(|c| c.downcast::<NSPopUpButtonCell>().ok()) {
+            c.setArrowPosition(NSPopUpArrowPosition::NoArrow);
+        }
+        p.setAccessibilityLabel(Some(&ns(&format!("More for {}", m.name))));
+        for (title, what, on) in
+            [("Rename…", act::RENAME, m.dot != text::Dot::Problem), ("Shut Down", act::CLOSE, m.can[0]), ("Delete…", act::DELETE, m.can[1])]
+        {
+            let it = menu_item(self.mtm, title, sel!(rowAct:), "");
+            unsafe { it.setTarget(Some(self.target)) };
+            it.setTag(tag(what));
+            it.setEnabled(on);
+            if let Some(menu) = p.menu() {
+                menu.addItem(&it);
+            }
+        }
+        p.setBezelStyle(NSBezelStyle::FlexiblePush); // as tall as the buttons beside it
+        size(&p, Some(44.0), Some(24.0));
+        p
+    }
+
+    /// What belongs to the Mac and the app, not to one machine.
+    fn general(&mut self) -> Views {
         let rows = [
             self.switch_row(
                 "person.crop.circle.fill",
@@ -472,8 +610,8 @@ impl Builder<'_> {
             self.switch_row(
                 "play.circle.fill",
                 NSColor::systemGreenColor(),
-                "Launch the Desktop When Gnomac Opens",
-                "Skip the Launch click.",
+                "Open Linux When Gnomac Opens",
+                "The machine you used last opens by itself.",
                 pref("launch_on_open"),
             ),
             self.switch_row(
@@ -484,6 +622,14 @@ impl Builder<'_> {
                 pref("update_check"),
             ),
             self.button_row("shippingbox.fill", NSColor::systemIndigoColor(), "Version", lbl::NEW_VERSION, "Download", act::DOWNLOAD),
+            self.button_row(
+                "hand.raised.fill",
+                NSColor::systemBlueColor(),
+                "macOS Permissions",
+                "macOS asks once whether Gnomac may use the camera, the microphone or Bluetooth, for all machines. Each machine has its own switches on top.",
+                "Open Settings",
+                act::PRIVACY,
+            ),
         ];
         vec![view(&card(self.mtm, &rows))]
     }
@@ -494,7 +640,7 @@ impl Builder<'_> {
         let content = NSView::new(mtm);
         content.setFrame(NSRect::new(NSPoint::new(SIDEBAR, 0.0), NSSize::new(W - SIDEBAR, H)));
         // in the order of PAGES
-        for page in [self.home(), self.apps(), self.import(), self.permissions(), self.sharing(), self.network(), self.machine(), self.startup()] {
+        for page in [self.home(), self.apps(), self.import(), self.permissions(), self.sharing(), self.network(), self.machine(), self.list(), self.general()] {
             let p = NSStackView::new(mtm);
             p.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
             p.setAlignment(NSLayoutAttribute::Leading);
@@ -518,24 +664,42 @@ impl Builder<'_> {
         sidebar.setMaterial(NSVisualEffectMaterial::Sidebar);
         sidebar.setBlendingMode(NSVisualEffectBlendingMode::BehindWindow);
         sidebar.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(SIDEBAR, H)));
-        let side = NSStackView::new(mtm);
-        side.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
-        side.setAlignment(NSLayoutAttribute::Leading);
-        side.setSpacing(6.0);
-        side.setEdgeInsets(NSEdgeInsets { top: 60.0, left: 16.0, bottom: 20.0, right: 16.0 });
-        for (i, (name, sym, color)) in PAGES.iter().enumerate() {
-            let t = tile(mtm, sym, &color(), 26.0);
-            let l = label(mtm, name, 14.0, false, None);
-            let item = hstack(mtm, &[&t, &l], 10.0);
-            item.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 8.0, bottom: 5.0, right: 8.0 });
-            size(&item, Some(SIDEBAR - 32.0), None);
-            let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self.target), Some(sel!(page:))) };
-            item.addGestureRecognizer(&g);
-            side.addView_inGravity(&item, NSStackViewGravity::Top);
-            if i == 0 {
-                side.setCustomSpacing_afterView(16.0, &item); // Home stands apart, as in Settings apps
+        for inner in [true, false] {
+            let side = NSStackView::new(mtm);
+            side.setOrientation(NSUserInterfaceLayoutOrientation::Vertical);
+            side.setAlignment(NSLayoutAttribute::Leading);
+            side.setSpacing(6.0);
+            side.setEdgeInsets(NSEdgeInsets { top: if inner { 48.0 } else { 60.0 }, left: 16.0, bottom: 20.0, right: 16.0 });
+            if inner {
+                let back = self.button("Machines", act::BACK);
+                back.setBordered(false);
+                back.setImage(symbol("chevron.left", 12.0).as_deref());
+                back.setImagePosition(NSCellImagePosition::ImageLeft);
+                back.setFont(Some(&NSFont::systemFontOfSize(13.0)));
+                back.setContentTintColor(Some(&NSColor::controlAccentColor()));
+                back.setToolTip(Some(&ns("All machines (⌘[)")));
+                let name = label(mtm, "", 15.0, true, None);
+                one_line(&name);
+                size(&name, Some(SIDEBAR - 48.0), None);
+                self.ui.labels.push((lbl::NAME, name.clone()));
+                let head = vstack(mtm, &[&back, &name], 10.0);
+                head.setEdgeInsets(NSEdgeInsets { top: 0.0, left: 8.0, bottom: 0.0, right: 0.0 });
+                side.addView_inGravity(&head, NSStackViewGravity::Top);
+                side.setCustomSpacing_afterView(12.0, &head);
             }
-            self.ui.sidebar.push((item, l));
+            for (name, sym, color) in PAGES.iter().enumerate().filter(|(i, _)| (*i < MACHINES) == inner).map(|p| p.1) {
+                let t = tile(mtm, sym, &color(), 26.0);
+                let l = label(mtm, name, 14.0, false, None);
+                let item = hstack(mtm, &[&t, &l], 10.0);
+                item.setEdgeInsets(NSEdgeInsets { top: 5.0, left: 8.0, bottom: 5.0, right: 8.0 });
+                size(&item, Some(SIDEBAR - 32.0), None);
+                let g = unsafe { NSClickGestureRecognizer::initWithTarget_action(mtm.alloc(), Some(self.target), Some(sel!(page:))) };
+                item.addGestureRecognizer(&g);
+                side.addView_inGravity(&item, NSStackViewGravity::Top);
+                self.ui.sidebar.push((item, l));
+            }
+            pin_top(&side, &sidebar, SIDEBAR);
+            self.ui.levels.push(side);
         }
         let version = label(mtm, &format!("Version {}", env!("CARGO_PKG_VERSION")), 12.0, false, Some(NSColor::secondaryLabelColor()));
         let log = self.button("Show Log…", act::LOG);
@@ -544,7 +708,6 @@ impl Builder<'_> {
         let footer = vstack(mtm, &[&version, &log], 2.0);
         // a place of its own: as the stack's bottom view it sometimes ended up right under the pages
         footer.setFrame(NSRect::new(NSPoint::new(28.0, 20.0), NSSize::new(SIDEBAR - 40.0, 40.0)));
-        pin_top(&side, &sidebar, SIDEBAR);
         sidebar.addSubview(&footer);
         sidebar
     }
@@ -562,7 +725,8 @@ impl Builder<'_> {
             menu.addItem(&it);
             it
         };
-        item("Launch", act::LAUNCH, "");
+        item("Set Up Linux…", act::NEW, "");
+        menu.addItem(&NSMenuItem::separatorItem(mtm));
         let fs = item("Full Screen", act::FULLSCREEN, "f");
         fs.setKeyEquivalentModifierMask(NSEventModifierFlags::Control | NSEventModifierFlags::Option | NSEventModifierFlags::Command);
         item("Shut Down Linux", act::CLOSE, "");
@@ -584,6 +748,7 @@ impl Builder<'_> {
             }
         }
         status.setMenu(Some(&menu));
+        self.ui.status_menu = Some(menu);
         status
     }
 }
@@ -604,6 +769,41 @@ impl From<isize> for Sub {
     }
 }
 
+/// A label for what the user named: never more than its line.
+fn one_line(l: &NSTextField) {
+    l.setMaximumNumberOfLines(1);
+    l.cell().expect("a label's cell").setLineBreakMode(NSLineBreakMode::ByTruncatingTail);
+}
+
+define_class!(
+    /// Starts at the top; AppKit's own starts at the bottom.
+    #[unsafe(super(NSClipView))]
+    #[thread_kind = MainThreadOnly]
+    #[name = "GnomacClip"]
+    struct FromTop;
+
+    impl FromTop {
+        #[unsafe(method(isFlipped))]
+        fn flipped(&self) -> bool {
+            true
+        }
+    }
+);
+
+/// `v`, which is `height` tall, in a place of `room`.
+fn scrolled(mtm: MainThreadMarker, v: &NSView, height: f64, room: f64) -> Retained<NSView> {
+    let s = NSScrollView::new(mtm);
+    let clip: Retained<FromTop> = unsafe { msg_send![mtm.alloc::<FromTop>(), init] };
+    s.setContentView(&clip);
+    s.setDrawsBackground(false);
+    s.setHasVerticalScroller(true);
+    v.setTranslatesAutoresizingMaskIntoConstraints(true);
+    v.setFrameSize(NSSize::new(CARD, height));
+    s.setDocumentView(Some(v));
+    size(&s, Some(CARD), Some(room));
+    view(&s)
+}
+
 fn section(mtm: MainThreadMarker, title: &str) -> Retained<NSView> {
     let l = label(mtm, title, 15.0, true, None);
     let s = hstack(mtm, &[&l], 0.0);
@@ -620,7 +820,6 @@ fn note(mtm: MainThreadMarker, text: &str) -> Retained<NSView> {
     s.into_super()
 }
 
-/// The button of this extra.
 /// The width of the Apps page's columns
 const COLUMN: f64 = 86.0;
 
@@ -640,13 +839,17 @@ fn view<T: AsRef<NSView>>(v: &T) -> Retained<NSView> {
     v.as_ref().retain()
 }
 
-fn menu_item(mtm: MainThreadMarker, title: &str, action: objc2::runtime::Sel, key: &str) -> Retained<NSMenuItem> {
+pub(super) fn menu_item(mtm: MainThreadMarker, title: &str, action: objc2::runtime::Sel, key: &str) -> Retained<NSMenuItem> {
     unsafe { NSMenuItem::initWithTitle_action_keyEquivalent(mtm.alloc(), &ns(title), Some(action), &ns(key)) }
 }
 
-/// The app's own menu: Close Window (⌘W), Quit (⌘Q).
-fn main_menu(mtm: MainThreadMarker) -> Retained<NSMenu> {
+/// The app's own menu: Machines (⌘[), Close Window (⌘W), Quit (⌘Q).
+fn main_menu(mtm: MainThreadMarker, target: &AnyObject) -> Retained<NSMenu> {
     let (main, item, menu) = (NSMenu::new(mtm), NSMenuItem::new(mtm), NSMenu::new(mtm));
+    let back = menu_item(mtm, "Machines", sel!(rowAct:), "[");
+    unsafe { back.setTarget(Some(target)) };
+    back.setTag(act::BACK);
+    menu.addItem(&back);
     menu.addItem(&menu_item(mtm, "Close Window", sel!(performClose:), "w"));
     menu.addItem(&menu_item(mtm, "Quit Gnomac", sel!(terminate:), "q"));
     item.setSubmenu(Some(&menu));
@@ -671,23 +874,47 @@ fn window(mtm: MainThreadMarker) -> Retained<NSWindow> {
     window
 }
 
-/// GNOMAC_PAGE=n opens on page n (docs screenshots)
-fn first_page() -> usize {
-    std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len()).unwrap_or(0)
+/// Where the window opens. GNOMAC_PAGE=n: on page n, of the machine used last (docs screenshots). Else the list, but with one machine
+/// that machine: there is nothing to choose, and the way back is in the sidebar.
+fn open_first(ctrl: &Controller) {
+    let asked = std::env::var("GNOMAC_PAGE").ok().and_then(|p| p.parse().ok()).filter(|p| *p < PAGES.len());
+    match (asked, all().as_slice()) {
+        (Some(p), _) if p < MACHINES => ctrl.enter(&Config::load().machine, p),
+        (Some(p), _) => ctrl.show_page(p),
+        (None, [one]) => ctrl.enter(&one.name, 0),
+        _ => ctrl.show_page(MACHINES),
+    }
+}
+
+pub(super) fn save_picture(v: &NSView, file: &str) {
+    v.layoutSubtreeIfNeeded();
+    let png = v.bitmapImageRepForCachingDisplayInRect(v.bounds()).and_then(|rep| {
+        v.cacheDisplayInRect_toBitmapImageRep(v.bounds(), &rep);
+        unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
+    });
+    if let Err(e) = std::fs::write(file, png.expect("a picture").to_vec()) {
+        eprintln!("{file}: {e}");
+    }
 }
 
 /// A picture of the page in a file. `clicks` (GNOMAC_CLICK, for tests) come first, comma-separated: an app's id clicks its box,
 /// "install" the button, "undo" the one beside it; "yes" or "no" is the answer to questions from then on, which are printed
 /// (without one: no); "launch" is the big button; "cancel" the one that stops a download; "setup" runs setup; "say" prints the Apps page as text; "wait" waits for the work to end; a number waits that many
-/// seconds; "file.png" takes a picture in between.
+/// seconds; "file.png" takes a picture in between. On the outer level: "machines" and "general" are the pages, "back" the way there,
+/// "new" the button, "enter:M", "open:M", "rename:M", "stop:M", "delete:M" and "cancel:M" what a row does (M: its folder), "list" prints the
+/// list as text; "desktop:N" and "type:TEXT" are what is chosen and typed in the next question, "ask:file.png" is a picture of it.
 fn picture(ctrl: &Controller, root: &NSView, file: &str, clicks: &str) {
-    *ANSWER.lock().unwrap() = Some(false);
+    *ANSWER.lock().unwrap() = Some(Answer { yes: false, text: None, desktop: None, file: None });
+    let answer = |f: &dyn Fn(&mut Answer)| f(ANSWER.lock().unwrap().as_mut().expect("the answer"));
     VISIBLE.store(true, Ordering::SeqCst);
-    ctrl.show_page(first_page());
+    ctrl.follow();
+    open_first(ctrl);
+    let m = || cfg().machine;
     for step in clicks.split(',').filter(|s| !s.is_empty()).chain([file]) {
-        if !is_busy() {
+        ctrl.follow();
+        if !is_busy(&m()) {
             let st = app::status(&cfg(), true);
-            shared(|s| {
+            side(&m(), |s| {
                 s.status = Some(st);
                 s.settle();
             });
@@ -696,28 +923,41 @@ fn picture(ctrl: &Controller, root: &NSView, file: &str, clicks: &str) {
         match step {
             "say" => ctrl.say(),
             "wait" => {
-                while is_busy() {
+                while is_busy(&m()) {
                     std::thread::sleep(Duration::from_millis(200));
                 }
             }
             "install" => ctrl.click(act::INSTALL),
             "undo" => ctrl.click(act::UNDO),
-            "yes" | "no" => *ANSWER.lock().unwrap() = Some(step == "yes"),
+            "yes" | "no" => answer(&|a| a.yes = step == "yes"),
+            "machines" => ctrl.show_page(MACHINES),
+            "general" => ctrl.show_page(GENERAL),
+            "back" => ctrl.click(act::BACK),
+            "new" => ctrl.handle(act::NEW),
+            "list" => ctrl.say_list(),
+            _ if step.contains(':') => {
+                let (what, on) = step.split_once(':').unwrap();
+                let row = |what| ctrl.handle_for(on, what);
+                match what {
+                    "enter" => row(act::ENTER),
+                    "open" => row(act::LAUNCH),
+                    "rename" => row(act::RENAME),
+                    "stop" => row(act::CLOSE),
+                    "delete" => row(act::DELETE),
+                    "cancel" => row(act::CANCEL),
+                    "desktop" => answer(&|a| a.desktop = on.parse().ok()),
+                    "type" => answer(&|a| a.text = Some(on.into())),
+                    "ask" => answer(&|a| a.file = Some(on.into())),
+                    "page" => ctrl.show_page(on.parse().unwrap()),
+                    _ => eprintln!("{step}: what is that?"),
+                }
+            }
             "launch" => ctrl.handle(act::LAUNCH),
             "cancel" => ctrl.click(act::CANCEL),
             "setup" => ctrl.handle(act::REPAIR), // as the first launch does it, without opening the desktop
             id if EXTRAS.iter().any(|e| e.0 == id) => ctrl.click(extra_tag(id)),
             n if n.parse::<u64>().is_ok() => std::thread::sleep(Duration::from_secs(n.parse().unwrap())),
-            file => {
-                root.layoutSubtreeIfNeeded();
-                let png = root.bitmapImageRepForCachingDisplayInRect(root.bounds()).and_then(|rep| {
-                    root.cacheDisplayInRect_toBitmapImageRep(root.bounds(), &rep);
-                    unsafe { rep.representationUsingType_properties(NSBitmapImageFileType::PNG, &NSDictionary::new()) }
-                });
-                if let Err(e) = std::fs::write(file, png.expect("a picture").to_vec()) {
-                    eprintln!("{file}: {e}");
-                }
-            }
+            file => save_picture(root, file),
         }
     }
 }
@@ -732,15 +972,17 @@ pub fn run() {
         std::process::exit(2);
     }
     ns_app.setActivationPolicy(if file.is_some() { NSApplicationActivationPolicy::Prohibited } else { NSApplicationActivationPolicy::Regular });
-    if file.is_some() && std::env::var_os("GNOMAC_DARK").is_some() {
-        ns_app.setAppearance(NSAppearance::appearanceNamed(unsafe { NSAppearanceNameDarkAqua }).as_deref());
+    if let (Some(_), Ok(dark)) = (&file, std::env::var("GNOMAC_DARK")) {
+        let name = unsafe { if dark == "0" { NSAppearanceNameAqua } else { NSAppearanceNameDarkAqua } };
+        ns_app.setAppearance(NSAppearance::appearanceNamed(name).as_deref());
     }
     let window = window(mtm);
     let ctrl = mtm.alloc::<Controller>().set_ivars(RefCell::new(Ui::default()));
     let ctrl: Retained<Controller> = unsafe { msg_send![super(ctrl), init] };
     let target: &AnyObject = ctrl.as_ref();
 
-    let mut b = Builder { mtm, target, ui: Ui::default(), pad: 12.0, side: 250.0 };
+    app::take_over();
+    let mut b = Builder::new(mtm, target);
     let root = NSView::new(mtm);
     root.setFrame(NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(W, H)));
     root.addSubview(&b.sidebar());
@@ -753,10 +995,11 @@ pub fn run() {
         return picture(&ctrl, &root, &file, &std::env::var("GNOMAC_CLICK").unwrap_or_default());
     }
     let status_item = b.menu_bar();
-    ns_app.setMainMenu(Some(&main_menu(mtm)));
+    ns_app.setMainMenu(Some(&main_menu(mtm, target)));
 
     *ctrl.ivars().borrow_mut() = b.ui;
-    ctrl.show_page(first_page());
+    ctrl.follow();
+    open_first(&ctrl);
     ns_app.setDelegate(Some(ProtocolObject::from_ref(&*ctrl)));
     let timer = unsafe { NSTimer::scheduledTimerWithTimeInterval_target_selector_userInfo_repeats(0.5, target, sel!(tick:), None, true) };
     unsafe { NSRunLoop::currentRunLoop().addTimer_forMode(&timer, NSModalPanelRunLoopMode) }; // alerts don't stop it
@@ -768,9 +1011,9 @@ pub fn run() {
     window.center();
     ctrl.redraw();
     ctrl.show();
-    let c = cfg();
-    if c.launch_on_open && vm::require().is_ok() {
-        work(&format!("Launching {}", c.desktop.name()), launch);
+    let c = Config::load();
+    if c.launch_on_open && all().iter().any(|m| m.name == c.machine && !m.unfinished) {
+        ctrl.handle_for(&c.machine, act::LAUNCH);
     }
     let _keep = (status_item, ctrl);
     ns_app.run();

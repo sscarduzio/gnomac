@@ -15,10 +15,10 @@ inside() { ssh -q -i "$D/key" -p "$(cat "$D/port")" -o BatchMode=yes -o ConnectT
 says() { grep -q "$1" <<<"$(tail -n "+$FROM" "$GNOMAC_SUPPORT_DIR/gnomac.log")"; }
 mkdir -p "$GNOMAC_SUPPORT_DIR"; touch "$GNOMAC_SUPPORT_DIR/gnomac.log"; FROM=$(($(wc -l <"$GNOMAC_SUPPORT_DIR/gnomac.log") + 1))
 is stopped || { echo "'$M' must be off" >&2; exit 1; }
-printf 'launch_on_open=1\nupdate_check=0\nimmersive=0\n' >"$GNOMAC_SUPPORT_DIR/settings"
+"$BIN" set launch-on-open on; "$BIN" set update-check off; "$BIN" set immersive off
 vars() { for v in GNOMAC_DATA GNOMAC_SUPPORT_DIR GNOMAC_SHARE GNOMAC_DESKTOP GNOMAC_MACHINE GNOMAC_BACKGROUND GNOMAC_PASTEBOARD; do printf -- '--env\n%s=%s\n' $v "${!v}"; done; }
 A=(); while IFS= read -r l; do A+=("$l"); done < <(vars)
-open -n -g "${A[@]}" "$APP"; sleep 1; PID=$(pgrep -nf "^$BIN"); trap 'kill $PID 2>/dev/null; "$BIN" stop' EXIT
+open -n -g "${A[@]}" "$APP"; sleep 1; PID=$(pgrep -nf "^$BIN$"); trap 'kill $PID 2>/dev/null; "$BIN" stop' EXIT
 ok "the app runs" kill -0 "$PID"
 ok "it launches Linux by itself" within 60 is running
 ok "one icon: the desktop's" within 10 icon "UIElement Foreground"
@@ -31,6 +31,6 @@ kill -9 "$(cat "$D/pid")"
 ok "window killed: the app lives and has the icon" within 5 test "$(sleep 2; kind "$PID")" = Foreground
 ok "it says so" says "ended unexpectedly"; ok "and knows that Linux is off" is stopped
 "$BIN" open; ok "opened again, from a terminal" is running; ok "one icon: the desktop's" within 10 icon "UIElement Foreground"
-open -g "$APP"; sleep 2; ok "the app opened again: no second one" test "$(pgrep -f "^$BIN" | wc -l | tr -d ' ')" = 1
+open -g "$APP"; sleep 2; ok "the app opened again: no second one" test "$(pgrep -f "^$BIN$" | wc -l | tr -d ' ')" = 1
 "$BIN" stop; ok "shut down" is stopped; ok "one icon: the app's" within 5 test "$(sleep 2; kind "$PID")" = Foreground
 [ $BAD = 0 ] && echo "all good" || { echo "$BAD failed"; exit 1; }

@@ -4,7 +4,7 @@
 //! Omarchy has no such image without questions or a password for the disk: there Fedora starts once, for this alone, and installs
 //! Omarchy from its own servers on a second disk, which becomes Linux's (guest/omarchy/make.sh).
 use crate::provision::{Desktop, asset, shq};
-use crate::vm::{DISK2, Machine, SLOW, Vm, human_bytes, run_cmd};
+use crate::vm::{DISK2, Machine, SLOW, Vm, human_bytes, run_cmd, write_json, writing};
 use objc2_foundation::{NSNumber, NSString, NSURL, NSURLVolumeAvailableCapacityForImportantUsageKey};
 use std::ffi::{CString, c_int, c_void};
 use std::fs::{DirBuilder, File, Permissions};
@@ -60,7 +60,7 @@ const IMAGE: Image = Image {
 /// What Omarchy needs beside Fedora's image: 3 GB of downloads, 11 GB on the disk, and Fedora's own 3 until it is thrown away.
 const OMARCHY_ROOM: u64 = 25_000_000_000;
 
-const CANCELLED: &str = "cancelled: nothing was kept";
+pub const CANCELLED: &str = "cancelled: nothing was kept";
 
 /// Is Linux usable? cloud-init first: it makes the user and lets the disk grow.
 const CHECK: &str = r#"cloud-init status --wait >/dev/null 2>&1 || true
@@ -95,10 +95,23 @@ pub fn new_machine(vm: &Vm, name: &str, desktop: Desktop, cancel: &AtomicBool, l
     if release && ["sudo ok", "network ok", "disk ok"].iter().all(|w| got.lines().any(|l| l == *w)) {
         return Ok(());
     }
-    Err(format!(
-        "the new machine '{name}' is not usable ({}). It is left in place for inspection; delete it from the Machine page to retry.",
-        got.trim().replace('\n', ", ")
-    ))
+    Err(format!("the new machine '{name}' is not usable ({}). It is left in place for inspection; delete it to try again.", got.trim().replace('\n', ", ")))
+}
+
+/// Give up a machine that was asked for and never made, with what a killed setup may have left of it.
+pub fn forget(vm: &Vm, name: &str) -> Result<(), String> {
+    clear(vm, name)?;
+    vm.forget(name)
+}
+
+/// The folder of a new machine that isn't complete, with the helper that may still run in it: gone.
+fn clear(vm: &Vm, name: &str) -> Result<(), String> {
+    if !crate::app::valid_machine_name(name) {
+        return Err(format!("'{name}' can't be a machine's name"));
+    }
+    let new = vm.root.join(format!(".new-{name}"));
+    Vm { root: new.clone(), ..vm.clone() }.kill(HELPER);
+    std::fs::remove_dir_all(&new).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(format!("{}: {e}", new.display())) })
 }
 
 /// The machine's folder, complete, or an error and nothing.
@@ -112,14 +125,7 @@ fn make(vm: &Vm, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, ca
     let new = root.join(format!(".new-{name}"));
     let private = |dir: &Path| DirBuilder::new().recursive(true).mode(0o700).create(dir).map_err(|e| format!("{}: {e}", dir.display()));
     private(root)?;
-    let clear = || {
-        Vm { root: new.clone(), ..vm.clone() }.kill(HELPER);
-        std::fs::remove_dir_all(&new)
-    };
-    match clear() {
-        Err(e) if e.kind() != ErrorKind::NotFound => return Err(format!("{}: {e}", new.display())), // of a try that was killed
-        _ => {}
-    }
+    clear(vm, name)?; // of a try that was killed
     let made = (|| {
         let work = new.join("work");
         private(&work)?;
@@ -134,10 +140,7 @@ fn make(vm: &Vm, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, ca
         };
         download(image, &what, &file, cancel, log)?;
         log(if desktop.on_fedora() { "Unpacking Linux's disk" } else { "Unpacking the installer" });
-        let about = |distro, version| {
-            let v = serde_json::json!({"desktop": desktop.id(), "distro": distro, "version": version, "user": USER, "cpus": 0, "memory_mib": 0});
-            format!("{v}\n")
-        };
+        let about = |distro, version| serde_json::json!({"desktop": desktop.id(), "distro": distro, "version": version, "user": USER, "cpus": 0, "memory_mib": 0, "unfinished": true});
         let about = if desktop.on_fedora() {
             disk(&file, &new, cancel)?;
             about("fedora", FEDORA)
@@ -145,13 +148,22 @@ fn make(vm: &Vm, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, ca
             let helper = new.join(HELPER);
             private(&helper)?;
             disk(&file, &helper, cancel)?;
-            std::fs::write(helper.join("machine.json"), about("fedora", FEDORA)).map_err(|e| e.to_string())?;
+            let mut v = about("fedora", FEDORA);
+            (v["name"], v["settings"]) = (format!("Installing {}", desktop.name()).into(), serde_json::json!({"clipboard": false}));
+            write_json(&helper.join("machine.json"), &v)?;
             omarchy(&Vm { root: new.clone(), ..vm.clone() }, &new, cancel, log)?;
             std::fs::remove_dir_all(&helper).map_err(|e| e.to_string())?;
             about("archlinux", "")
         };
+        go_on(cancel)?;
+        // with the name and the settings it was asked for with, or got since
+        let _one = writing();
+        let mut about = about;
+        for (k, v) in vm.saved(name)?.iter().filter_map(|v| v.as_object()).flatten() {
+            about[k] = v.clone();
+        }
+        write_json(&new.join("machine.json"), &about)?;
         let done = || -> std::io::Result<()> {
-            std::fs::write(new.join("machine.json"), about)?;
             std::fs::remove_dir_all(&work)?;
             for f in std::fs::read_dir(&new)? {
                 std::fs::set_permissions(f?.path(), Permissions::from_mode(0o600))?;
@@ -159,11 +171,11 @@ fn make(vm: &Vm, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, ca
             Ok(())
         };
         done().map_err(|e| format!("the new machine: {e}"))?;
-        go_on(cancel)?;
-        rename_new(&new, &dir).map_err(|e| format!("{}: {e}", dir.display()))
+        rename_new(&new, &dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+        vm.forget(name) // it is made
     })();
     if made.is_err() {
-        let _ = clear();
+        let _ = clear(vm, name);
     }
     made
 }
@@ -715,8 +727,18 @@ mod tests {
         assert!(names(&root).is_empty(), "nothing is left");
 
         std::fs::create_dir_all(root.join(".new-m/work")).unwrap(); // of a try that was killed
+        vm.ask_for("m", &serde_json::json!({"name": "Mine", "settings": {"dark": true}})).unwrap();
+        assert_eq!(make("m", &image(), &AtomicBool::new(true)).unwrap_err(), CANCELLED);
+        assert_eq!(names(&root), [".new-m.json"], "what was asked for stays until it is given up");
         make("m", &image(), &NO).unwrap();
         assert_eq!(names(&root), ["m"]);
+        let saved = vm.saved("m").unwrap().unwrap();
+        assert!(saved["name"] == "Mine" && saved["settings"]["dark"] == true && saved["unfinished"] == true && saved["user"] == USER);
+        // given up: nothing stays, and nothing else goes
+        std::fs::create_dir_all(root.join(".new-n/work")).unwrap();
+        vm.ask_for("n", &serde_json::json!({})).unwrap();
+        forget(&vm, "n").unwrap();
+        assert!(names(&root) == ["m"] && forget(&vm, "../machines").is_err());
         let dir = root.join("m");
         assert_eq!(names(&dir), ["disk.img", "key", "key.pub", "known_hosts", "machine.json", "seed.iso"]);
         assert!(unpacked(&dir, want.len()) == want);

@@ -88,10 +88,11 @@ pub const ASSETS: &[(&str, &str)] = assets![
 const APP_SIDE: &[&str] =
     &["steps.sh", "chrome.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh", "omarchy/omarchy.asc", "omarchy/alarm.asc", "omarchy/make.sh"];
 
-/// The Linux desktops Gnomac sets up: one machine each. What differs lives in guest/ (GNOME: the files at the top
+/// The Linux desktops Gnomac sets up: a machine has one of them. What differs lives in guest/ (GNOME: the files at the top
 /// level; KDE Plasma: kde/; Omarchy, an experiment: omarchy/) and in the steps marked with the desktop below.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Desktop {
+    #[default]
     Gnome,
     Kde,
     Omarchy,
@@ -116,9 +117,14 @@ impl Desktop {
             Desktop::Omarchy => "Omarchy",
         }
     }
+    /// What a new machine with it is called.
+    pub fn short(self) -> &'static str {
+        if self == Desktop::Kde { "KDE" } else { self.name() }
+    }
     pub fn parse(s: &str) -> Option<Desktop> {
         DESKTOPS.iter().copied().find(|d| d.id() == s)
     }
+    /// The folder of the first one.
     pub fn default_machine(self) -> &'static str {
         match self {
             Desktop::Gnome => "gnome",
@@ -489,8 +495,8 @@ fn look_for_extras() -> String {
     format!("{has}\nfor x in {ids}; do ! grep -q \"^$x \" {STATE_FILE} 2>/dev/null || has_$x || echo \"GONE=$x\"; done")
 }
 
-/// The extras gone from the machine, and those it is to have: once it is set up its own record says so, whatever the
-/// other desktop's machine has; before that, what the user `chose`.
+/// The extras gone from the machine, and those it is to have: once it is set up its own record says so, whatever
+/// other machines have; before that, what the user `chose`.
 fn extras_of(text: &str, desktop: Desktop, chose: &[String]) -> (Vec<&'static str>, Vec<String>) {
     let state = parse_state(text);
     if !state.contains_key(desktop.session()) {

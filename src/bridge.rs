@@ -10,7 +10,7 @@ use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
-use std::sync::{Condvar, Mutex, MutexGuard, Once};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::Duration;
 
 unsafe extern "C" {
@@ -54,15 +54,23 @@ pub enum State {
     NoBluetooth,
 }
 
-struct Passkeys {
-    machine: Option<String>,
-    /// Ready: on. Linux hears of an adapter only then
-    bluetooth: State,
+/// A machine whose Chrome may hear the phone.
+struct Link {
+    machine: String,
+    /// tells it from an earlier one of the same machine
+    id: u32,
     /// the connection, and how it is doing
     ssh: Option<Child>,
     linux: State,
 }
-static PASSKEYS: Mutex<Passkeys> = Mutex::new(Passkeys { machine: None, bluetooth: State::Connecting, ssh: None, linux: State::Connecting });
+
+struct Passkeys {
+    /// Ready: on. Linux hears of an adapter only then
+    bluetooth: State,
+    links: Vec<Link>,
+    made: u32,
+}
+static PASSKEYS: Mutex<Passkeys> = Mutex::new(Passkeys { bluetooth: State::Connecting, links: vec![], made: 0 });
 static CHANGED: Condvar = Condvar::new();
 
 fn passkeys() -> MutexGuard<'static, Passkeys> {
@@ -70,82 +78,104 @@ fn passkeys() -> MutexGuard<'static, Passkeys> {
 }
 
 impl Passkeys {
-    /// `serve` notices, and starts again if there is something to connect.
-    fn hang_up(&mut self) {
-        if let Some(c) = &mut self.ssh {
-            let _ = c.kill();
-        }
-        CHANGED.notify_all();
+    fn link(&mut self, id: u32) -> Option<&mut Link> {
+        self.links.iter_mut().find(|l| l.id == id)
     }
-}
-
-/// How passkeys are doing, for the window.
-pub fn state() -> State {
-    let p = passkeys();
-    match p.bluetooth {
-        _ if p.machine.is_none() => State::Off,
-        State::Ready => p.linux,
-        no => no,
+    /// The Mac listens while Chrome looks for a phone in any of them.
+    fn listen(&self) {
+        unsafe { gnomac_bluetooth_listen(self.links.iter().any(|l| l.linux == State::InUse)) };
     }
-}
-
-/// Let Chrome in this machine hear the phone, or none.
-pub fn connect(machine: Option<&str>) {
-    let mut p = passkeys();
-    if p.machine.as_deref() == machine {
-        return;
-    }
-    (p.machine, p.bluetooth) = (machine.map(String::from), State::Connecting);
-    p.hang_up();
-    drop(p);
-    unsafe { gnomac_bluetooth(machine.is_some()) };
-    keep_connected();
-}
-
-fn keep_connected() {
-    static ONCE: Once = Once::new();
-    ONCE.call_once(|| {
-        std::thread::spawn(|| {
+    /// A thread of its own connects it, again and again until it is dropped.
+    fn add(&mut self, machine: &str) {
+        self.made += 1;
+        let (machine, id) = (machine.to_string(), self.made);
+        self.links.push(Link { machine: machine.clone(), id, ssh: None, linux: State::Connecting });
+        std::thread::spawn(move || {
             loop {
-                let p = CHANGED.wait_while(passkeys(), |p| p.machine.is_none() || p.bluetooth != State::Ready).unwrap_or_else(|e| e.into_inner());
-                let machine = p.machine.clone().unwrap_or_default();
+                let mut p = CHANGED.wait_while(passkeys(), |p| p.bluetooth != State::Ready && p.link(id).is_some()).unwrap_or_else(|e| e.into_inner());
+                if p.link(id).is_none() {
+                    return;
+                }
                 drop(p);
-                let _ = serve(&machine); // Linux is off or still starting: again
+                let _ = serve(&machine, id); // Linux is off or still starting: again
                 std::thread::sleep(Duration::from_secs(1));
             }
         });
-    });
+    }
+}
+
+/// The thread that reads from it notices.
+fn hang_up(ssh: &mut Option<Child>) {
+    if let Some(c) = ssh {
+        let _ = c.kill();
+        let _ = c.wait();
+    }
+}
+
+/// How passkeys are doing in this machine, for the window.
+pub fn state(machine: &str) -> State {
+    let p = passkeys();
+    match (p.links.iter().find(|l| l.machine == machine), p.bluetooth) {
+        (None, _) => State::Off,
+        (Some(l), State::Ready) => l.linux,
+        (_, no) => no,
+    }
+}
+
+/// Let Chrome in this machine hear the phone, or not.
+pub fn connect(machine: &str, on: bool) {
+    let mut p = passkeys();
+    let there = p.links.iter().position(|l| l.machine == machine);
+    let was = p.links.len();
+    match there {
+        None if on => p.add(machine),
+        Some(i) if !on => {
+            hang_up(&mut p.links.remove(i).ssh);
+            p.listen();
+        }
+        _ => return,
+    }
+    CHANGED.notify_all();
+    let now = p.links.len();
+    if was == 0 {
+        p.bluetooth = State::Connecting;
+    }
+    drop(p);
+    if was == 0 || now == 0 {
+        unsafe { gnomac_bluetooth(now > 0) }; // the Mac's is one for all
+    }
 }
 
 /// One connection, until it ends. Linux says "1" while Chrome looks for a phone, else "0", which is also its first word.
-fn serve(machine: &str) -> Result<(), String> {
+fn serve(machine: &str, id: u32) -> Result<(), String> {
     let mut cmd = vm::require()?.ssh(machine)?;
     cmd.arg(format!("exec python3 {}/passkey-sink.py mac", crate::provision::GUEST_DIR));
     let mut child = cmd.stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().map_err(|e| e.to_string())?;
     let mut from_linux = child.stdout.take().unwrap();
     let mut p = passkeys();
-    let stale = p.machine.as_deref() != Some(machine) || p.bluetooth != State::Ready; // meanwhile
-    p.ssh = Some(child);
-    if stale {
-        p.hang_up();
+    let ready = p.bluetooth == State::Ready;
+    match p.link(id) {
+        Some(l) if ready => l.ssh = Some(child),
+        _ => hang_up(&mut Some(child)), // meanwhile
     }
     drop(p);
     let mut said = [0; 64];
     while let Ok(n @ 1..) = from_linux.read(&mut said) {
-        let on = said[n - 1] == b'1';
-        let was = std::mem::replace(&mut passkeys().linux, if on { State::InUse } else { State::Ready });
+        let mut p = passkeys();
+        let Some(l) = p.link(id) else { break };
+        let was = std::mem::replace(&mut l.linux, if said[n - 1] == b'1' { State::InUse } else { State::Ready });
         if was == State::Connecting {
             crate::app::log(&format!("passkeys: connected to '{machine}'"));
         }
-        unsafe { gnomac_bluetooth_listen(on) };
+        p.listen();
     }
-    unsafe { gnomac_bluetooth_listen(false) };
     let mut p = passkeys();
-    p.linux = State::Connecting;
-    if let Some(mut c) = p.ssh.take() {
-        let _ = c.kill();
-        let _ = c.wait();
+    if let Some(l) = p.link(id) {
+        l.linux = State::Connecting;
+        hang_up(&mut l.ssh);
+        l.ssh = None;
     }
+    p.listen();
     Ok(())
 }
 
@@ -156,7 +186,7 @@ extern "C" fn gnomac_bluetooth_is(state: i32) {
     p.bluetooth = [State::Ready, State::Denied, State::NoBluetooth][state as usize];
     if state != 0 {
         crate::app::log("passkeys: Bluetooth is off or not allowed");
-        p.hang_up();
+        p.links.iter_mut().for_each(|l| hang_up(&mut l.ssh));
     }
     CHANGED.notify_all();
 }
@@ -168,10 +198,13 @@ extern "C" fn gnomac_bluetooth_heard(uuid: *const std::ffi::c_char, data: *const
         return;
     }
     let (uuid, data) = unsafe { (CStr::from_ptr(uuid).to_string_lossy(), std::slice::from_raw_parts(data, len)) };
-    if let Some(frame) = passkey_frame(&uuid, data)
-        && let Some(to_linux) = passkeys().ssh.as_mut().and_then(|c| c.stdin.as_mut())
-    {
-        let _ = to_linux.write_all(&frame);
+    if let Some(frame) = passkey_frame(&uuid, data) {
+        // only where Chrome looks for a phone
+        for l in passkeys().links.iter_mut().filter(|l| l.linux == State::InUse) {
+            if let Some(to_linux) = l.ssh.as_mut().and_then(|c| c.stdin.as_mut()) {
+                let _ = to_linux.write_all(&frame);
+            }
+        }
     }
 }
 
@@ -189,9 +222,10 @@ pub fn chrome_runs(o: &Vm, machine: &str) -> bool {
 /// "Gnomac Settings" in Linux (guest/open.py): the engine brings it to this socket in the machine's folder. Any program in Linux
 /// can ask, so only these words count, and nothing runs without the user seeing it.
 const WORDS: [&str; 3] = ["settings", "fullscreen", "update"];
-static ASKED: Mutex<Option<&'static str>> = Mutex::new(None);
+/// (machine, word)
+static ASKED: Mutex<Option<(String, &'static str)>> = Mutex::new(None);
 
-pub fn asked() -> Option<&'static str> {
+pub fn asked() -> Option<(String, &'static str)> {
     ASKED.lock().unwrap().take()
 }
 
@@ -209,6 +243,7 @@ pub fn answer(o: &Vm, machine: &str) {
     }
     let _ = std::fs::remove_file(&socket); // of a Gnomac that is gone
     all.push(socket.clone());
+    let machine = machine.to_string();
     // by macOS's short name for the folder: a socket's path may have 104 bytes, and the folder's own may be longer
     // (not every disk's file system has these)
     let dir = socket.parent().unwrap();
@@ -221,7 +256,7 @@ pub fn answer(o: &Vm, machine: &str) {
                 let _ = c.set_read_timeout(Some(Duration::from_secs(1)));
                 let _ = c.take(20).read_to_string(&mut word);
                 if let Some(w) = WORDS.iter().find(|w| **w == word) {
-                    *ASKED.lock().unwrap() = Some(w);
+                    *ASKED.lock().unwrap() = Some((machine.clone(), w));
                 }
             }
         })),
@@ -260,10 +295,10 @@ mod tests {
                 asked()
             })
         };
-        assert_eq!((say(b"rm -rf /"), say(b"settings"), say(&[b'x'; 99])), (None, Some("settings"), None));
+        assert_eq!((say(b"rm -rf /"), say(b"settings"), say(&[b'x'; 99])), (None, Some(("m".into(), "settings")), None));
         std::fs::remove_file(vm.root.join("m/open.sock")).unwrap(); // the machine was made again
         answer(&vm, "m");
-        assert_eq!(say(b"update"), Some("update"));
+        assert_eq!(say(b"update"), Some(("m".into(), "update")));
         std::fs::remove_dir_all(&fake.root).unwrap();
     }
 
@@ -273,11 +308,12 @@ mod tests {
     #[ignore = "scripts/e2e-passkey.sh runs it"]
     fn made_up_phone() {
         let dir = PathBuf::from(std::env::var("GNOMAC_PHONE").unwrap());
-        (passkeys().machine, passkeys().bluetooth) = (std::env::var("GNOMAC_MACHINE").ok(), State::Ready);
-        keep_connected();
+        let machine = std::env::var("GNOMAC_MACHINE").unwrap();
+        passkeys().bluetooth = State::Ready;
+        passkeys().add(&machine);
         let (mut log, mut last) = (std::fs::File::create(dir.join("state")).unwrap(), State::Off);
         while !dir.join("end").exists() {
-            let now = state();
+            let now = state(&machine);
             if now != last {
                 writeln!(log, "{now:?}").unwrap();
                 last = now;

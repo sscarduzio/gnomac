@@ -4,14 +4,15 @@ A tour of Gnomac with screenshots: the Mac app's pages, the desktop on the Mac, 
 Screenshots: GNOME 51 on Fedora 45, macOS 27, taken with Gnomac 0.3; Linux's window and some pages look different now.
 
 - [The desktop on the Mac](#the-desktop-on-the-mac)
+- [Machines](#machines)
 - [Home](#home)
 - [Apps](#apps)
 - [Import](#import)
 - [Permissions](#permissions)
 - [Sharing](#sharing)
 - [Network](#network)
-- [Machine](#machine)
-- [Startup](#startup)
+- [System](#system)
+- [General](#general)
 - [After updating Gnomac](#after-updating-gnomac)
 
 ## The desktop on the Mac
@@ -25,20 +26,31 @@ Closing the window shuts Linux down. Programs with unsaved work ask first; Cance
 Restart in the desktop's own menu brings Linux back in a new window; Shut Down closes it. In KDE Plasma's own menu a Cancel only holds for two minutes: then
 Plasma goes on and the unsaved text is lost, unless you press **Cancel Logout** in its notice.
 
+## Machines
+
+![The list of machines](screenshots/machines.png)
+
+Gnomac's window begins with a list of all Linux machines on this Mac, the one used last on top: its desktop, whether it runs, when it was last opened and how much of the Mac's disk it takes.
+- **Open** starts it (**Show** brings its window to the front). **Settings**, or a click on its name, goes in: the pages below are all about that one machine. **‹ Machines** (⌘[) leads back.
+- **New…** asks for a desktop and a name, and sets it up. You can go on using the others meanwhile, and choose apps for the new one while it downloads.
+  It starts with the settings of the machine you used last. If setup stops halfway, the list says so, and **Set Up** goes on with it.
+- **…** has **Rename** (only the name in Gnomac changes, nothing in Linux), **Shut Down** and **Delete**, which says what is lost and asks first.
+
+With a single machine Gnomac opens straight inside it. Several can run at once. Each reads the Mac's clipboard only while its window is in front, and what you copy last, anywhere, is what
+pastes. If together they could take more memory than your Mac has to spare, Gnomac asks before it opens another.
+
 ## Home
 
 ![Home page](screenshots/settings-home.png)
 
-Launch or show GNOME, and the settings you change most:
+Open or show Linux, and the settings you change most:
 - **Immersive Mode**: the desktop opens in macOS full screen.
 - **Mac Keyboard Layout**: every key types what it types on the Mac, in any layout, and Linux follows when you choose another one on the Mac. The right Option key types
   the symbols; the left one is Alt in Linux.
 - **Dark Style**, **Resources** (processor cores, memory, size of the disk; applied when Linux starts next). Automatic is all cores but one, and half of the
   Mac's memory, 16 GiB at most. These are limits: Linux takes memory as it needs it and gives unused memory back.
 
-**Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,
-the main button sets up or launches the chosen desktop. See
-[KDE Plasma instead of GNOME](../README.md#kde-plasma-instead-of-gnome) for what differs. [Omarchy](../README.md#omarchy) is there too, as an experiment.
+See [Several machines](../README.md#several-machines) for having GNOME and KDE Plasma side by side, and [Omarchy](../README.md#omarchy) for that experiment.
 
 ![KDE Plasma in its Mac window](screenshots/kde-desktop.png)
 
@@ -60,7 +72,7 @@ In Terminal: `gnomac install chrome telegram claude`, and `gnomac remove` in the
 - **WhatsApp**: there is no WhatsApp for Linux, only other people's apps around its website. This is WhatsApp Web itself, in a
   Chrome window of its own, so it brings Chrome along. Sign in by scanning the code; removing Chrome removes it too.
 - **T3 Code**: the official AppImage, checksum-verified.
-- Each desktop's machine has its own apps. One you remove inside Linux (Software, Discover) shows as not installed and doesn't come
+- Each machine has its own apps. One you remove inside Linux (Software, Discover) shows as not installed and doesn't come
   back by itself. If an app can't be downloaded during setup, setup says so and finishes without it. It stays marked: click Install to try again.
 - Everything else: Software in GNOME or Discover in KDE Plasma (Flathub and Fedora), no password needed.
 
@@ -132,26 +144,27 @@ is in front, and copies a password manager marks as secret stay where they are. 
 ![Network page](screenshots/settings-network.png)
 
 Linux uses the Mac's connection, with its VPN and name servers. A server on port 3000 in Linux is `http://localhost:3000` on the Mac, by itself; other devices can't reach it.
-If the Mac already uses that port, it stays the Mac's and Linux shows a message. The Mac's own servers are at `host.docker.internal` in Linux.
+If the Mac or another machine already uses that port, it stays theirs and Linux shows a message. The Mac's own servers are at `host.docker.internal` in Linux.
 
-## Machine
+## System
 
-![Machine page](screenshots/settings-machine.png)
+![System page](screenshots/settings-machine.png)
 
-Shut Down, Resources, snapshots (take and restore; Linux shuts down for them), **Repair** (reruns
+The name, Shut Down, Resources, snapshots (take and restore; Linux shuts down for them), **Repair** (reruns
 setup: only steps that are out of date or broken run), and Delete. **Setup** shows how many setup steps are current. "Unknown"
 anywhere means Linux didn't answer; Gnomac keeps asking.
 
-Each machine is a folder on the Mac, `~/Library/Application Support/Gnomac/machines/<machine>/`, with Linux's disk in it. The disk can grow to 100 GB and takes only what is in it.
+Each machine is a folder on the Mac, `~/Library/Application Support/Gnomac/machines/<machine>/`, with Linux's disk and its settings in it. The disk can grow to 100 GB and takes only what is in it.
 If the Mac loses power or crashes, the last moments of work in Linux can be missing; the order of what was written is kept, so the disk itself should stay intact.
 If only Linux or Gnomac crashes, nothing is lost that Linux had confirmed as saved.
 Machines that Gnomac 0.3 and older made are in OrbStack; this version leaves them alone.
 
-## Startup
+## General
 
-![Startup page](screenshots/settings-startup.png)
+![General page](screenshots/settings-general.png)
 
-Open Gnomac at login, and launch the desktop when Gnomac opens.
+What belongs to the Mac, not to one machine: open Gnomac at login, and open the machine you used last when Gnomac opens.
+**macOS Permissions** opens System Settings: macOS asks once for the camera, the microphone and Bluetooth, for all machines.
 
 **Check for New Versions** (on by default): once a day Gnomac asks GitHub's public API for its latest release, an
 anonymous request that sends nothing about you or your Mac. When a newer Gnomac exists, the **Version** row says so
@@ -165,7 +178,7 @@ such request.
 A new Gnomac version can change how the machine is set up (new fixes inside Linux). When Gnomac opens and the running
 machine was last set up by another version (the machine records which), it asks once per launch:
 - **Update Now** runs only the changed steps (usually seconds), and says so if Linux has to restart for them.
-- **Later** changes nothing; Gnomac asks again next time it opens, or use **Repair** on the Machine page.
+- **Later** changes nothing; Gnomac asks again next time it opens, or use **Repair** on the System page.
 
 **Update System** (menu-bar item, or `gnomac update`) also brings setup up to date after updating Linux packages.
 A machine that was never set up isn't asked about: it shows **Set Up** instead. While `gnomac setup` or `gnomac update` runs in a

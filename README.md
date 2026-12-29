@@ -43,8 +43,8 @@ Releases are not signed with an Apple Developer ID yet, so macOS blocks the firs
 Open it once, then go to System Settings → Privacy & Security and click **Open Anyway**; after that it opens normally.
 
 ## Use
-Open `Gnomac.app`, choose GNOME or KDE Plasma, and click **Set Up** (KDE Plasma took 6 to 9 minutes on an M1 Max, mostly downloads), then
-**Launch**. A menu-bar item opens the desktop, shuts Linux down and updates it.
+Open `Gnomac.app`, click **Set Up Linux…**, choose KDE Plasma or GNOME, and wait (KDE Plasma took 6 to 9 minutes on an M1 Max, mostly downloads). From then on
+**Open** starts it. The window lists all your Linux machines; a menu-bar item opens them, shuts Linux down and updates it.
 
 ![Gnomac](docs/screenshots/settings-home.png)
 
@@ -63,22 +63,26 @@ The desktop's own power menu works too: **Restart** brings Linux back in a new w
 
 | Page | Settings |
 |---|---|
-| Home | Launch / show the desktop, and choose which; **Immersive Mode** (it opens in macOS full screen), **Mac Keyboard Layout** (Linux types what the Mac types, key for key, and follows when another layout is chosen; the right Option key types the symbols, the left one is Alt), **Dark Style**, **Resources** (CPU, memory, size of the disk) |
+| **Machines** | All Linux machines on this Mac: open one, go into its settings, add, rename, shut down or delete |
+| **General** | Open Gnomac at login (a LaunchAgent written only when you turn it on), open the machine used last when Gnomac opens, check for new versions, macOS's permissions |
+| *In a machine:* Home | Open / show the desktop; **Immersive Mode** (it opens in macOS full screen), **Mac Keyboard Layout** (Linux types what the Mac types, key for key, and follows when another layout is chosen; the right Option key types the symbols, the left one is Alt), **Dark Style**, **Resources** (CPU, memory, size of the disk) |
 | Apps | Tick what you want, untick what you don't, and click once. Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned). Below them the coding agents: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, each from its maker, some with a desktop app as a separate choice. Everything else from Software or Discover inside Linux, with no password |
 | Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts, GitHub sign-in |
 | Permissions | The Mac's camera and microphone in Linux (off at first; macOS asks once for each; they are on only while a Linux program uses them), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, no passwords in Linux |
 | Sharing | Clipboard, the shared folder |
 | Network | How to reach Linux's servers from the Mac |
-| Machine | Shut Down, Resources, snapshots (take/restore), Repair (reruns setup), Delete |
-| Startup | Open Gnomac at login (a LaunchAgent written only when you turn it on), launch the desktop when Gnomac opens, check for new versions |
+| System | Name, Shut Down, Resources, snapshots (take/restore), Repair (reruns setup), Delete |
 
 Dark Style and the keyboard layout apply at once; Immersive Mode, the clipboard switch and Resources the next time Linux starts.
 The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|clipboard|launch-on-open|update-check on|off`, and `gnomac help` for the rest.
 
-### KDE Plasma instead of GNOME
-Home → Quick Settings → **Desktop** switches between GNOME and KDE Plasma (`gnomac setup --desktop kde` in a terminal).
-Each desktop has its own machine (`gnome` and `gnomac-kde`, or the ones you name), so switching never touches the other
-one, and Gnomac refuses to set up a machine for a second desktop: pick KDE Plasma, then click **Set Up**.
+### Several machines
+**New…** in the list sets up one more Linux, with any desktop; two of the same kind are fine. Each has its own disk, apps and settings, and nothing one does touches another.
+A new one starts with the settings of the machine you used last. In a terminal: `gnomac machines` lists them, `gnomac --machine NAME COMMAND` is about one of them,
+and `gnomac --machine "Work" setup --desktop gnome` sets up a new one. Without `--machine`, commands are about the machine used last.
+
+Several can run at once, each in its own window. The Mac's clipboard goes to the one in front; the camera and the microphone can be used in all of them.
+If they could take more memory than the Mac has to spare, Gnomac asks before it opens another.
 
 ### Clipboard
 Text and pictures you copy on one side paste on the other, up to 10 MB. The Mac's clipboard is read only while Linux's window is in front. Copies that a password manager marks as secret stay on the Mac.
@@ -86,7 +90,7 @@ Turn it off in Sharing → **Share Clipboard**.
 
 ### Linux's servers on the Mac
 A server on port 3000 in Linux is at `http://localhost:3000` on the Mac, by itself, for as long as it runs. Other devices on your network can't reach it.
-A port the Mac already uses stays the Mac's, and Linux shows a message. In Linux, the Mac's own servers are at `host.docker.internal`.
+A port the Mac (or another machine) already uses stays theirs, and Linux shows a message. In Linux, the Mac's own servers are at `host.docker.internal`.
 Linux uses the Mac's connection, with its VPN and name servers.
 
 ### Updates
@@ -122,12 +126,12 @@ macOS still shows a few things over a full-screen app. These are your Mac's sett
 - **Dock** appears when the pointer reaches its edge. Desktop & Dock → Position on screen puts it on another side.
 - **Hot corners** (Desktop & Dock → Hot Corners…) fire in full screen too.
 
-### Machines and settings
-The machine is called `gnome` (KDE Plasma's: `gnomac-kde`). To use another one, set `machine.gnome=<name>` or
-`machine.kde=<name>` in `~/Library/Application Support/gnomac/settings` (and `machine=`, the selected desktop's), or
-`GNOMAC_MACHINE=<name>` for one command.
+### Names and folders
+A machine's name can be changed at any time. Its folder keeps its name (`gnomac-kde`, `gnome`, then `gnomac-kde-2`...), and nothing in Linux changes. Its settings are in the
+folder, in `machine.json`.
 
-Links open Gnomac's pages from the Mac: `gnomac://settings`, `gnomac://settings/machine` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first).
+Links open Gnomac's pages from the Mac: `gnomac://machines`, `gnomac://settings` and `gnomac://settings/system` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first). They are about the machine used last;
+*Gnomac Settings* inside Linux opens the settings of that Linux.
 
 ### Where Linux comes from
 Gnomac downloads Fedora's official image for virtual machines (Fedora 45 today, 570 MB) from Fedora, checks it against the checksum that
@@ -136,7 +140,7 @@ is part of the app, and makes the machine's disk from it. The disk can grow to 1
 **Machines from Gnomac 0.3 and older are in OrbStack.** This version doesn't open, change or delete them: it sets up a new one. OrbStack isn't needed any more.
 
 ### Omarchy
-**Desktop** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
+**New…** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
 of Omarchy's own installer, in a machine of its own. Two things differ from that installer: the disk isn't encrypted (the Mac's is, with FileVault), and there is no lock
 screen (the Mac has one). Cmd is Omarchy's Super key; as Cmd-Space is Spotlight's, Omarchy's menu also opens with Option-Space. Apps come from Omarchy's own menu, and *Update System* runs its own update.
 
@@ -163,14 +167,14 @@ A new Gnomac version may change setup. When Gnomac opens and the running machine
 (recorded in the machine), it
 asks once per launch whether to update it: **Update Now** runs only the steps that changed (each step records a
 version plus a hash of the code and files it uses), usually in seconds, and says so if Linux has to restart for them; **Later** leaves the
-machine as it is. Settings → Machine shows "*n* of *m* setup steps current"; **Repair** (or `gnomac setup`) and
+machine as it is. System, in the machine, shows "*n* of *m* setup steps current"; **Repair** (or `gnomac setup`) and
 **Update System** bring it up to date any time.
 
 <img src="docs/screenshots/setup-upgrade-prompt.png" alt="Update the GNOME machine prompt" width="260">
 
 ### New versions
 Once a day Gnomac asks GitHub's public releases API whether a newer version exists (anonymous; nothing about you is
-sent) and shows "Gnomac X is available" with a Download button in Settings → Startup. Turn off **Check for New
+sent) and shows "Gnomac X is available" with a Download button in Machines → General. Turn off **Check for New
 Versions** there to stop the request.
 
 ## Build

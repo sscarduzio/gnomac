@@ -13,7 +13,7 @@
 | `src/vm.rs` | The machines: folders with Linux's disk, its ssh key and `machine.json`; start and stop, snapshots, resources; runs scripts in Linux over ssh (script on stdin) |
 | `src/first.rs` | A new machine: downloads and checks Fedora's image, makes the disk, the ssh key and the first start's settings |
 | `src/provision.rs` | What differs between GNOME and KDE (`Desktop`), the ordered step list, the asset table (`include_str!`), versioning, the skip/run rule, what a machine recorded |
-| `src/app.rs` | Operations shared by GUI and CLI: status, setup, open and close, update, delete; settings file |
+| `src/app.rs` | Operations shared by GUI and CLI: status, setup, open and close, update, delete; the settings (`Store`) |
 | `src/bridge.rs` | Phone passkeys: between Chrome in Linux and the Mac's Bluetooth (`src/bluetooth.swift`) |
 | `src/chrome.rs`, `src/dotfiles.rs`, `src/t3.rs` | The imports |
 | `src/gui/` | AppKit window + menu-bar item via `objc2`: `mod.rs` (shared state, worker, poller, controller), `actions.rs` (what controls do, redraw), `text.rs` (every status text, pure and tested), `pages.rs` (widgets, one function per page), `hotkey.rs` (Control-Option-Command-F) |
@@ -26,9 +26,10 @@
   `apply_`, and every variable and helper they use, directly or not (`step_code`; comments don't count). Editing
   a file under `guest/`, a package list or a helper reruns exactly the steps that use it, on the desktops that use it:
   a KDE-only change means nothing to a GNOME machine.
-- **One machine per desktop.** Settings remember a machine for each (`machine.gnome=`, `machine.kde=`). The first thing
-  setup writes is the desktop's name, `~/.config/gnomac/desktop`; setup and opening refuse a machine made for the other
-  one.
+- **A machine has one desktop.** The first thing setup writes is the desktop's name, `~/.config/gnomac/desktop`; setup and opening refuse a machine made for another
+  one, whatever name, setting or override points at it.
+- **A machine is its folder.** The folder's name never changes; the name people see is in `machine.json`. A new one is noted down as `.new-<name>.json` (desktop, name, settings), so it
+  is in the list and has settings while it is still downloading; `first.rs` merges that into the folder's `machine.json`. `unfinished` stays there until setup came to its end once.
 - One setup or update of a machine at a time: a lock file next to the settings, shared by the app and the CLI.
 - The picture timing (`kde/hold.cpp`, `gnome/hold.c`) is compiled in Linux, so it fits the KWin or GNOME that is there. If it doesn't fit, or the desktop
   crashed with it (GNOME: within a minute), it starts without: the desktop comes up either way.
@@ -47,13 +48,13 @@ the login keyring is unencrypted, GNOME's lock screen and user switching are loc
 `egui`/`iced`/`slint` would draw non-native widgets and pull a renderer for what is two dozen buttons and labels.
 The cost is some `unsafe` and verbose constructors, contained in `src/gui/`. The look (sidebar of colored symbol tiles,
 a hero card, cards of switch rows) is plain `NSStackView`s with layer-backed rounded fills; there are no nibs.
-Preferences live in the Mac-side settings file and are pushed into the machine by `guest/prefs.sh` (gsettings on
+Preferences live in each machine's `machine.json`, those of the app itself and the machine used last in `app.json` (`~/Library/Application Support/gnomac/`), and are pushed into the machine by `guest/prefs.sh` (gsettings on
 the live GNOME session bus).
 Immersive Mode starts the engine's window in macOS full screen; `gnomac fullscreen` and Control-Option-Command-F switch it live.
 Work runs on threads that write to one `Mutex`; a 0.5 s main-thread timer redraws from it, and a poller refreshes
 status every 3 s while the window is on screen or something is changing, every 30 s otherwise. **Looking never starts a
-stopped machine**: everything but setup and opening looks inside through `Vm::peek`, which gives up when Linux is off, and has a deadline. A question Linux didn't answer is shown as unknown, never as "no". A status
-is about one machine, and dropped when another one is selected. A panicking action ends as an error instead of leaving
+stopped machine**: everything but setup and opening looks inside through `Vm::peek`, which gives up when Linux is off, and has a deadline. A question Linux didn't answer is shown as unknown, never as "no". The window keeps
+status, progress and messages for each machine (`Side`). A panicking action ends as an error instead of leaving
 the app busy. Settings are read from disk for every change (`gnomac set` in a terminal changes
 them too), read again right before a write, and written atomically; a `GNOMAC_MACHINE` or `GNOMAC_DESKTOP` override is
 never saved.
@@ -92,7 +93,7 @@ Branch `open-base` of this repository, with its own history. `scripts/bundle.sh`
 
 ## Desktops
 `provision::Desktop` is the table of desktops. Steps in `STEPS` belong to one desktop or (most of them) to all; the
-machine records its own in `~/.config/gnomac/desktop`; whatever else differs in the app is a method of `Desktop`. `GNOMAC_DESKTOP` overrides the setting, like `GNOMAC_MACHINE`.
+machine records its own in `~/.config/gnomac/desktop`; whatever else differs in the app is a method of `Desktop`. `GNOMAC_DESKTOP` and `GNOMAC_MACHINE` choose for one command.
 
 | | GNOME | KDE Plasma |
 |---|---|---|
@@ -135,6 +136,14 @@ Camera, microphone, sound and clipboard are the engine's, passkeys the app's.
 entitlements) and notarization run only when their secrets exist; until then releases are signed with Gnomac's own certificate and users
 allow them once in System Settings → Privacy & Security → Open Anyway. The same workflow bumps the Homebrew cask in `<owner>/homebrew-tap` when
 `TAP_GITHUB_TOKEN` is set. Details: [docs/releasing.md](docs/releasing.md).
+
+## Settings of older versions
+Gnomac 0.3 kept one set for all machines in `~/Library/Application Support/gnomac/settings`. That file is only read, so going back to 0.3 finds it as it was: a machine without settings of its own
+gets them from there when the app starts (`take_over`), and so does the first new one.
+
+## Several machines at once
+Each has its own process, window, ports and sockets. A window reads the Mac's clipboard only while it is in front; a copy in any Linux goes to the Mac. Each opens the camera and the
+microphone for itself, and macOS shares them. The Mac's Bluetooth is one: it listens while Chrome in any of them waits for a phone, and only those hear it (`bridge.rs`).
 
 ## New machines
 

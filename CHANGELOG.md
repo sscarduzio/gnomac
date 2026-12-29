@@ -4,6 +4,13 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 
 ## Unreleased
 
+- **All your Linux machines in one list.** Gnomac's window begins with it: open, rename, shut down or delete each, and set up new ones, also several with the same desktop.
+  Going into one shows the pages you know, about that machine only; "‹ Machines" (⌘[) leads back. The Desktop choice on Home is gone.
+- **Each machine has its own settings.** What you had set applies to the machines you have, and to the first new one. Opening at login, opening Linux with Gnomac and the check for
+  new versions are for all, under General.
+- **Two at once:** machines can run side by side. If your Mac may be short of memory for it, Gnomac asks first.
+- **In Terminal:** `gnomac machines`, `gnomac --machine NAME ...` and `gnomac rename NAME`. `gnomac setup` on a Mac without a machine now sets up KDE Plasma, as the window
+  suggests, not GNOME: `--desktop gnome` for that. Commands are about the machine used last. The `machine=` lines in the old settings file are no longer read once a machine was used.
 - **H.264 video in Firefox is decoded by the Mac's video chip**, as VP9 is. Setup adds RPM Fusion's free repository to the machine for it (10 MB to download).
 - **KDE: full-screen video stays smooth.** After some seconds a video at 60 pictures a second could fall to 40: Plasma sent each picture just before the Mac took
   the next one, and every third came too late. Now none do, and each is on the screen a sixtieth of a second sooner.

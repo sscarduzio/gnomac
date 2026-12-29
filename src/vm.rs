@@ -1,15 +1,18 @@
 //! Linux machines on Gnomac's own engine. A machine is a folder in `machines_dir()`: Linux's disk, its ssh key, machine.json.
 //! The engine (start.sh) runs it and holds the folder's `lock` meanwhile; everything inside Linux goes over ssh.
+use crate::app::Config;
+use crate::provision::Desktop;
 use serde_json::Value;
-use std::fs::File;
+use std::fs::{DirBuilder, File};
 use std::io::{BufRead, BufReader, ErrorKind, Write};
 use std::os::fd::AsRawFd;
-use std::os::unix::fs::{FileExt, MetadataExt, OpenOptionsExt};
+use std::os::unix::ffi::OsStrExt;
+use std::os::unix::fs::{DirBuilderExt, FileExt, MetadataExt, OpenOptionsExt};
 use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Output, Stdio};
-use std::sync::Mutex;
 use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
 
 /// GNOMAC_DATA: tests keep their machines apart from the user's.
@@ -27,18 +30,37 @@ pub fn require() -> Result<Vm, String> {
     let ours = || crate::app::bundle_path().map(|app| app.join("Contents/Resources/start.sh"));
     let engine = std::env::var_os("GNOMAC_ENGINE").map(PathBuf::from).or_else(ours).filter(|p| p.is_file());
     let engine = engine.ok_or("the part of Gnomac that runs Linux is missing (start.sh): install Gnomac again")?;
-    Ok(Vm { bin: "/usr/bin/ssh".into(), engine, root: machines_dir() })
+    Ok(Vm { engine, ..files() })
+}
+
+/// The same for what only reads and writes in the machines' folders: it needs no engine.
+pub fn files() -> Vm {
+    Vm { bin: "/usr/bin/ssh".into(), engine: PathBuf::new(), root: machines_dir() }
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Machine {
+    /// its folder, which stays; also what Linux is called
     pub name: String,
+    /// what people call it
+    pub called: String,
+    pub desktop: Desktop,
+    /// its folder is there. No: it was asked for, and setup hasn't made it yet (`Vm::ask_for`)
+    pub made: bool,
+    /// its first setup hasn't come to the end
+    pub unfinished: bool,
+    /// when Linux last started
+    pub opened: Option<SystemTime>,
+    /// why nothing is known of it
+    pub problem: Option<String>,
     /// "running" or "stopped"
     pub state: String,
     pub distro: String,
     pub version: String,
     /// what the disk takes on the Mac
     pub disk_bytes: u64,
+    /// what the Mac gets back without it: the disk, and what only its snapshots have
+    pub space: u64,
     pub user: String,
 }
 
@@ -99,6 +121,11 @@ impl Resources {
     }
 }
 
+/// Together the machines may take so much memory that little is left for the Mac itself (in MiB).
+pub fn short_of_memory(machines: u64, mac: u64) -> bool {
+    machines + (4 << 10) > mac
+}
+
 /// The formats a disk can have; the first one there counts.
 const FORMATS: [&str; 2] = ["qcow2", "img"];
 
@@ -110,6 +137,16 @@ fn image(dir: &Path, name: &str) -> Option<PathBuf> {
 /// Linux's disk in a machine's folder.
 pub fn disk(dir: &Path) -> Result<PathBuf, String> {
     image(dir, "disk").ok_or_else(|| format!("there is no Linux disk in {}", dir.display()))
+}
+
+/// The bytes of a file that no copy of it shares: what deleting it brings.
+fn own_bytes(file: &Path) -> u64 {
+    let Ok(path) = std::ffi::CString::new(file.as_os_str().as_bytes()) else { return 0 };
+    let mut want: libc::attrlist = unsafe { std::mem::zeroed() };
+    (want.bitmapcount, want.forkattr) = (libc::ATTR_BIT_MAP_COUNT, libc::ATTR_CMNEXT_PRIVATESIZE);
+    let mut got = [0u8; 12]; // the length of the answer, and the answer
+    let r = unsafe { libc::getattrlist(path.as_ptr(), (&raw mut want).cast(), got.as_mut_ptr().cast(), got.len(), libc::FSOPT_ATTR_CMN_EXTENDED) };
+    if r == 0 { u64::from_ne_bytes(got[4..].try_into().unwrap()) } else { 0 }
 }
 
 /// The size Linux sees: a raw disk's own; a qcow2 has it in its header (bytes 24 to 31).
@@ -264,7 +301,27 @@ pub struct Vm {
 }
 
 /// Why Linux ended by itself, for the window to say, once: it crashed, or was killed.
-pub static ENDED: Mutex<Option<String>> = Mutex::new(None);
+/// (machine, why)
+pub static ENDED: Mutex<Vec<(String, String)>> = Mutex::new(vec![]);
+
+/// Held while a machine.json is changed, or a machine gets its folder: nobody writes what the other then loses.
+pub fn writing() -> MutexGuard<'static, ()> {
+    static WRITING: Mutex<()> = Mutex::new(());
+    WRITING.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Written whole or not at all.
+pub fn write_json(file: &Path, v: &Value) -> Result<(), String> {
+    let new = file.with_file_name(format!(".{}.{}", file.file_name().unwrap_or_default().to_string_lossy(), std::process::id()));
+    std::fs::write(&new, format!("{v:#}\n")).and_then(|_| std::fs::rename(&new, file)).map_err(|e| format!("settings not saved: {e}"))
+}
+
+pub fn read_json(file: &Path) -> Result<Option<Value>, String> {
+    match std::fs::read_to_string(file) {
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        t => t.ok().and_then(|t| serde_json::from_str(&t).ok()).filter(Value::is_object).map(Some).ok_or_else(|| format!("{} can't be read", file.display())),
+    }
+}
 
 impl Vm {
     /// The machine's folder, if there is such a machine. Everything that changes or deletes files starts here: a name can't
@@ -290,26 +347,92 @@ impl Vm {
         self.folder(name)?.ok_or_else(|| format!("there is no machine '{name}'"))
     }
 
-    pub fn machines(&self) -> Result<Vec<Machine>, String> {
-        let names = match std::fs::read_dir(&self.root) {
-            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(vec![]),
-            r => r.map_err(|e| format!("{}: {e}", self.root.display()))?.flatten().filter_map(|e| e.file_name().into_string().ok()),
-        };
-        let mut names: Vec<String> = names.filter(|n| crate::app::valid_machine_name(n)).collect();
-        names.sort();
-        names.iter().filter_map(|n| self.machine(n).transpose()).collect()
+    /// What is known of a machine that setup hasn't made yet, beside the place where its folder will be.
+    fn draft(&self, name: &str) -> PathBuf {
+        self.root.join(format!(".new-{name}.json"))
     }
 
+    fn file(&self, name: &str) -> Result<PathBuf, String> {
+        Ok(self.folder(name)?.map_or_else(|| self.draft(name), |dir| dir.join("machine.json")))
+    }
+
+    /// What is saved about a machine, made or only asked for. None: there is no such machine.
+    pub fn saved(&self, name: &str) -> Result<Option<Value>, String> {
+        read_json(&self.file(name)?)
+    }
+
+    pub fn change(&self, name: &str, change: impl FnOnce(&mut Value)) -> Result<(), String> {
+        let _one = writing();
+        let mut v = self.saved(name)?.ok_or_else(|| format!("there is no machine '{name}'"))?;
+        change(&mut v);
+        write_json(&self.file(name)?, &v)
+    }
+
+    /// Note down a new machine, for setup to make. Its name is taken from then on.
+    pub fn ask_for(&self, name: &str, about: &Value) -> Result<(), String> {
+        if self.folder(name)?.is_some() {
+            return Err(format!("there is a machine '{name}' already"));
+        }
+        let failed = |e: std::io::Error| format!("{}: {e}", self.root.display());
+        DirBuilder::new().recursive(true).mode(0o700).create(&self.root).map_err(failed)?;
+        File::create_new(self.draft(name)).and_then(|mut f| f.write_all(format!("{about:#}\n").as_bytes())).map_err(failed)
+    }
+
+    /// The opposite, also once setup has made it.
+    pub fn forget(&self, name: &str) -> Result<(), String> {
+        self.folder(name)?; // a name that leads nowhere else
+        std::fs::remove_file(self.draft(name)).or_else(|e| if e.kind() == ErrorKind::NotFound { Ok(()) } else { Err(e.to_string()) })
+    }
+
+    /// Can a new machine have this name? Not if anything at all is in its place.
+    pub fn free(&self, name: &str) -> bool {
+        [name.to_string(), format!(".new-{name}")].iter().all(|n| self.root.join(n).symlink_metadata().is_err()) && !self.draft(name).exists()
+    }
+
+    /// All of them, those that setup hasn't made yet too, those that aren't finished first, then the one used last. One that can't be read says why.
+    pub fn machines(&self) -> Result<Vec<Machine>, String> {
+        let names = match std::fs::read_dir(&self.root) {
+            // a link to a disk that isn't connected is not "no machines"
+            Err(e) if e.kind() == ErrorKind::NotFound && self.root.ancestors().all(|p| p.symlink_metadata().is_err() || p.exists()) => return Ok(vec![]),
+            r => r.map_err(|e| format!("{}: {e}", self.root.display()))?.flatten().filter_map(|e| e.file_name().into_string().ok()),
+        };
+        let mut names: Vec<String> = names
+            .map(|n| n.strip_prefix(".new-").and_then(|n| n.strip_suffix(".json")).map(String::from).unwrap_or(n))
+            .filter(|n| crate::app::valid_machine_name(n))
+            .collect();
+        names.sort();
+        names.dedup();
+        let broken = |n: &String, e| Machine { name: n.clone(), called: n.clone(), made: true, problem: Some(e), ..Default::default() };
+        let mut all: Vec<Machine> = names.iter().filter_map(|n| self.look(n).unwrap_or_else(|e| Some(broken(n, e)))).collect();
+        all.sort_by_key(|m| (!m.unfinished, std::cmp::Reverse(m.opened), m.called.to_lowercase()));
+        Ok(all)
+    }
+
+    /// A machine that is there.
     pub fn machine(&self, name: &str) -> Result<Option<Machine>, String> {
-        let Some(dir) = self.folder(name)? else { return Ok(None) };
-        let v = settings(&dir)?;
+        Ok(self.look(name)?.filter(|m| m.made))
+    }
+
+    fn look(&self, name: &str) -> Result<Option<Machine>, String> {
+        let Some(v) = self.saved(name)? else { return Ok(None) };
+        let dir = self.folder(name)?;
         let s = |k: &str| v[k].as_str().unwrap_or_default().to_string();
+        let disk = dir.as_deref().and_then(|d| disk(d).ok()?.metadata().ok()).map_or(0, |m| m.blocks() * 512);
+        let kept = dir.iter().flat_map(|d| std::fs::read_dir(d.join("snapshots"))).flatten().flatten().map(|f| own_bytes(&f.path())).sum::<u64>();
+        let c = Config::saved_in(name, &v);
         Ok(Some(Machine {
             name: name.into(),
+            called: c.name,
+            desktop: c.desktop,
+            made: dir.is_some(),
+            unfinished: dir.is_none() || v["unfinished"] == true,
+            opened: dir.as_ref().and_then(|d| d.join("pid").metadata().ok()?.modified().ok()), // written at each start
+            problem: None,
             state: if self.running(name)? { "running" } else { "stopped" }.into(),
             distro: s("distro"),
             version: s("version"),
-            disk_bytes: disk(&dir).ok().and_then(|d| d.metadata().ok()).map_or(0, |m| m.blocks() * 512),
+            disk_bytes: disk,
+            space: disk + kept,
             user: s("user"),
         }))
     }
@@ -338,7 +461,10 @@ impl Vm {
         cmd.env("QUIET", "1"); // no dialogs of its own: we say what went wrong
         cmd.env("CPUS", r.cpu.to_string()).env("RAM", r.memory_mib.to_string());
         cmd.env_remove("FULL").envs(full.then_some(("FULL", "1")));
-        let c = crate::app::Config::load();
+        let c = Config::saved_in(&machine_of(dir), &settings(dir)?);
+        if std::env::var_os("TITLE").is_none() {
+            cmd.env("TITLE", &c.name); // the window's; a test has its own
+        }
         for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic)] {
             cmd.env(k, if on { "1" } else { "0" });
         }
@@ -407,7 +533,7 @@ impl Vm {
                 let code = if cfg!(test) || installs { vm.watch(&name, full).ok().flatten() } else { watch.status().ok().and_then(|s| s.code()) };
                 // the one that installs Omarchy says itself what went wrong (first.rs)
                 if !matches!(code, Some(0 | 11)) && !installs {
-                    *ENDED.lock().unwrap() = Some(engine_end(code));
+                    ENDED.lock().unwrap().push((name, engine_end(code)));
                 }
                 let _ = tx.send(code);
             });
@@ -459,8 +585,6 @@ impl Vm {
     /// Takes effect at the machine's next start. The disk can only grow (0: stays as it is), with Linux off; Linux takes the
     /// new space when it starts.
     pub fn set_resources(&self, machine: &str, r: Resources) -> Result<(), String> {
-        let dir = self.dir(machine)?;
-        let mut v = settings(&dir)?;
         let now = self.resources(machine)?.disk_bytes;
         if r.disk_bytes != 0 && r.disk_bytes != now {
             let (dir, _off) = self.off(machine)?;
@@ -474,9 +598,7 @@ impl Vm {
             }
             File::options().write(true).open(disk).and_then(|f| f.set_len(r.disk_bytes)).map_err(|e| format!("the disk did not grow: {e}"))?;
         }
-        (v["cpus"], v["memory_mib"]) = (r.cpu.into(), r.memory_mib.into());
-        let (file, new) = (dir.join("machine.json"), dir.join(".machine.json.new"));
-        std::fs::write(&new, format!("{v}\n")).and_then(|_| std::fs::rename(&new, file)).map_err(|e| format!("resources not saved: {e}"))
+        self.change(machine, |v| (v["cpus"], v["memory_mib"]) = (r.cpu.into(), r.memory_mib.into()))
     }
 
     /// Oldest first.
@@ -704,9 +826,12 @@ fn resources(dir: &Path) -> Result<Resources, String> {
 
 /// machine.json
 fn settings(dir: &Path) -> Result<Value, String> {
-    let file = dir.join("machine.json");
-    let v: Option<Value> = std::fs::read_to_string(&file).ok().and_then(|t| serde_json::from_str(&t).ok());
-    v.filter(Value::is_object).ok_or_else(|| format!("{} can't be read", file.display()))
+    read_json(&dir.join("machine.json"))?.ok_or_else(|| format!("there is no machine in {}", dir.display()))
+}
+
+/// The machine whose folder this is
+fn machine_of(dir: &Path) -> String {
+    dir.file_name().unwrap_or_default().to_string_lossy().into_owned()
 }
 
 fn snapshot_file(dir: &Path, name: &str) -> Result<PathBuf, String> {
@@ -878,6 +1003,7 @@ mod tests {
             all.iter().map(|m| (m.name.as_str(), m.running(), m.system())).collect::<Vec<_>>(),
             [("m", false, "Fedora 45".to_string()), ("other", true, "Arch Linux".into())]
         );
+        assert!(all.iter().all(|m| m.made && !m.unfinished && m.called == m.name), "of an older Gnomac: no name of their own, and finished");
         assert_eq!((all[0].disk_bytes, all[0].user.as_str(), all[1].disk_bytes >= 4096), (0, "me", true));
         assert!(vm.snapshot("other", Some("s")).unwrap_err().contains("shut it down first"));
         assert!(vm.delete("other").is_err() && other.exists());
@@ -887,6 +1013,54 @@ mod tests {
         assert_eq!((vm.machine("none"), vm.running("none"), vm.machine("no-json")), (Ok(None), Ok(false), Ok(None)));
         std::fs::write(other.join("machine.json"), "{").unwrap();
         assert!(vm.machine("other").is_err() && vm.machine("m").is_ok(), "unreadable is not 'gone', and no other machine's business");
+        let all = vm.machines().unwrap();
+        assert!(all[0].problem.is_none() && all[1].problem.as_ref().unwrap().contains("can't be read"));
+        // the folder of all machines leads to a disk that isn't connected
+        let away = Vm { root: vm.root.join("away/machines"), ..vm.clone() };
+        assert_eq!(away.machines(), Ok(vec![]));
+        std::os::unix::fs::symlink("/Volumes/not there", vm.root.join("away")).unwrap();
+        assert!(away.machines().is_err());
+        gone(&vm);
+    }
+
+    #[test]
+    fn a_machine_is_known_before_it_is_made() {
+        let vm = fake_vm("draft", "stopped", "");
+        assert!(vm.free("new") && !vm.free("m") && vm.saved("new") == Ok(None) && vm.change("new", |_| {}).is_err());
+        vm.ask_for("new", &serde_json::json!({"desktop": "kde", "name": "Work"})).unwrap();
+        assert!(
+            !vm.free("new") && vm.ask_for("new", &Value::Null).is_err() && vm.ask_for("m", &Value::Null).is_err() && vm.ask_for("../x", &Value::Null).is_err()
+        );
+        vm.change("new", |v| v["name"] = "Play".into()).unwrap();
+        let all = vm.machines().unwrap();
+        assert_eq!((all[0].called.as_str(), all[0].desktop, all[0].made, all[0].unfinished, all[0].running()), ("Play", Desktop::Kde, false, true, false));
+        assert_eq!((vm.machine("new"), vm.delete("new").is_err()), (Ok(None), true), "nothing to start or delete yet");
+        vm.forget("new").unwrap();
+        assert!(vm.free("new") && vm.forget("../m").is_err() && vm.machines().unwrap().len() == 1);
+        std::fs::create_dir(vm.root.join("something")).unwrap();
+        assert!(!vm.free("something"));
+        gone(&vm);
+    }
+
+    #[test]
+    fn two_at_once_need_a_big_enough_mac() {
+        let auto = |gb: u64| Resources::default().on((8, gb << 10)).memory_mib;
+        let ask = |gb: u64| short_of_memory(2 * auto(gb), gb << 10);
+        assert_eq!([8, 16, 24, 32, 36, 64].map(ask), [true, true, true, true, false, false]);
+    }
+
+    #[test]
+    fn what_deleting_brings() {
+        let vm = fake_vm("space", "stopped", "");
+        let disk = vm.root.join("m/disk.img");
+        std::fs::write(&disk, vec![7; 8 << 20]).unwrap();
+        File::open(&disk).unwrap().sync_all().unwrap();
+        vm.snapshot("m", Some("a")).unwrap();
+        let mib = || (vm.machine("m").unwrap().unwrap().space + (1 << 19)) >> 20;
+        assert_eq!(mib(), 8, "a snapshot shares the disk's blocks: they count once");
+        std::fs::write(&disk, vec![8; 8 << 20]).unwrap();
+        File::open(&disk).unwrap().sync_all().unwrap();
+        assert_eq!(mib(), 16, "now each has its own");
         gone(&vm);
     }
 
@@ -961,7 +1135,8 @@ mod tests {
         std::os::unix::fs::symlink(&outside, vm.root.join("m/files")).unwrap();
         vm.delete("m").unwrap();
         assert!(vm.machine("m").unwrap().is_none());
-        assert!(vm.machines().unwrap_err().contains("link") && outside.join("machine.json").exists());
+        let all = vm.machines().unwrap();
+        assert!(all.len() == 1 && all[0].name == "link" && all[0].problem.is_some() && outside.join("machine.json").exists());
         assert!(!std::fs::read_dir(&vm.root).unwrap().flatten().any(|f| f.file_name().to_string_lossy().starts_with(".deleted")));
         std::fs::remove_dir_all(&outside).unwrap();
         gone(&vm);
