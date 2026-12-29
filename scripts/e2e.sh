@@ -25,21 +25,20 @@ if [ "$GNOMAC_DESKTOP" = gnome ]; then
 fi
 sky_is light light
 echo "== 4. checks inside the machine"; copy_scripts
-if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-verify-kde.sh "$DATA/$M"; else { echo "GNOMAC_REPO=/tmp/gnomac-repo"; cat scripts/e2e-verify.sh; } | ssh_ bash -s; fi; echo "  -> exit $? (checks)"
-echo "== 4b. clipboard, both ways"; if [ "$GNOMAC_DESKTOP" = kde ]; then bash scripts/e2e-clip.sh "$M"; else bash scripts/e2e-clip-gnome.sh "$M"; fi
+V=e2e-verify; [ "$GNOMAC_DESKTOP" = kde ] && V=$V-kde; bash scripts/$V.sh "$DATA/$M"; echo "  -> exit $? (checks)"
+echo "== 4b. clipboard, both ways"; bash scripts/e2e-clip.sh "$M"
 echo "== 4c. the Apps page's installs and removals"
 t "$BIN" install telegram; ok "Telegram is installed" guest 'flatpak info --user org.telegram.desktop >/dev/null 2>&1'
 t "$BIN" install whatsapp; ok "WhatsApp has a launcher and its icon" guest 'desktop-file-validate ~/.local/share/applications/chrome-web.whatsapp.com__-Default.desktop && [ -f ~/.local/share/icons/hicolor/scalable/apps/gnomac-whatsapp.svg ]'
 runs_both() { # 10 s in the desktop; Chrome with a profile of its own, without its first-start questions. (On stdin: pkill -f would find a bash -c)
-  { [ "$GNOMAC_DESKTOP" = kde ] || echo 'WD=gnome-wl'; cat <<'S'
+  ssh_ bash -s <<'S'
 export XDG_RUNTIME_DIR=/run/user/$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/$(id -u)/bus
-export WAYLAND_DISPLAY=${WD:-$(systemctl --user show-environment | sed -n 's/^WAYLAND_DISPLAY=//p')}
+export $(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=)
 flatpak run org.telegram.desktop >/dev/null 2>&1 &
 google-chrome-stable --user-data-dir=/tmp/e2e-wa --no-first-run --app=https://web.whatsapp.com/ >/dev/null 2>&1 &
 sleep 10; pgrep -x Telegram >/dev/null && pgrep -f 'type=renderer.*e2e-wa|e2e-wa.*type=renderer' >/dev/null; r=$?
 flatpak kill org.telegram.desktop; pkill -f user-data-dir=/tmp/e2e-wa; sleep 1; rm -rf /tmp/e2e-wa; exit $r
 S
-  } | ssh_ bash -s
 }
 ok "both start in the desktop" runs_both
 echo "== 4d. the Mac's camera and microphone in Chrome"; camera "$M"

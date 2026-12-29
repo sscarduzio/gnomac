@@ -61,8 +61,8 @@ copy_scripts() { tar --no-xattrs -cf - scripts guest | ssh_ 'rm -rf /tmp/gnomac-
 desktop_up() { if [ "$GNOMAC_DESKTOP" = kde ]; then guest 'systemctl --user is-active -q plasma-plasmashell'; else guest 'pgrep -xu $(id -u) gnome-shell >/dev/null'; fi; }
 boot_id() { ssh_ cat /proc/sys/kernel/random/boot_id </dev/null; }
 rebooted_since() { local b; b=$(boot_id); [ -n "$b" ] && [ "$b" != "$1" ]; }
-# a command in the machine with the user session's buses (and, on KDE, its Wayland socket)
-guest() { ssh_ "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1"; }
+# a command in the machine with the user session's buses, its Wayland socket and, on GNOME, our wl-copy and wl-paste
+guest() { ssh_ "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=) PATH=/opt/gnomac/gnome:\$PATH; $1"; }
 plasma() { guest "busctl --user call org.kde.Shutdown /Shutdown org.kde.Shutdown $1"; }
 # The desktop's style and text size, as Linux has them: "dark 1.1" (GNOME: a factor, KDE: points)
 # Through the running GNOME's own bus, as its Settings app does: a second dconf service's change is lost when GNOME's writes next

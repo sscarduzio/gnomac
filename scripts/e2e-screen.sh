@@ -29,7 +29,6 @@ own_default() { # e2e.sh ends with a picture of the user's own
 }
 zero() {
   echo "== $M, set up from zero"; "$BIN" open; ok "$M: opens" opened; sleep 8; "$BIN" set dark off; own_default; sleep 3; sky_is light light; inside
-  [ "$GNOMAC_DESKTOP" = kde ] || bash scripts/e2e-clip-gnome.sh "$M"
   "$BIN" set dark on; sleep 3; sky_is dark dark; "$BIN" set dark off; pick_wallpaper >/dev/null
   "$BIN" close; within 30 closed; "$BIN" open; sleep 8; sky_is red own; "$BIN" close
 }
