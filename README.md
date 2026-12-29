@@ -9,7 +9,7 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 |---|---|
 | Screen, keyboard, mouse, size follows the window | `win.m`, `resize.sh` |
 | Sound, and the microphone, on only while a program records | libkrun patch, `sound-check.sh`, `mic-check.sh` |
-| The Mac's video chip for VP9 and H.264, in Firefox and Chrome as shipped | libkrun patches, `video/` |
+| The Mac's video chip for VP9 and H.264, in Firefox and Google Chrome. Fedora's ffmpeg has no H.264 for the chip: the setup adds RPM Fusion's free repository and its `libavcodec-freeworld` (10 MB to download) for Firefox. Fedora's Chromium decodes in software | libkrun patches, `video/`, `video-check.sh` |
 | Clipboard, text and pictures | `clip.m`, `clip.sh` |
 | A Mac folder in Linux | `SHARE=folder ./go.sh`, `files.sh` |
 | Servers in Linux open at the same port of the Mac's `localhost`, by themselves; the Mac's own are at `host.docker.internal` in Linux; the Mac's VPN and name servers | `ports.sh`, `net.sh` (in Linux), `net-check.sh` |
