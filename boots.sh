@@ -1,6 +1,6 @@
 #!/bin/bash
 # boots.sh [N]: starts and stops Linux N times; how long until ssh answers and until it is off. A start over 30 s is a failure: stays running, logs kept in vm/fail
-cd "$(dirname "$0")"; export SERIAL=vm/serial.log GNOMAC_PASTEBOARD=gnomac-krun-test CPUS=${CPUS-9}
+cd "$(dirname "$0")"; export SERIAL=vm/serial.log GNOMAC_PASTEBOARD=gnomac-krun-test$PWD CPUS=${CPUS-9}
 t() { python3 -c 'import time;print(time.time())'; }; d() { python3 -c "print('%.1f'%($2-$1))"; }
 for n in $(seq ${1:-10}); do
     a=$(t); nohup ./run.sh 1600 1000 >/dev/null 2>&1 &

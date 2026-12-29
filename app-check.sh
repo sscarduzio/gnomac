@@ -4,7 +4,7 @@
 cd "$(dirname "$0")" || exit 1
 ! { LC_ALL=C grep -raoE "(/Users/[A-Za-z0-9]|$HOME|$(pwd -P))[^[:cntrl:]]{0,80}" "Gnomac Next.app" | sort -u | head -20; otool -l "Gnomac Next.app"/Contents/{MacOS,Frameworks}/* | grep -E '(name|path) (/opt/homebrew|/usr/local|@@|/private|/tmp)'; } | grep . || { echo "folders of this Mac in it: WRONG"; exit 1; }; echo "no folders of this Mac in it: ok"
 [ -e "$GNOMAC_DATA/vm/disk.qcow2" ] || { sed -n 3p "$0"; exit 1; }; bad=0; is() { [ "$2" = 0 ] && echo "$1: ok" || { echo "$1: WRONG"; bad=1; }; }
-export GNOMAC_DATA GNOMAC_PASTEBOARD=gnomac-krun-test; T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT; cp -Rc "Gnomac Next.app" "$T/"; A="$T/Gnomac Next.app/Contents"; V=$GNOMAC_DATA/vm; rm -f "$V/win.log" "$V/shot.png"
+export GNOMAC_DATA GNOMAC_PASTEBOARD=gnomac-krun-test$PWD; T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT; cp -Rc "Gnomac Next.app" "$T/"; A="$T/Gnomac Next.app/Contents"; V=$GNOMAC_DATA/vm; rm -f "$V/win.log" "$V/shot.png"
 no="(subpath \"/opt/homebrew\") (subpath \"/usr/local\") (subpath \"$(pwd -P)\") (subpath \"$HOME/src\")"
 box() { cd "$T"; exec sandbox-exec -p "(version 1) (allow default) (deny file-read* $no)" "$@"; }
 ! (box cat "$PWD/ssh.sh" || box ls /opt/homebrew) >/dev/null 2>&1; is "Homebrew and this folder are unreadable" $?; (box "$A/MacOS/win") & w=$!

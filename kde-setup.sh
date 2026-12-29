@@ -19,7 +19,8 @@ echo 'pref("gfx.webrender.all", true);' | sudo tee /usr/lib64/firefox/defaults/p
 printf '%s\n' 'VK_LOADER_DRIVERS_SELECT=*virtio*' MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLES_VERSION_OVERRIDE=3.2 | sudo tee /etc/environment >/dev/null
 sudo tee /etc/systemd/system/desk.service >/dev/null <<X
 [Unit]
-After=systemd-user-sessions.service
+# After: a desktop started while the text console is still letting go of the terminal ends at once
+After=systemd-user-sessions.service getty@tty1.service kmsconvt@tty1.service
 Conflicts=getty@tty1.service kmsconvt@tty1.service
 [Service]
 User=t

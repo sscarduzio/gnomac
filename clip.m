@@ -23,7 +23,8 @@ static NSData *take(NSFileHandle *h, NSUInteger n) { NSMutableData *d = [NSMutab
     while (d.length < n) { NSData *x = [h readDataUpToLength:n - d.length error:nil]; if (!x.length) return nil; [d appendData:x]; } return d; }
 static void link_(void) {
     NSTask *t = [NSTask new]; NSPipe *i = [NSPipe pipe], *o = [NSPipe pipe]; t.executableURL = [NSBundle.mainBundle URLForResource:@"ssh" withExtension:@"sh"]; t.standardInput = i; t.standardOutput = o; t.standardError = NSFileHandle.fileHandleWithNullDevice;
-    t.arguments = @[@"exec 3<>/dev/tcp/127.0.0.1/5603 && echo $(cat ~/.config/gnomac/bridge.token) >&3 && { cat <&0 >&3 & cat <&3; kill $!; }"];
+    // waits in Linux for a desktop: a login every 2 s cost more than all the rest of a machine without one. /proc/net/unix has only live sockets, not a killed desktop's file; read ends the wait when we are gone
+    t.arguments = @[@"until grep -q \"/run/user/$UID/wayland-[0-9]*$\" /proc/net/unix; do read -t 1; [ $? -gt 128 ] || exit; done; exec 3<>/dev/tcp/127.0.0.1/5603 && echo $(cat ~/.config/gnomac/bridge.token) >&3 && { cat <&0 >&3 & cat <&3; kill $!; }"];
     if (![t launchAndReturnError:nil]) return;
     NSFileHandle *r = o.fileHandleForReading, *w = i.fileHandleForWriting; NSData *h = take(r, 3);
     while (h && (h = take(r, 5))) {
