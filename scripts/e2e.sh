@@ -62,7 +62,7 @@ t "$BIN" close; ok "closed" within 30 closed; t "$BIN" open; within 60 desktop_u
 t "$BIN" setup | tail -1; ok "Repair leaves the wallpaper alone" picked
 echo "== 7. a stopped machine is left alone"; t "$BIN" stop; ok "stopped" within 30 in_state stopped
 t "$BIN" close; "$BIN" set dark on; ok "status says stopped, no window" closed; sleep 3; ok "close, set and status didn't start it" in_state stopped
-"$BIN" rename "E2E  Linux"; is "renamed: commands find it by the new name" "machine: $M stopped" "$("$BIN" --machine "e2e linux" status | sed -n 's/^\(machine: [^ ]* [a-z]*\).*/\1/p')"; ok "an empty name is refused" not "$BIN" rename ""
+"$BIN" rename "E2E  $M"; is "renamed: commands find it by the new name" "machine: $M stopped" "$("$BIN" --machine "e2E $M" status | sed -n 's/^\(machine: [^ ]* [a-z]*\).*/\1/p')"; ok "an empty name is refused" not "$BIN" rename ""
 echo "== 7b. a preference changed while it was stopped, and the desktop starts with the machine"
 t "$BIN" start; ok "the desktop starts by itself" within 60 desktop_up
 t "$BIN" open; ok "opens" opened; is "dark is applied, the text size left alone" "dark $SIZE" "$(looks)"
