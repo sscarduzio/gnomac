@@ -4,6 +4,8 @@ Description=GNOME (gnomac)
 # After the consoles too: a Conflicts= alone may end this unit at its first start, not them
 After=systemd-user-sessions.service getty@tty1.service kmsconvt@tty1.service
 Conflicts=getty@tty1.service kmsconvt@tty1.service
+# Never give up: right after a stop the first starts may find no display yet, and five in 10 s would be systemd's limit
+StartLimitIntervalSec=0
 [Service]
 User=@USER@
 PAMName=login

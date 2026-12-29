@@ -89,7 +89,7 @@ is "install: an exit code, and one line that sums it up" "1 error: 2 installed, 
 guest 'rm ~/.local/bin/codex'; for a in claude omp; do ok "$a runs" runs $a; done
 ok "an unknown name installs nothing" eval '! "$BIN" install agy nonsense >/dev/null 2>&1 && gone agy'
 echo "== 10. an agent's command and its desktop app, each by itself"
-windows() { ssh_ timeout 300 python3 /tmp/gnomac-repo/scripts/e2e-agents.py ChatGPT OpenCode Antigravity; }
+windows() { copy_scripts; ssh_ timeout 300 python3 /tmp/gnomac-repo/scripts/e2e-agents.py ChatGPT OpenCode Antigravity; }
 quiet "$BIN" install codex opencode agy codexapp opencodeapp agyapp
 text=$(page apps-off "codexapp,opencodeapp,agyapp,yes,install,wait,say")
 ok "the question names each part, and what stays" eval 'grep -qx "OpenCode: desktop app" <<<"$text" && grep -qx "OpenCode stays in the terminal." <<<"$text" && ! grep -q "^OpenCode: terminal command" <<<"$text"'

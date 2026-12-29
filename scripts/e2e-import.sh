@@ -14,7 +14,7 @@ in_linux() { ssh -q -F /dev/null -i "$D/key" -p "$(cat "$D/port")" -o IdentityAg
 guest() { in_linux "export XDG_RUNTIME_DIR=/run/user/\$(id -u) DBUS_SESSION_BUS_ADDRESS=unix:path=/run/user/\$(id -u)/bus; export GNOMAC_E2E=1 \$(systemctl --user show-environment | grep ^WAYLAND_DISPLAY=); $1" </dev/null; }
 inside() { guest "python3 $T/scripts/e2e-guest.py $*" 2>&1; }
 ok() { local what=$1; shift; if "$@"; then echo "PASS $what"; else echo "FAIL $what"; fi; }
-is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:80}, got ${3:0:80})"; fi; }
+is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:300}, got ${3:0:300})"; fi; }
 desktop() { for _ in $(seq 60); do guest "pgrep -xu \$(id -u) 'plasmashell|gnome-shell'" >/dev/null && return; sleep 1; done; return 1; }
 says() { # what, text the import must say, seconds it may take, the import
   local what=$1 want=$2 most=$3 s o; shift 3; s=$(date +%s); o=$(mac "$@"); s=$(($(date +%s) - s))
