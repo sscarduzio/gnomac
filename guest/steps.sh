@@ -449,7 +449,7 @@ apply_chrome() {
   retry sudo -n rpm --import https://dl.google.com/linux/linux_signing_key.pub
   dnf_install google-chrome-stable
   chrome_cmd | sudo -n install -D -m 755 /dev/stdin $CHROME
-  sed "s|^Exec=/usr/bin/google-chrome-stable|Exec=$CHROME|" /usr/share/applications/google-chrome.desktop | sudo -n install -D -m 644 /dev/stdin $CHROMEAPP
+  sed "s|^Exec=/usr/bin/google-chrome-stable|Exec=$CHROME|; 0,/^Exec=/s|^Exec=|TryExec=/usr/bin/google-chrome-stable\nExec=|" /usr/share/applications/google-chrome.desktop | sudo -n install -D -m 644 /dev/stdin $CHROMEAPP
 }
 remove_chrome() { sudo -n rm -f $CHROME $CHROMEAPP; ! has_chrome || sudo -n dnf remove -y -q google-chrome-stable; }
 

@@ -22,7 +22,7 @@ case $GNOMAC_DESKTOP in
 esac
 guest "$own; sudo -n rm -r /etc/xkb; sed -i /^keyboard_match=/d ~/.local/state/gnomac/prefs"; "$BIN" stop; "$BIN" start; within 60 desktop_up; sleep 15
 is "without /etc/xkb: the desktop has its own layout" "fi no" "$(now) $(guest '[ -e /etc/xkb ] && echo yes || echo no')"
-as German "$BIN" open; sleep 5; is "the first open leaves it alone" fi "$(now)"
+as German "$BIN" open; sleep 5; is "the first open leaves it alone" "fi" "$(now)"
 "$BIN" stop; as German "$BIN" open; within 60 desktop_up; ok "after a restart it is the Mac's" within 30 eval '[[ $(now) == mac_? ]]'
 guest 'cat > /tmp/e2e-keys.py' < scripts/e2e-keys.py
 for x in "$@"; do
