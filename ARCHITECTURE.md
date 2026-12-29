@@ -101,16 +101,16 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 
 | | GNOME | KDE Plasma |
 |---|---|---|
-| Steps of its own | desktop, buildtools, viewer, gnome, gnomewall, session | kdedesktop, kdekeys, kde, kdewall, kdesession |
-| Session | `gnome-shell --devkit` on a private bus, patched viewer | `startplasma-wayland`: systemd units on the user bus, KWin nested (`kde/kwin.conf`: scale 2) |
+| Steps of its own | desktop, gnome, gnomewall, session | kdedesktop, kdekeys, kde, kdewall, kdesession |
+| Session | `gnome/desk.service`: `gnome-session` on the machine's screen | `startplasma-wayland`: systemd units on the user bus, KWin nested (`kde/kwin.conf`: scale 2) |
 | Window found by | exact title "GNOME — machine" | `WL-0` in the title (KWin translates the rest) |
 | Keys from the Mac | mutter's RemoteDesktop API | `kde/kde-keys`, a client of KWin's fake-input protocol; its .desktop file grants access, so no dialog |
 | Preferences | `prefs.sh` (gsettings) | `kde/prefs.sh` (kwriteconfig6 `--notify`, plasma-apply-colorscheme) |
 | GPU workarounds (`guest/layer/`) | 8-bit indices hidden: the Shell drew no text | the same, plus 10-bit color hidden from KWin (`ORB_NO_RGB10`): OrbStack shows it with red and blue swapped. System-wide, because KWin has a file capability and the Vulkan loader then ignores the home folder |
 | Default wallpaper (`guest/wallpaper/`) | dconf system default, not locked: a wallpaper the user set wins | a wallpaper package; `kde-default.js` runs once in Plasma (`contents/updates`) and sets it where no picture was ever saved |
 | No lock, no sleep | locked dconf defaults | `kwin_wayland --no-lockscreen`, immutable `/etc/xdg/{kscreenlockerrc,powerdevilrc}` |
-| Power menu | `session-manager.py` | `kde/shutdown.py` replaces `org.kde.Shutdown` (Plasma's own only logs out: no seat) |
-| Clipboard | forwarded by mutter's viewer (patch 0004: it offered types it couldn't serve, so some copies emptied the Mac's clipboard) | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
+| Power menu | GNOME's own (gnome-session, logind) | `kde/shutdown.py` replaces `org.kde.Shutdown` (Plasma's own only logs out: no seat) |
+| Clipboard | `clip-sink.py` too, through our Shell extension (`gnome/clip.py` stands in for wl-copy and wl-paste): mutter lets no program watch the clipboard | Gnomac's own bridge: `src/clip.rs` and `clip-sink.py` (TCP 5603); KWin's nested backend has no clipboard code |
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 
 **Omarchy** (`guest/omarchy/`, experimental) is OrbStack's Arch Linux with Omarchy's package source, its signing key pinned (`omarchy.asc`). Its session is its own
@@ -229,41 +229,9 @@ macOS has no zstd, so the archive is compressed by `zstd` inside the Fedora imag
 is linked to `/run/orbstack/resolv.conf` (docker exports it as an empty file) and a self-check waits for network, DNS
 and sudo. `FEDORA` is the release for new machines; `TESTED` gates setup on existing ones.
 
-## Power menu and settings link
+## GNOME's session
 
-`gnome-shell --devkit` runs without gnome-session, so nothing owned `org.gnome.SessionManager` and the power menu did
-nothing. `guest/session-manager.py` (started by `gnome-session.sh` on the Shell's private bus) implements what the
-Shell calls: `CanShutdown`/`CanReboot` (available), `CanSuspend` (unavailable), and `Shutdown`/`Reboot`/`Logout`,
-which open the Shell's own `EndSessionDialog`; its `Confirmed*` signal runs `sudo systemctl poweroff` (an OrbStack
-machine stops on poweroff), `reboot`, or stops `gnomac-session`. The dialog needs a logind session, so the launcher
-sets `XDG_SESSION_ID` to the user's linger session. No inhibitors: apps get SIGTERM from systemd's clean stop.
-The `gnomac@gnomac` extension adds the Quick Settings button; it and `gnomac-settings.desktop` run OrbStack's
-`mac open gnomac://settings`, handled by `application:openURLs:` in `src/gui/mod.rs` (scheme in Info.plist).
-
-## Session startup (what gnome-session would do)
-
-`session-manager.py` also does gnome-session's startup work, once `org.gnome.Shell` appears on the private bus:
-- **gnome-settings-daemon plugins**: `gsd-media-keys` (custom shortcuts, volume and media keys), `keyboard`,
-  `a11y-settings`, `housekeeping`, `sharing`, `power`, `color`, `datetime`, `sound`. Fedora ships them only as
-  systemd user units bound to `gnome-session.target`, which never starts here, and they must be on the Shell's
-  private bus anyway. `gsd-xsettings` is left out (`--no-x11`). A plugin that exits is restarted after 2 s; after 5
-  exits within 10 s of starting, it is given up (logged).
-- **AT-SPI registry** (`at-spi2-registryd`), same supervision. Without it GTK apps log *Could not activate remote
-  peer 'org.a11y.atspi.Registry': unit failed*: the accessibility bus is a `dbus-broker`, which activates services
-  only through systemd, and it asks systemd over the private session bus, where there is none.
-- **XDG autostart**: `.desktop` files in `/etc/xdg/autostart` and `~/.config/autostart` (a user file overrides a
-  system one of the same name), honoring `OnlyShowIn`/`NotShowIn` (`XDG_CURRENT_DESKTOP=GNOME`), `Hidden`,
-  `X-GNOME-Autostart-enabled=false` and `AutostartCondition=GSettings <schema> <key>`. Skipped: other conditions
-  (`unless-exists`, ...) and `X-GNOME-HiddenUnderSystemd=true` entries, which systemd user units already run (e.g.
-  localsearch; a second copy would fight over its database).
-
-Everything started here inherits `WAYLAND_DISPLAY=gnome-wl` and lives in `gnomac-session.service`'s cgroup, so it
-ends with the session. Its output goes to `$XDG_RUNTIME_DIR/gnomac-session.log` (`session-manager: ...` lines).
-Known harmless warnings: gsd plugins log *No such method RegisterClient* (the stand-in has no client registration)
-and gsd-media-keys *Could not create transient scope* (no systemd on the private bus; launched commands stay in the
-session's cgroup).
-
-`gdm` comes with the `gnome-shell` package. Setup masks it: GNOME here starts as `gnomac-session`, not from a display
-manager, and while gdm is on the system bus the Shell creates its screen shield (whose unlock needs gdm's greeter)
-and deletes `~/.local/share/gnome-shell/lock-warning-shown` at every start, bringing back the "Screen Lock disabled"
-notice.
+`gnome/desk.service` starts GNOME unchanged: `gnome-session` on tty1, with its settings daemons, autostart and power menu. It is not enabled: the engine
+starts it once the Mac's folder is there. The `gnomac@gnomac` extension (installed for the system, turned on in dconf) offers `dev.gnomac.Shell` on the
+user's bus: `Types`, `Read`, `Write` and the signal `Changed` for the clipboard, and `Quit`, which `gnomac-quit` calls when the Mac window is
+closed: GNOME asks about unsaved work, then the machine shuts down.
