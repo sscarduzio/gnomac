@@ -133,7 +133,7 @@ pub fn profile_dir(dir: &str) -> PathBuf {
     chrome_dir().join(dir)
 }
 
-fn chrome_dir() -> PathBuf {
+pub fn chrome_dir() -> PathBuf {
     std::env::var_os("GNOMAC_CHROME_DIR")
         .map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from(crate::app::mac_home()).join("Library/Application Support/Google/Chrome"))
@@ -149,8 +149,8 @@ pub fn profiles() -> Result<Vec<(String, String)>, String> {
     Ok(p)
 }
 
-/// Reading another app's data on the Mac: missing is None; EPERM (macOS guards it until the user gives Gnomac
-/// Full Disk Access) says how to allow it.
+/// Reading another app's data on the Mac: missing is None; EPERM (macOS guards it until the user chooses
+/// the folder in the app) says how to allow it.
 pub fn mac_read<T>(r: std::io::Result<T>) -> Result<Option<T>, String> {
     match r {
         Ok(v) => Ok(Some(v)),
@@ -160,8 +160,8 @@ pub fn mac_read<T>(r: std::io::Result<T>) -> Result<Option<T>, String> {
     }
 }
 
-pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data: turn Gnomac on in System Settings → Privacy & Security → \
-    Full Disk Access (Import… in the app opens it for you), then try again.";
+pub const BLOCKED: &str = "macOS is not letting Gnomac read Mac Chrome's data: click Import… in the app, which asks for Chrome's folder. \
+    (Started from a terminal, it is the terminal that needs Full Disk Access, in System Settings → Privacy & Security.)";
 
 fn sqlite(db: &Path, sql: &str) -> Result<String, String> {
     let out = crate::vm::output_within(Command::new("/usr/bin/sqlite3").arg(db).arg(sql), Duration::from_secs(60))?;
@@ -252,7 +252,7 @@ impl<'a> Paused<'a> {
 impl Drop for Paused<'_> {
     fn drop(&mut self) {
         if self.2 {
-            let _ = self.0.peek(self.1, &guest("systemctl --user start $HIDDEN"), crate::vm::SLOW);
+            let _ = self.0.peek(self.1, &guest("chrome_back"), crate::vm::SLOW);
         }
     }
 }

@@ -108,9 +108,8 @@ after all of that worked. If it fails, the error names the snapshot to restore. 
 (sign-ins to most sites), saved passwords, bookmarks and history into Chrome in Linux, so you don't sign in again there.
 **Google accounts are not copied**: Google signs you out everywhere, on the Mac too, when one sign-in is used on two systems. Sign in to
 Google once in Linux; an import leaves that sign-in alone. Signing in to Chrome there also brings synced passwords and bookmarks.
-Quit Chrome in Linux first; Mac Chrome can stay open. macOS first asks whether Gnomac may access data from
-other apps (or turn Gnomac on under Privacy & Security → Full Disk Access), then whether it may use Chrome's key from your
-Keychain. Gnomac decrypts each secret with it and re-encrypts it with Linux Chrome's built-in key in memory, and
+Quit Chrome in Linux first; Mac Chrome can stay open. The first time, macOS's own dialog opens on Chrome's folder: click Open, and
+Gnomac may read it. Then macOS asks whether Gnomac may use Chrome's key from your Keychain. Gnomac decrypts each secret with it and re-encrypts it with Linux Chrome's built-in key in memory, and
 sends it to Linux over ssh; nothing decrypted is written on the Mac. Inside Linux those secrets
 are then protected only by Linux's file permissions. Replaced files are kept as `*.before-import`. Sites
 that tie a sign-in to the device (banks, for example) still ask you to sign in. Passwords

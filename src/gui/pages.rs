@@ -939,7 +939,7 @@ pub(super) fn save_picture(v: &NSView, file: &str) {
 
 /// A picture of the page in a file. `clicks` (GNOMAC_CLICK, for tests) come first, comma-separated: an app's id clicks its box,
 /// "install" the button, "undo" the one beside it; "yes" or "no" is the answer to questions from then on, which are printed
-/// (without one: no); "launch" is the big button; "cancel" the one that stops a download; "setup" runs setup; "say" prints the Apps page as text; "wait" waits for the work to end; a number waits that many
+/// (without one: no); "launch" is the big button; "cancel" the one that stops a download; "setup" runs setup; "say" prints the Apps page as text, and how the import went; "wait" waits for the work to end; a number waits that many
 /// seconds; "file.png" takes a picture in between. On the outer level: "machines" and "general" are the pages, "back" the way there,
 /// "new" the button, "enter:M", "open:M", "rename:M", "stop:M", "delete:M" and "cancel:M" what a row does (M: its folder), "list" prints the
 /// list as text; "desktop:N" and "type:TEXT" are what is chosen and typed in the next question, "ask:file.png" is a picture of it.
@@ -969,6 +969,7 @@ fn picture(ctrl: &Controller, root: &NSView, file: &str, clicks: &str) {
             }
             "install" => ctrl.click(act::INSTALL),
             "undo" => ctrl.click(act::UNDO),
+            "import" => ctrl.click(act::CHROME_IMPORT),
             "yes" | "no" => answer(&|a| a.yes = step == "yes"),
             "machines" => ctrl.show_page(MACHINES),
             "general" => ctrl.show_page(GENERAL),

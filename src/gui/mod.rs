@@ -83,7 +83,7 @@ static REFRESH: AtomicBool = AtomicBool::new(true);
 static VISIBLE: AtomicBool = AtomicBool::new(true);
 /// Machines whose owner was asked this run whether to bring an older setup up to date (Repair stays available).
 static UPGRADE_ASKED: Mutex<Vec<String>> = Mutex::new(vec![]);
-/// Set once Full Disk Access shows up after the guided flow: the tick reopens that import (its act tag) for that machine.
+/// Set once macOS lets us read Chrome's folder: the tick reopens that import (its act tag) for that machine.
 static ACCESS_READY: Mutex<Option<(String, isize)>> = Mutex::new(None);
 
 fn shared<R>(f: impl FnOnce(&mut Shared) -> R) -> R {
@@ -630,8 +630,35 @@ fn confirm_loss(mtm: MainThreadMarker, title: &str, text: &str, ok: &str) -> boo
     ask(&a)
 }
 
-/// macOS keeps Chrome's data behind Full Disk Access, and that list only takes apps added by hand. So: show Gnomac
-/// in Finder (to drag in), open the pane, and watch for the permission; the tick reopens the import when it lands.
+/// macOS 27 guards Chrome's folder, and refuses without asking. A folder the person picks in macOS's own dialog may be read,
+/// at once and next time too: it opens on the right one, so one click on Open is all. Then the tick goes on with the import.
+fn ask_for_chrome(mtm: MainThreadMarker, machine: &str, then: isize) {
+    let dir = crate::chrome::chrome_dir();
+    let mut text = "macOS protects Chrome's data. Click Open to let Gnomac read Chrome's folder.";
+    loop {
+        let p = NSOpenPanel::openPanel(mtm);
+        p.setCanChooseFiles(false);
+        p.setCanChooseDirectories(true);
+        p.setMessage(Some(&ns(text)));
+        p.setDirectoryURL(Some(&NSURL::fileURLWithPath_isDirectory(&ns(&dir.to_string_lossy()), true)));
+        if p.runModal() != NSModalResponseOK {
+            return;
+        }
+        if p.URL().and_then(|u| u.path()).is_some_and(|c| std::path::Path::new(&c.to_string()) == dir) {
+            break;
+        }
+        text = "That was another folder. This is Chrome's: click Open, without choosing anything in it.";
+    }
+    if crate::chrome::profiles().is_ok() {
+        *ACCESS_READY.lock().unwrap() = Some((machine.into(), then));
+    } else {
+        log("Chrome's folder was chosen, and macOS still guards it");
+        guide_full_disk_access(mtm, machine, then);
+    }
+}
+
+/// If choosing the folder is not enough: Full Disk Access, a list that only takes apps added by hand. So: show Gnomac
+/// in Finder (to drag in), open the pane, and watch for the permission, which reaches an app that runs.
 fn guide_full_disk_access(mtm: MainThreadMarker, machine: &str, then: isize) {
     let machine = machine.to_string();
     if !confirm(
@@ -640,8 +667,8 @@ fn guide_full_disk_access(mtm: MainThreadMarker, machine: &str, then: isize) {
         "macOS protects Chrome's data with Full Disk Access. Click Open Settings, then:\n\n\
          1. Drag Gnomac from the Finder window into the Full Disk Access list (or click + and choose Gnomac).\n\
          2. Make sure its switch is on.\n\
-         3. If macOS offers Quit & Reopen, click it, then click Import… again.\n\n\
-         Otherwise Gnomac notices the permission and continues the import by itself.",
+         3. If macOS offers Quit & Reopen, click Later: it works without.\n\n\
+         Gnomac notices the permission and continues the import by itself.",
         "Open Settings",
     ) {
         return;

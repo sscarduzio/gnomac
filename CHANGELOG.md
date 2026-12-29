@@ -13,6 +13,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **VoiceOver and Voice Control** can press everything in the window, also the pages at the side and the machines in the list, and switches say their names. Hide (⌘H), Minimize (⌘M), and copying and pasting in its text fields work.
 - **Option can be Linux's Super key** instead of Cmd, which is then Alt (Permissions, or `gnomac set option-super on`). Works in a window too and needs no permission.
 - **Omarchy: Option-Space opens the menu and nothing else.** It also started dictation, which keeps the right Option key and Ctrl-Option-Space.
+- **Importing from Mac Chrome and T3 needs one click, not Full Disk Access:** a dialog opens on Chrome's folder, and Open lets Gnomac read it. Nothing to drag, nothing to restart. If Linux is off, an import starts it.
 - **Two at once:** machines can run side by side. If your Mac may be short of memory for it, Gnomac asks first.
 - **In Terminal:** `gnomac machines`, `gnomac --machine NAME ...` and `gnomac rename NAME`. `gnomac setup` on a Mac without a machine now sets up KDE Plasma, as the window
   suggests, not GNOME: `--desktop gnome` for that. Commands are about the machine used last. The `machine=` lines in the old settings file are no longer read once a machine was used.

@@ -221,7 +221,13 @@ impl Controller {
             }
             act::CHROME_IMPORT | act::SSH_IMPORT | act::GH_IMPORT | act::T3_IMPORT => {
                 if let (Some(o), Some((what, f))) = (st.vm(), import(mtm, &m, tag)) {
-                    work_in(&m, tag, what, move || f(&o, &c));
+                    work_in(&m, tag, what, move || {
+                        // off, maybe only since macOS's dialogs were answered
+                        if !o.running(&c.machine)? {
+                            app::open_window(&o, &c)?;
+                        }
+                        f(&o, &c)
+                    });
                 }
             }
             act::FULLSCREEN => with_vm("Switching full screen", Box::new(|o, c| app::toggle_fullscreen(o, c).map(|_| String::new()))),
@@ -325,7 +331,7 @@ impl Controller {
         }
     }
 
-    /// The Apps page as text.
+    /// The Apps page as text, and how Chrome's import went.
     pub(super) fn say(&self) {
         let ui = self.ivars().borrow();
         let text = |k| ui.labels.iter().find(|l| l.0 == k).map(|l| l.1.stringValue().to_string()).unwrap_or_default();
@@ -342,6 +348,7 @@ impl Controller {
             };
             println!("[{mark}] {}: {} | {}", extra(*k).map_or("", |e| e.0), l.stringValue(), text(*k));
         }
+        println!("Chrome Profile: {}", text(act::CHROME_IMPORT));
     }
 
     /// Is there room for one more, or does the user want it anyway?
@@ -791,6 +798,10 @@ impl View {
             _ => text::Stage::Stopped,
         }
     }
+    /// Set up, but off: an import starts it, and says so if Linux lacks the app.
+    fn sleeps(&self) -> bool {
+        matches!(self.stage(), text::Stage::Stopped) && self.st.machine.is_some() && !self.st.unknown() && !self.unfinished
+    }
     /// No Linux yet: apps are chosen now and installed at setup.
     fn before_setup(&self) -> bool {
         self.ready() && !self.st.unknown() && (self.st.machine.is_none() || self.st.setup.as_ref().is_some_and(|r| !r.installed))
@@ -809,6 +820,8 @@ impl View {
             act::RENAME | act::PRIVACY | act::NEW | act::BACK => true,
             act::DELETE => act && !st.running(),
             act::DOWNLOAD => self.update.is_some(),
+            act::T3_IMPORT if !self.c.desktop.on_fedora() => false,
+            act::CHROME_IMPORT | act::T3_IMPORT | act::SSH_IMPORT | act::GH_IMPORT if self.sleeps() => act,
             act::CHROME_IMPORT => act && self.st.installed() && (self.has("chrome") || !self.c.desktop.on_fedora()), // Omarchy comes with it
             act::T3_IMPORT => act && self.st.installed() && self.has("t3code"),
             act::SSH_IMPORT | act::GH_IMPORT => act && self.st.installed(),
@@ -841,7 +854,7 @@ impl View {
             lbl::APPS if st.running() && !self.known() => "Looking at what is in Linux…".into(),
             lbl::APPS => text::apps_hint(self.stage(), self.plan() != (vec![], vec![])),
             lbl::AGENTS => "250 to 500 MB each. Sign in to them in Linux.".into(),
-            lbl::IMPORT => text::import_hint(&c.name, self.stage()),
+            lbl::IMPORT => text::import_hint(&c.name, self.stage(), self.unfinished),
             act::T3_IMPORT if !c.desktop.on_fedora() => format!("Not in {}.", c.desktop.name()),
             act::CHROME_IMPORT | act::T3_IMPORT if st.installed() && !self.enabled(k) && self.idle() && self.ready() => {
                 format!("Needs {} in Linux: install it on the Apps page.", if k == act::T3_IMPORT { "T3 Code" } else { "Google Chrome" })
@@ -1153,7 +1166,7 @@ fn import(mtm: MainThreadMarker, machine: &str, tag: isize) -> Option<Import> {
         }
         _ => {
             if crate::chrome::profiles().is_err_and(|e| e == crate::chrome::BLOCKED) {
-                guide_full_disk_access(mtm, machine, act::T3_IMPORT);
+                ask_for_chrome(mtm, machine, act::T3_IMPORT);
                 return None;
             }
             confirm(
@@ -1179,7 +1192,7 @@ fn chrome_profile_picker(mtm: MainThreadMarker, machine: &str) -> Option<String>
     let profiles = match profiles {
         Ok(p) if !p.is_empty() => p,
         Err(e) if e == crate::chrome::BLOCKED => {
-            guide_full_disk_access(mtm, machine, act::CHROME_IMPORT);
+            ask_for_chrome(mtm, machine, act::CHROME_IMPORT);
             return None;
         }
         r => {

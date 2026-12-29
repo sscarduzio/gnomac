@@ -185,11 +185,11 @@ pub fn change_button(install: usize, remove: usize, stage: Stage) -> String {
     }
 }
 
-pub fn import_hint(name: &str, stage: Stage) -> String {
+pub fn import_hint(name: &str, stage: Stage, unfinished: bool) -> String {
     match stage {
-        Stage::BeforeSetup => "Set up Linux first: click the big button on Home. Then bring over what you use on this Mac.".into(),
-        Stage::Stopped => "Open Linux on Home, then bring over what you use on this Mac.".into(),
-        Stage::Ready => format!("Bring what you use on this Mac into {name}. Nothing on the Mac changes."),
+        Stage::Stopped if !unfinished => format!("Bring what you use on this Mac into {name}. Linux is off: an import starts it."),
+        Stage::Ready if !unfinished => format!("Bring what you use on this Mac into {name}. Nothing on the Mac changes."),
+        _ => "Set up Linux first: click the big button on Home. Then bring over what you use on this Mac.".into(),
     }
 }
 

@@ -26,7 +26,7 @@ omarchy() { [ "$GNOMAC_DESKTOP" = omarchy ]; }
 PRE=omarchy-browser-prewarm
 hidden() { guest "systemctl --user show -P MainPID $PRE"; }
 preload() { ! omarchy || guest "systemctl --user $1 $PRE; sleep 3"; }
-anew() { local now; sleep 2; now=$(hidden); if [ "$now" != 0 ] && [ "$now" != "$1" ]; then echo "PASS $2"; else echo "FAIL $2 (was $1, is $now)"; fi; }
+anew() { local now; sleep 2; now=$(hidden); if [ "${now:-0}" != 0 ] && [ "$now" != "$1" ]; then echo "PASS $2"; else echo "FAIL $2 (was $1, is $now)"; fi; }
 starts() { ok "$1 starts from its launcher, shows its window and stays" inside launch "$2" "$3"; }
 CHROME=google-chrome.desktop WA=chrome-web.whatsapp.com__-Default.desktop T3=t3code-appimage.desktop
 CA=/etc/pki/ca-trust/source/anchors; [ "${2:-kde}" != omarchy ] || CA=/etc/ca-certificates/trust-source/anchors
@@ -62,7 +62,7 @@ says "the import" "imported 2 cookies, 3 passwords, bookmarks, history" 60 chrom
 READ='{"bookmarks": ["https://account-bookmark.e2e.example/", "https://bookmark.e2e.example/"], "cookies": {"other": "ünïcode", "session": "made-up-cookie"}, "history": true, "logins": {"account.e2e.example": "pw-own", "both.e2e.example": "pw-both", "own.e2e.example": "pw-own"}}'
 is "Linux Chrome has all of it, but no Google sign-in" "$READ" "$(inside chrome | tail -1)"
 inside google $T/linux-cookie   # the user signs in to Google in Linux
-says "a second import" "imported 2 cookies, 3 passwords" 60 chrome-import Default
+says "a second import" "imported 2 cookies, 3 passwords" 60 chrome-import Default; preload stop
 WITH='{"bookmarks": ["https://account-bookmark.e2e.example/", "https://bookmark.e2e.example/"], "cookies": {"SID": "google-in-linux", "other": "ünïcode", "session": "made-up-cookie"}, "history": true, "logins": {"account.e2e.example": "pw-own", "both.e2e.example": "pw-both", "own.e2e.example": "pw-own"}}'
 is "and Linux's own Google sign-in is still there" "$WITH" "$(inside chrome | tail -1)"
 starts "Chrome with the import" $CHROME google-chrome; quit chrome; omarchy || { starts "WhatsApp with the import" $WA web.whatsapp.com; quit chrome; }
@@ -99,6 +99,10 @@ says "GitHub, with a stand-in for its server" "signed in as e2e-user" 200 gh-imp
 is "gh in Linux is signed in, with the Mac's settings" "e2e-user ssh pr list" "$(guest 'echo $(gh api user -q .login) $(gh config get git_protocol) $(gh alias list | sed "s/^e2e: //")')"
 TOKEN=wrong says "GitHub refusing the sign-in" "gh auth login failed" 30 gh-import
 guest "sudo -n rm $CA/e2e-github.pem"; guest 'sudo -n systemctl stop e2e-github; sudo -n update-ca-trust; grep -v api.github.com /etc/hosts > /tmp/hosts; sudo -n cp /tmp/hosts /etc/hosts'
+echo "== 5. from Gnomac's window, with Linux off"
+"$BIN" stop
+GNOMAC_PICTURE=$PWD/$OUT/$M-import.png GNOMAC_CLICK="yes,import,1,wait,say" says "Linux is started, and the import goes on" "Imported 2 cookies" 150
+! omarchy || { sleep 5; anew 0 "and the Chrome without a window runs"; }
 "$BIN" stop
 } 2>&1 | tee "$OUT/$M-import.txt"
 rm -rf "$MAC"
