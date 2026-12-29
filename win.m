@@ -160,7 +160,13 @@ static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0
     if ((e.modifierFlags & both) == both && [NSApp.mainMenu performKeyEquivalent:e]) return YES; [self keyDown:e]; return YES; }
 - (void)flagsChanged:(NSEvent *)e {
     static const int bit[][2] = {{55, 8}, {54, 16}, {56, 2}, {60, 4}, {58, 32}, {61, 64}, {59, 1}, {62, 0x2000}};
-    for (int i = 0; i < 8; i++) if (e.keyCode == bit[i][0]) [self key:e down:(e.modifierFlags & bit[i][1]) != 0]; }
+    for (int i = 0; i < 8; i++) if (e.keyCode == bit[i][0]) [self key:e down:(e.modifierFlags & bit[i][1]) != 0]; [self performSelector:@selector(look) withObject:nil afterDelay:0.3]; }
+// another window may get the "up" of ⌘ ⇧ ⌥ ⌃, or we the "down" after we let go of all: while Linux has one down, ask the Mac whether it still is
+- (void)look { static const NSUInteger mod[][3] = {{NSEventModifierFlagCommand, 125, 126}, {NSEventModifierFlagShift, 42, 54}, {NSEventModifierFlagOption, 56, 100}, {NSEventModifierFlagControl, 29, 97}};
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:_cmd object:nil]; bool any = false; NSUInteger on = NSEvent.modifierFlags;
+    for (int i = 0; i < 4; i++) for (int j = 1; j < 3; j++) { NSUInteger k = mod[i][j]; if (!held[k]) continue;
+        if (on & mod[i][0]) any = true; else { held[k] = false; ev(&kbd, 1, (int)k, 0); syn(&kbd); } }
+    if (any) [self performSelector:_cmd withObject:nil afterDelay:0.3]; }
 - (void)move:(NSEvent *)e { NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; NSSize s = self.bounds.size;
     ev(&mouse, 3, 0, MAX(0, MIN(32767, p.x / s.width * 32767))); ev(&mouse, 3, 1, MAX(0, MIN(32767, (1 - p.y / s.height) * 32767))); syn(&mouse); }
 - (void)mouseMoved:(NSEvent *)e { [self move:e]; }
@@ -191,7 +197,7 @@ static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -205,6 +211,7 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"camera"]) camera_allow(a == 1); // the app's switches: off until it says otherwise, here or with CAMERA=1 and MIC=1
             if ([cmd isEqual:@"mic"]) krun_snd_microphone_allow(a == 1);
             if ([cmd isEqual:@"hold"]) { [(View *)w.contentView key:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a] down:1]; [w.delegate windowDidResignKey:[NSNotification notificationWithName:@"" object:w]]; } // pressed, then another window
+            if ([cmd isEqual:@"lost"]) [w.contentView flagsChanged:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | 8 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55]]; // ⌘ down, and no "up" ever
             if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
             if ([cmd isEqual:@"about"]) [NSApp orderFrontStandardAboutPanel:nil];
             if ([cmd isEqual:@"say"]) { told = true; splash_say(rest); } // the app sets Linux up: what it is doing

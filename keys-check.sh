@@ -10,6 +10,6 @@ while time.time() < end:
             t, c, v = struct.unpack(\"16xHHi\", b[i:i + 24])
             if t == 1: print(\"%d%s\" % (c, \"-+\"[v] if v < 2 else \"r\"))
 '" > /tmp/gk-keys & sleep 2
-cmd=1048576; for l in "chord 40 $cmd" "chord 40 $cmd" "key 40" "chord 17 $((cmd + 262144))"; do echo "$l" > vm/ctl; sleep 0.5; done; wait # K, K, plain K, T
-got=$(sed 1d /tmp/gk-keys | tr '\n' ' '); want='125+ 37+ 37- 125- 125+ 37+ 37- 125- 37+ 37- 29+ 125+ 20+ 20- 29- 125- '; rm /tmp/gk-keys
+cmd=1048576; for l in "chord 40 $cmd" "chord 40 $cmd" "key 40" "chord 17 $((cmd + 262144))" lost; do echo "$l" > vm/ctl; sleep 0.5; done; wait # K, K, plain K, T, and a Cmd whose "up" went elsewhere
+got=$(sed 1d /tmp/gk-keys | tr '\n' ' '); want='125+ 37+ 37- 125- 125+ 37+ 37- 125- 37+ 37- 29+ 125+ 20+ 20- 29- 125- 125+ 125- '; rm /tmp/gk-keys
 [ "$got" = "$want" ] && echo "shortcuts let go of their keys: ok" || { echo "shortcuts let go of their keys: WRONG"; echo "  got  $got"; echo "  want $want"; exit 1; }
