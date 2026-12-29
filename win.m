@@ -16,7 +16,7 @@
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
 
-static _Atomic int W, H;
+static _Atomic int W, H, Hz = 60;
 static id<MTLDevice> gpu; static id<MTLCommandQueue> queue; static id<MTLRenderPipelineState> pipe_; static CAMetalLayer *layer;
 static NSMutableDictionary<NSNumber *, id<MTLTexture>> *shared; static uint32_t next_id = 1;
 static id<MTLTexture> front, plain; static uint8_t *cpu; static dispatch_queue_t draw; static _Atomic int waiting, flips, shown;
@@ -58,7 +58,7 @@ static void show(id surf) {
     [CATransaction begin]; CATransaction.disableActions = YES; direct.hidden = NO; direct.contents = surf; [CATransaction commit]; [CATransaction flush]; shown++;
 }
 static KrunResult info(void *u, uint32_t i, KrunDisplayInfoWriter w, KrunError *e) {
-    krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, 60); krun_display_info_writer_dpi(w, 220); krun_display_info_writer_destroy(w); return 0; }
+    krun_display_info_writer_size(w, W, H); krun_display_info_writer_refresh_rate(w, Hz); krun_display_info_writer_dpi(w, 220); krun_display_info_writer_destroy(w); return 0; }
 static KrunResult conf(void *u, uint32_t s, uint32_t w, uint32_t h, uint32_t f, KrunError *e) {
     fprintf(stderr, "screen by copy, %ux%u format %u\n", w, h, f); free(cpu); cpu = calloc(w * h, 4);
     MTLTextureDescriptor *d = [MTLTextureDescriptor texture2DDescriptorWithPixelFormat:f == 1 || f == 2 ? MTLPixelFormatBGRA8Unorm : MTLPixelFormatRGBA8Unorm width:w height:h mipmapped:NO];
@@ -130,7 +130,9 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 @implementation View
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
-- (void)key:(NSEvent *)e down:(int)d { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (k) { ev(&kbd, 1, k, d); syn(&kbd); } }
+static bool held[256];
+- (void)key:(NSEvent *)e down:(int)d { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (k) { held[k] = d; ev(&kbd, 1, k, d); syn(&kbd); } }
+- (void)letGo { for (int k = 0; k < 256; k++) if (held[k]) { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } } // Cmd-Tab: the Mac tells another window that Cmd is up
 - (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self key:e down:1]; }
 - (void)keyUp:(NSEvent *)e { [self key:e down:0]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e { if (e.type == NSEventTypeKeyDown && !(e.modifierFlags & NSEventModifierFlagControl && e.modifierFlags & NSEventModifierFlagCommand)) { [self keyDown:e]; return YES; } return NO; }
@@ -157,6 +159,7 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 // Linux's screen is as big as the window. Asked once the size has settled; until then the old picture is stretched.
 @interface Sizer : NSObject <NSWindowDelegate> @end
 @implementation Sizer
+- (void)windowDidResignKey:(NSNotification *)n { [(View *)[n.object contentView] letGo]; }
 - (BOOL)windowShouldClose:(NSWindow *)w { [NSApp terminate:nil]; return NO; }
 - (void)windowDidResize:(NSNotification *)n { [NSObject cancelPreviousPerformRequestsWithTarget:self]; [self performSelector:@selector(tell:) withObject:n.object afterDelay:0.2]; }
 - (void)tell:(NSWindow *)w { NSSize s = [w.contentView convertSizeToBacking:w.contentView.bounds.size]; int x = (int)s.width & ~7, y = (int)s.height & ~1; // Linux's modes are multiples of 8 wide
@@ -196,7 +199,8 @@ static void machine(char **av) {
     KrunMmioDeviceManager m = krun_mmio_device_manager_new();
     KrunConsoleBuilder cb = krun_console_device_builder(); int none[2]; pipe(none); int n = none[0], log = open(getenv("SERIAL") ?: "serial.log", O_WRONLY | O_CREAT | O_TRUNC, 0644);
     TRY(krun_console_builder_add_default_console(cb, n, log, log, &e)); KrunConsoleDevice c; TRY(c = krun_console_builder_build(cb, &e)); krun_mmio_device_manager_add(m, c);
-    KrunBlockDevice b; TRY(b = krun_block_device_new(KRUN_STR("root"), KRUN_PATH(av[1]), KRUN_DISK_FORMAT_QCOW2, &e)); krun_mmio_device_manager_add(m, b);
+    KrunBlockDevice b; TRY(b = krun_block_device_new(KRUN_STR("root"), KRUN_PATH(av[1]), strstr(av[1], ".img") ? KRUN_DISK_FORMAT_RAW : KRUN_DISK_FORMAT_QCOW2, &e)); krun_block_device_set_sync_mode(b, getenv("SYNC") ? atoi(getenv("SYNC")) : KRUN_SYNC_MODE_FULL); // full: what Linux has flushed survives a power cut
+    krun_mmio_device_manager_add(m, b);
     KrunBlockDevice s; TRY(s = krun_block_device_new(KRUN_STR("seed"), KRUN_PATH(av[2]), KRUN_DISK_FORMAT_RAW, &e)); krun_block_device_set_read_only(s, true); krun_mmio_device_manager_add(m, s);
     uint8_t mac[] = {0x5a, 0x94, 0xef, 0xe4, 0x0c, 0xee}; KrunNetDevice net;
     TRY(net = krun_net_device_new_unixgram_path(KRUN_STR("net0"), KRUN_PATH(av[3]), mac, 1 | 2 | 1 << 7 | 1 << 10 | 1 << 11 | 1 << 14, KRUN_NET_FLAGS_VFKIT, &e)); krun_mmio_device_manager_add(m, net);
@@ -209,6 +213,7 @@ static void machine(char **av) {
     if (has("input")) { krun_mmio_device_manager_add(m, input(&kbd, false)); krun_mmio_device_manager_add(m, input(&mouse, true)); }
     KrunPayload p; TRY(p = krun_payload_load_firmware(KRUN_PATH(getenv("EFI") ?: "/opt/homebrew/share/krunkit/KRUN_EFI.silent.fd"), KRUN_STR(""), &e));
     KrunVmmBuilder v = krun_vmm_builder_new(); TRY(krun_vmm_builder_vcpus(v, getenv("CPUS") ? atoi(getenv("CPUS")) : 6, &e)); TRY(krun_vmm_builder_ram_mib(v, getenv("RAM") ? atoi(getenv("RAM")) : 8192, &e)); krun_vmm_builder_payload(v, p); krun_vmm_builder_devices(v, m);
+    krun_vmm_builder_reset_exit_code(v, 10); // Restart in Linux: start.sh's caller starts it again
     TRY(krun_vmm_builder_add_serial_console(v, n, log, &e)); // the firmware waits for a serial port for ever
     KrunVmm vm; TRY(vm = krun_vmm_builder_build(v, &e)); TRY(krun_vmm_run_and_exit(vm, &e));
 }
@@ -224,7 +229,7 @@ int main(int ac, char **av) { @autoreleasepool {
     MTLRenderPipelineDescriptor *pd_ = [MTLRenderPipelineDescriptor new]; pd_.vertexFunction = [l newFunctionWithName:@"v"]; pd_.fragmentFunction = [l newFunctionWithName:@"f"]; pd_.colorAttachments[0].pixelFormat = MTLPixelFormatBGRA8Unorm;
     pipe_ = [gpu newRenderPipelineStateWithDescriptor:pd_ error:&err]; if (!pipe_) { NSLog(@"%@", err); return 1; }
     NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyRegular;
-    CGFloat k = NSScreen.mainScreen.backingScaleFactor; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
+    CGFloat k = NSScreen.mainScreen.backingScaleFactor; Hz = (int)NSScreen.mainScreen.maximumFramesPerSecond ?: 60; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
     w.title = @"Gnomac"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;

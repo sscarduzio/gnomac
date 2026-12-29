@@ -1,12 +1,16 @@
 #!/bin/bash
-# app-start.sh: what Gnomac Next.app runs. The app is only read; the machine is in vm/ in the data folder, where everything runs
-R=$(cd "$(dirname "$0")" && pwd); M=${R%/*}/MacOS; D=${GNOMAC_DATA:-$HOME/Library/Application Support/Gnomac Next}
-stop() { osascript -e 'on run a' -e 'display alert (item 1 of a) message (item 2 of a)' -e 'end run' "$@"; exit 1; }
-pgrep -f '^./win vm/' >/dev/null && stop "Linux is already running" "Close its window first."
-cd "$D" 2>/dev/null && [ -s vm/disk.qcow2 ] && [ -s vm/seed.iso ] && [ -s vm/key ] || stop "There is no Linux disk yet" "Gnomac Next needs disk.qcow2, seed.iso and key in the folder $D/vm. It cannot make them itself yet: setup.sh in its source does."
-S=$D/vm/net.sock; rm -f "$S"; "$M/gvproxy" -mtu 1500 -ssh-port 2244 -listen-vfkit "unixgram://$S" -pid-file vm/gv.pid >vm/gv.log 2>&1 & g=$!
-for i in $(seq 50); do [ -S "$S" ] && break; sleep 0.1; done
-exec 9> >(cat >/dev/null; kill $g) # the window holds the other end: when it is gone, so is the network
-(exec 9>&-; for i in $(seq 120); do "$R/ssh.sh" "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||'); sudo systemctl start desk" && break; sleep 0.3; done) >/dev/null 2>&1 &
-export VK_DRIVER_FILES=$R/kosmickrisp.json RENDER_SERVER_EXEC_PATH=$M/virgl_render_server EFI=$R/KRUN_EFI.silent.fd SERIAL=vm/serial.log CPUS=${CPUS-$(($(sysctl -n hw.ncpu)-1))}
-exec -a ./win "$M/win" vm/disk.qcow2 vm/seed.iso "$S" 2880 1800 >vm/win.log 2>&1
+# app-start.sh [MACHINE FOLDER]: start.sh in the app. Runs Linux from that folder until it is off. The app itself is only read
+# Ends with 0: Linux is off; 10: it wants to be started again; 11: it is running already; 12: disk, seed or key is missing (nothing is made here); else it crashed, see win.log
+R=$(cd "$(dirname "$0")" && pwd); M=${R%/*}/MacOS; D=${1:-${GNOMAC_DATA:-$HOME/Library/Application Support/Gnomac Next}/vm}
+stop() { c=$1; shift; [ -t 2 ] || [ -n "$QUIET" ] || osascript -e 'on run a' -e 'display alert (item 1 of a) message (item 2 of a)' -e 'end run' "$@"; echo "$@" >&2; exit "$c"; }
+cd "$D" 2>/dev/null && [ -s seed.iso ] && [ -s key ] && for d in disk.img disk.qcow2; do [ -s $d ] && break; done && [ -s $d ] || stop 12 "There is no Linux disk here" "Expected a disk, seed.iso and key in the folder $D. If they are on another disk, connect it first."
+exec 8>>lock; lockf -s -t 0 8 || stop 11 "Linux is already running" "Close its window first."
+ln -sfn . vm # ssh.sh, splash.m and clip.m say vm/
+S=net.sock; rm -f $S; for p in $(seq 2244 2299); do nc -z 127.0.0.1 $p 2>/dev/null || break; done; echo $p >port
+"$M/gvproxy" -mtu 1500 -ssh-port $p -listen-vfkit "unixgram://$PWD/$S" -pid-file gv.pid 8>&- >gv.log 2>&1 & g=$!
+for i in $(seq 50); do [ -S $S ] && break; sleep 0.1; done
+exec 9> >(exec 8>&-; cat >/dev/null; kill $g) # the window holds the other end: when it is gone, so is the network
+export SHARE=${GNOMAC_SHARE:-$HOME/Gnomac}; mkdir -p "$SHARE"
+(exec 8>&- 9>&-; for i in $(seq 120); do "$R/ssh.sh" "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||'); sudo mkdir -p '$SHARE'; mountpoint -q '$SHARE' || sudo mount -t virtiofs -o nosuid,nodev mac '$SHARE'; [ -e ~/Gnomac ] || ln -s '$SHARE' ~/Gnomac; sudo systemctl start desk" && break; sleep 0.3; done) >/dev/null 2>&1 &
+export VK_DRIVER_FILES=$R/kosmickrisp.json RENDER_SERVER_EXEC_PATH=$M/virgl_render_server EFI=$R/KRUN_EFI.silent.fd SERIAL=serial.log CPUS=${CPUS-$(($(sysctl -n hw.ncpu)-1))}
+exec -a ./win "$M/win" vm/$d vm/seed.iso "$PWD/$S" 2880 1800 >win.log 2>&1
