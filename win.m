@@ -15,6 +15,7 @@
 #include <fcntl.h>
 #include <stdatomic.h>
 #include "splash.h"
+#include "capture.h"
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
 void camera_start(const char *path), camera_allow(bool yes); // camera.m
@@ -149,14 +150,15 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 - (BOOL)acceptsFirstResponder { return YES; }
 - (void)resetCursorRects { if (arrow) [self addCursorRect:self.bounds cursor:arrow]; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
-static bool held[256];
+static bool held[256], option; // option: left ⌥ is Super and ⌘ is Alt; right ⌥ stays for symbols
+static int linux_code(int c) { return option && c == 58 ? 125 : option && (c == 54 || c == 55) ? 56 : keys[c]; }
 // on European (ISO) keyboards the Mac names the key left of 1 and the one beside the left Shift the other way round
-static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0; if (e.keyCode != 10 && e.keyCode != 50) return k;
+static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? linux_code(e.keyCode) : 0; if (e.keyCode != 10 && e.keyCode != 50) return k;
     CGEventRef c = e.CGEvent; int64_t t = c ? CGEventGetIntegerValueField(c, kCGKeyboardEventKeyboardType) : 0; // each keyboard has its own; an event of our tests has none
     return KBGetLayoutType((SInt16)(t ?: LMGetKbdType())) == kKeyboardISO ? 41 + 86 - k : k; }
 - (void)key:(NSEvent *)e down:(int)d { int k = linux_key(e); if (k) { held[k] = d; ev(&kbd, 1, k, d); syn(&kbd); } }
 - (void)letGo { [self lift]; for (int k = 0; k < 256; k++) if (held[k]) { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } } // Cmd-Tab: the Mac tells another window that Cmd is up
-- (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self key:e down:1]; }
+- (void)keyDown:(NSEvent *)e { if (!e.isARepeat && !capture_key(e)) [self key:e down:1]; }
 - (void)keyUp:(NSEvent *)e { [self key:e down:0]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e { if (e.type != NSEventTypeKeyDown) return NO; NSUInteger both = NSEventModifierFlagControl | NSEventModifierFlagCommand; // ⌃⌘: what the menu has (full screen) is the Mac's, the rest is Linux's
     if ((e.modifierFlags & both) == both && [NSApp.mainMenu performKeyEquivalent:e]) return YES; [self keyDown:e]; return YES; }
@@ -164,10 +166,10 @@ static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0
     static const int bit[][2] = {{55, 8}, {54, 16}, {56, 2}, {60, 4}, {58, 32}, {61, 64}, {59, 1}, {62, 0x2000}};
     for (int i = 0; i < 8; i++) if (e.keyCode == bit[i][0]) [self key:e down:(e.modifierFlags & bit[i][1]) != 0]; [self performSelector:@selector(look) withObject:nil afterDelay:0.3]; }
 // another window may get the "up" of ⌘ ⇧ ⌥ ⌃, or we the "down" after we let go of all: while Linux has one down, ask the Mac whether it still is
-- (void)look { static const NSUInteger mod[][3] = {{NSEventModifierFlagCommand, 125, 126}, {NSEventModifierFlagShift, 42, 54}, {NSEventModifierFlagOption, 56, 100}, {NSEventModifierFlagControl, 29, 97}};
+- (void)look { static const NSUInteger mod[][3] = {{NSEventModifierFlagCommand, 55, 54}, {NSEventModifierFlagShift, 56, 60}, {NSEventModifierFlagOption, 58, 61}, {NSEventModifierFlagControl, 59, 62}};
     [NSObject cancelPreviousPerformRequestsWithTarget:self selector:_cmd object:nil]; bool any = false; NSUInteger on = NSEvent.modifierFlags;
-    for (int i = 0; i < 4; i++) for (int j = 1; j < 3; j++) { NSUInteger k = mod[i][j]; if (!held[k]) continue;
-        if (on & mod[i][0]) any = true; else { held[k] = false; ev(&kbd, 1, (int)k, 0); syn(&kbd); } }
+    for (int i = 0; i < 4; i++) for (int j = 1; j < 3; j++) { int k = linux_code((int)mod[i][j]); if (!held[k]) continue;
+        if (on & mod[i][0]) any = true; else { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } }
     if (any) [self performSelector:_cmd withObject:nil afterDelay:0.3]; }
 - (void)move:(NSEvent *)e { NSPoint p = [self convertPoint:e.locationInWindow fromView:nil]; NSSize s = self.bounds.size;
     ev(&mouse, 3, 0, MAX(0, MIN(32767, p.x / s.width * 32767))); ev(&mouse, 3, 1, MAX(0, MIN(32767, (1 - p.y / s.height) * 32767))); syn(&mouse); }
@@ -223,11 +225,12 @@ static double at_[2], owed[2], sent; static int stage; static bool over; enum { 
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "settings", "front PID" (lets that program come to the front), "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
+static void option_super(bool on) { [(View *)view_ letGo]; option = on; capture_ask(!on); }
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "settings", "front PID" (lets that program come to the front), "close", "shot", "camera 1|0", "mic 1|0", "cmd_capture 1|0", "option_super 1|0", "captured" (says on stderr who has the shortcuts) (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
-        double a = 0, b = 0, d = 0; char c[10] = ""; sscanf(l, "%9s %lf %lf %lf", c, &a, &b, &d); NSString *cmd = @(c); l[strcspn(l, "\n")] = 0; const char *rest = l + MIN(4, strlen(l));
+        double a = 0, b = 0, d = 0; char c[16] = ""; sscanf(l, "%15s %lf %lf %lf", c, &a, &b, &d); NSString *cmd = @(c); l[strcspn(l, "\n")] = 0; const char *rest = l + MIN(4, strlen(l));
         dispatch_sync(dispatch_get_main_queue(), ^{ static NSPoint at;
             NSEvent *(^m)(NSEventType) = ^(NSEventType t) { return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]; };
             if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
@@ -236,6 +239,9 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"wake"]) woke();
             if ([cmd isEqual:@"camera"]) camera_allow(a == 1); // the app's switches: off until it says otherwise, here or with CAMERA=1 and MIC=1
             if ([cmd isEqual:@"mic"]) krun_snd_microphone_allow(a == 1);
+            if ([cmd isEqual:@"cmd_capture"]) capture_allow(a == 1);
+            if ([cmd isEqual:@"option_super"]) option_super(a == 1);
+            if ([cmd isEqual:@"captured"]) capture_say();
             if ([cmd isEqual:@"hold"]) { [(View *)w.contentView key:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a] down:1]; [w.delegate windowDidResignKey:[NSNotification notificationWithName:@"" object:w]]; } // pressed, then another window
             if ([cmd isEqual:@"lost"]) [w.contentView flagsChanged:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | 8 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55]]; // ⌘ down, and no "up" ever
             if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
@@ -313,6 +319,7 @@ int main(int ac, char **av) { @autoreleasepool {
     signal(SIGTERM, SIG_IGN); static dispatch_source_t term; term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; }); dispatch_resume(term); // as polite as closing the window
     [NSEvent addLocalMonitorForEventsMatchingMask:NSEventMaskKeyUp handler:^(NSEvent *e) { if (e.modifierFlags & NSEventModifierFlagCommand) [view keyUp:e]; return e; }]; // with ⌘ held AppKit tells no window that a key is up: Linux would think it still down
     static id busy_; busy_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"Linux is running"]; // else App Nap stops Linux for seconds while its window is covered; without "latency critical" all its threads still fall to priority 20 after 30 to 40 s, and a busy Mac stops it for up to 0.3 s
+    const char *sup = getenv("OPTION_SUPER"), *cap = getenv("CMD_CAPTURE"); capture_start(w, ^{ [view letGo]; }); option_super(sup && !strcmp(sup, "1")); capture_allow(!cap || strcmp(cap, "0"));
     const char *mic = getenv("MIC"); krun_snd_microphone_allow(mic && !strcmp(mic, "1"));
     camera_start("vm/camera.sock"); [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
     [app run];
