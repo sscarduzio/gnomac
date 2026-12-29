@@ -113,29 +113,31 @@ static uint64_t feat(void *u) { return 3; }
 static KrunDisplayContext mk(void *u, KrunError *e) { return krun_vtable_handle_new(KRUN_DISPLAY_CONTEXT_TYPE_TAG, &ctx_v, NULL); }
 static KrunDisplayBackendVtable back_v = KRUN_VTABLE(KrunDisplayBackendVtable, .max_displays = one, .features = feat, .create_context = mk);
 
-// --- keyboard and mouse
-typedef struct { int fd[2]; bool mouse; } In; static In kbd, mouse;
+// --- keyboard, mouse, and a touchpad for what the Mac's trackpad scrolls
+enum { KEYBOARD = 1, MOUSE, PAD }; enum { PAD_MM = 100, PAD_MAX = 100000000 }; // steps to a mm, and so many that no finger ever comes to an edge
+typedef struct { int fd[2], kind; } In; static In kbd, mouse, pad; static const double PAD_POINT = PAD_MM / 10.517; // steps for a point on the screen: libinput makes 10.517 points of a mm
 static void ev(In *i, int type, int code, int value) { KrunInputEvent e = {type, code, value}; write(i->fd[1], &e, sizeof e); }
 static void syn(In *i) { ev(i, 0, 0, 0); }
 static KrunResult txt(KrunBytesMut b, uint8_t *r, const char *s) { size_t n = MIN(strlen(s), b.len); memcpy(b.data, s, n); *r = n; return 0; }
-static KrunResult nam(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { return txt(b, r, ((In *)u)->mouse ? "Gnomac mouse" : "Gnomac keyboard"); }
+static KrunResult nam(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { return txt(b, r, (char *[]){"Gnomac keyboard", "Gnomac mouse", "Gnomac touchpad"}[((In *)u)->kind - 1]); }
 static KrunResult ser(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { return txt(b, r, "gnomac"); }
-static KrunResult ids(void *u, KrunInputDeviceIds *i, KrunError *e) { *i = (KrunInputDeviceIds){6, 0x4852, ((In *)u)->mouse ? 2 : 1, 1}; return 0; }
+static KrunResult ids(void *u, KrunInputDeviceIds *i, KrunError *e) { int k = ((In *)u)->kind; *i = (KrunInputDeviceIds){k == KEYBOARD ? 5 : 6, 0x4852, k, 1}; return 0; } // the keyboard as if by Bluetooth: while someone types on a built-in one, libinput stops the touchpad, which the Mac doesn't
 static KrunResult cap(void *u, uint8_t t, KrunBytesMut b, uint8_t *r, KrunError *e) {
     int top = 0;
 #define BIT(n) do { int x = n; if (x / 8 < b.len) { b.data[x / 8] |= 1 << x % 8; top = MAX(top, x / 8 + 1); } } while (0)
     memset(b.data, 0, b.len);
-    if (((In *)u)->mouse) { if (t == 1) for (int c = 0x110; c < 0x115; c++) BIT(c); if (t == 2) { BIT(6); BIT(8); BIT(11); BIT(12); } if (t == 3) { BIT(0); BIT(1); } }
+    if (((In *)u)->kind == PAD) { if (t == 1) { BIT(0x110); BIT(0x111); BIT(0x145); BIT(0x14a); BIT(0x14d); } if (t == 3) { BIT(0); BIT(1); BIT(0x2f); BIT(0x35); BIT(0x36); BIT(0x39); } }
+    else if (((In *)u)->kind == MOUSE) { if (t == 1) for (int c = 0x110; c < 0x115; c++) BIT(c); if (t == 2) { BIT(6); BIT(8); BIT(11); BIT(12); } if (t == 3) { BIT(0); BIT(1); } }
     else if (t == 1) for (int c = 1; c < 249; c++) BIT(c);
     *r = top; return 0; }
-static KrunResult absi(void *u, uint8_t a, KrunInputAbsInfo *i, KrunError *e) { *i = (KrunInputAbsInfo){0, 32767, 0, 0, 0}; return 0; }
-static KrunResult prop(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { *r = 0; return 0; }
+static KrunResult absi(void *u, uint8_t a, KrunInputAbsInfo *i, KrunError *e) { bool p = ((In *)u)->kind == PAD; *i = (KrunInputAbsInfo){0, !p ? 32767 : a == 0x2f ? 1 : a == 0x39 ? 65535 : PAD_MAX, 0, 0, p && a != 0x2f && a != 0x39 ? PAD_MM : 0}; return 0; }
+static KrunResult prop(void *u, KrunBytesMut b, uint8_t *r, KrunError *e) { *r = ((In *)u)->kind == PAD; if (*r) b.data[0] = 1; return 0; }
 static KrunEventRx note(void *u, KrunError *e) { return krun_event_rx_from_fd(((In *)u)->fd[0], 0, 0); }
 static KrunResult nex(void *u, bool *some, KrunInputEvent *r, KrunError *e) { *some = read(((In *)u)->fd[0], r, sizeof *r) == sizeof *r; return 0; }
 static KrunInputEventSourceVtable src_v = KRUN_VTABLE(KrunInputEventSourceVtable, .notification_event = note, .next_event = nex);
 static KrunInputEventSource src(void *u, KrunError *e) { return krun_vtable_handle_new(KRUN_INPUT_EVENT_SOURCE_TYPE_TAG, &src_v, u); }
 static KrunInputBackendVtable in_v = KRUN_VTABLE(KrunInputBackendVtable, .device_name = nam, .serial_number = ser, .device_ids = ids, .event_capabilities = cap, .abs_info = absi, .properties = prop, .create_event_source = src);
-static KrunInputDevice input(In *i, bool m) { i->mouse = m; pipe(i->fd); fcntl(i->fd[0], F_SETFL, O_NONBLOCK); fcntl(i->fd[1], F_SETFL, O_NONBLOCK); return krun_input_device_new(krun_vtable_handle_new(KRUN_INPUT_BACKEND_TYPE_TAG, &in_v, i)); }
+static KrunInputDevice input(In *i, int kind) { i->kind = kind; pipe(i->fd); fcntl(i->fd[0], F_SETFL, O_NONBLOCK); fcntl(i->fd[1], F_SETFL, O_NONBLOCK); return krun_input_device_new(krun_vtable_handle_new(KRUN_INPUT_BACKEND_TYPE_TAG, &in_v, i)); }
 
 static const uint8_t keys[128] = { // Mac key code -> Linux key code
     30, 31, 32, 33, 35, 34, 44, 45, 46, 47, 86, 48, 16, 17, 18, 19, 21, 20, 2, 3, 4, 5, 7, 6, 13, 10, 8, 12, 9, 11, 27, 24, 22, 26, 23, 25, 28, 38, 36, 40, 37, 39, 43, 51, 53, 49, 50, 52,
@@ -153,7 +155,7 @@ static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0
     CGEventRef c = e.CGEvent; int64_t t = c ? CGEventGetIntegerValueField(c, kCGKeyboardEventKeyboardType) : 0; // each keyboard has its own; an event of our tests has none
     return KBGetLayoutType((SInt16)(t ?: LMGetKbdType())) == kKeyboardISO ? 41 + 86 - k : k; }
 - (void)key:(NSEvent *)e down:(int)d { int k = linux_key(e); if (k) { held[k] = d; ev(&kbd, 1, k, d); syn(&kbd); } }
-- (void)letGo { for (int k = 0; k < 256; k++) if (held[k]) { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } } // Cmd-Tab: the Mac tells another window that Cmd is up
+- (void)letGo { [self lift]; for (int k = 0; k < 256; k++) if (held[k]) { held[k] = false; ev(&kbd, 1, k, 0); syn(&kbd); } } // Cmd-Tab: the Mac tells another window that Cmd is up
 - (void)keyDown:(NSEvent *)e { if (!e.isARepeat) [self key:e down:1]; }
 - (void)keyUp:(NSEvent *)e { [self key:e down:0]; }
 - (BOOL)performKeyEquivalent:(NSEvent *)e { if (e.type != NSEventTypeKeyDown) return NO; NSUInteger both = NSEventModifierFlagControl | NSEventModifierFlagCommand; // ⌃⌘: what the menu has (full screen) is the Mac's, the rest is Linux's
@@ -177,9 +179,33 @@ static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0
 - (void)mouseUp:(NSEvent *)e { [self button:0x110 down:0 at:e]; }
 - (void)rightMouseDown:(NSEvent *)e { [self button:0x111 down:1 at:e]; }
 - (void)rightMouseUp:(NSEvent *)e { [self button:0x111 down:0 at:e]; }
-- (void)scrollWheel:(NSEvent *)e { static double y, x; double k = e.hasPreciseScrollingDeltas ? 1 : 120;
-    y += e.scrollingDeltaY * k; x -= e.scrollingDeltaX * k; int a = y, b = x; y -= a; x -= b;
+// Two fingers on Linux's touchpad move as far as the page is to go. So programs know where a scroll ends (back and forward by a swipe). libinput wants
+// to see 1.6 mm before it takes a movement for one, and throws away more than 20 mm in 12 ms: it gets the first before the Mac's points, and never the second
+static double at_[2], owed[2], sent; static int stage; static bool over; enum { UP, DOWN, MOVING };
+- (void)frame:(bool)down { for (int i = 0; i < 2; i++) { ev(&pad, 3, 0x2f, i); if (!down || !stage) ev(&pad, 3, 0x39, down ? i : -1); for (int a = 0; a < 2 && down; a++) ev(&pad, 3, 0x35 + a, at_[a] + (a ? 0 : i * 20 * PAD_MM)); }
+    for (int a = 0; a < 2 && down; a++) ev(&pad, 3, a, at_[a]); if (!down || !stage) { ev(&pad, 1, 0x14a, down); ev(&pad, 1, 0x14d, down); } syn(&pad); sent = CACurrentMediaTime(); }
+- (void)lift { owed[0] = owed[1] = over = 0; if (stage) [self frame:false]; stage = UP; }
+- (void)flow { static bool waits; if (waits) return; double ms = (CACurrentMediaTime() - sent) * 1000, most = MAX(fabs(owed[0]), fabs(owed[1])), k = MIN(1, MIN(ms, 16) * PAD_MM / most); int a = fabs(owed[1]) >= fabs(owed[0]);
+    if (most && (!stage || ms >= 4)) switch (stage) {
+        case UP: at_[0] = at_[1] = PAD_MAX / 2; [self frame:true]; stage = DOWN; break;
+        case DOWN: for (int i = 0; i < 2; i++) { at_[a] += copysign(i ? 1 : 2 * PAD_MM, owed[a]); [self frame:true]; } stage = MOVING; break;
+        default: for (int i = 0; i < 2; i++) { double d = owed[i] * k; at_[i] += d; owed[i] -= d; } [self frame:true]; }
+    if (stage && MAX(fabs(owed[0]), fabs(owed[1])) >= 1) { waits = true; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 4 * NSEC_PER_MSEC), dispatch_get_main_queue(), ^{ waits = false; [self flow]; }); }
+    else if (over) [self lift]; }
+- (void)fingers:(NSEvent *)e { static double way[2]; double d[] = {-e.scrollingDeltaX, -e.scrollingDeltaY}; NSEventPhase p = e.phase, m = e.momentumPhase, end = NSEventPhaseEnded | NSEventPhaseCancelled; SEL lift = @selector(finish);
+    if (p & (NSEventPhaseBegan | NSEventPhaseMayBegin)) { [self lift]; way[0] = way[1] = 0; }
+    if (m && (!stage || over)) return;
+    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:lift object:nil];
+    for (int a = 0; a < 2; a++) { owed[a] += d[a] * PAD_POINT; way[a] += fabs(d[a]); } if (d[0] || d[1]) [self flow];
+    if (m & end || ((m || p & end) && way[0] > way[1] && way[0] > 0.35 * self.bounds.size.width)) [self finish]; // sideways it ends as soon as Chrome (0.3 of its width) would go back: not a second later
+    else if (p & end) [self performSelector:lift withObject:nil afterDelay:0.1]; } // else it runs on as the Mac does, in every program
+- (void)finish { over = stage; [self flow]; }
+- (void)wheel:(NSEvent *)e { static double y, x; double k = e.hasPreciseScrollingDeltas ? 1 : 120; y += e.scrollingDeltaY * k; x -= e.scrollingDeltaX * k; int a = y, b = x; y -= a; x -= b;
     if (a) ev(&mouse, 2, 11, a); if (b) ev(&mouse, 2, 12, b); if (a || b) syn(&mouse); }
+// Up and down it is a mouse's fine wheel, which every program scrolls as far as the Mac does; many take a touchpad's for 4 to 12 times as much
+- (void)scrollWheel:(NSEvent *)e { static double way[2]; static bool side; if (e.phase & (NSEventPhaseBegan | NSEventPhaseMayBegin)) way[0] = way[1] = side = 0;
+    if (way[0] + way[1] < 30) { way[0] += fabs(e.scrollingDeltaX); way[1] += fabs(e.scrollingDeltaY); bool was = side; side = e.phase && way[0] > way[1]; if (was && !side) [self lift]; } // the first 30 points say which way it goes
+    if (side) [self fingers:e]; else [self wheel:e]; }
 - (void)updateTrackingAreas { for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a];
     [self addTrackingArea:[[NSTrackingArea alloc] initWithRect:NSZeroRect options:NSTrackingMouseMoved | NSTrackingActiveInKeyWindow | NSTrackingInVisibleRect owner:self userInfo:nil]]; }
 @end
@@ -197,11 +223,11 @@ static int linux_key(NSEvent *e) { int k = e.keyCode < 128 ? keys[e.keyCode] : 0
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
-        double a = 0, b = 0; char c[10] = ""; sscanf(l, "%9s %lf %lf", c, &a, &b); NSString *cmd = @(c); l[strcspn(l, "\n")] = 0; const char *rest = l + MIN(4, strlen(l));
+        double a = 0, b = 0, d = 0; char c[10] = ""; sscanf(l, "%9s %lf %lf %lf", c, &a, &b, &d); NSString *cmd = @(c); l[strcspn(l, "\n")] = 0; const char *rest = l + MIN(4, strlen(l));
         dispatch_sync(dispatch_get_main_queue(), ^{ static NSPoint at;
             NSEvent *(^m)(NSEventType) = ^(NSEventType t) { return [NSEvent mouseEventWithType:t location:at modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:1]; };
             if ([cmd isEqual:@"click"] || [cmd isEqual:@"move"]) { at = NSMakePoint(a, w.contentView.bounds.size.height - b); [w.contentView mouseMoved:m(NSEventTypeMouseMoved)]; }
@@ -220,7 +246,8 @@ static void control(NSWindow *w) {
                 CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB); CGContextRef g = CGBitmapContextCreate(IOSurfaceGetBaseAddress(f), x, y, 8, IOSurfaceGetBytesPerRow(f), rgb, kCGImageAlphaNoneSkipFirst | kCGBitmapByteOrder32Little);
                 CGImageRef i = CGBitmapContextCreateImage(g); [[[[NSBitmapImageRep alloc] initWithCGImage:i] representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:@"vm/shot.png" atomically:YES]; CGImageRelease(i); CGContextRelease(g); CGColorSpaceRelease(rgb); }
             if ([cmd isEqual:@"full"]) [w toggleFullScreen:nil];
-            if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
+            if ([cmd isEqual:@"scroll"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitPixel, 2, (int)a, (int)b); int p = d; if (p) CGEventSetIntegerValueField(e, p & 16 ? kCGScrollWheelEventMomentumPhase : kCGScrollWheelEventScrollPhase, p & 16 ? (p & 4 ? 3 : p & 15) : p); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
+            if ([cmd isEqual:@"wheel"]) { CGEventRef e = CGEventCreateScrollWheelEvent(NULL, kCGScrollEventUnitLine, 1, (int)a); [w.contentView scrollWheel:[NSEvent eventWithCGEvent:e]]; CFRelease(e); }
             if ([cmd isEqual:@"chord"]) { // "chord CODE FLAGS": with ⇧ ⌃ ⌥ ⌘ (NSEventModifierFlags) held, by AppKit's own way to the window
                 static const int mod[][3] = {{56, 1 << 17, 2}, {59, 1 << 18, 1}, {58, 1 << 19, 32}, {55, 1 << 20, 8}}; __block NSUInteger on = 0;
                 void (^k)(NSEventType, int) = ^(NSEventType t, int code) { [NSApp postEvent:[NSEvent keyEventWithType:t location:NSZeroPoint modifierFlags:on timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:code] atStart:NO]; };
@@ -253,7 +280,7 @@ static void machine(char **av) {
     if (has("snd")) { KrunSndDevice a; TRY(a = krun_snd_device_new(&e)); krun_mmio_device_manager_add(m, a); }
     if (has("gpu")) { KrunGpuDevice g; TRY(g = krun_gpu_device_new(KRUN_GPU_CAPSET_VENUS, &e)); krun_gpu_device_set_shm_size(g, 8ull << 30);
     krun_gpu_device_set_display_backend(g, krun_vtable_handle_new(KRUN_DISPLAY_BACKEND_TYPE_TAG, &back_v, NULL)); krun_mmio_device_manager_add(m, g); }
-    if (has("input")) { krun_mmio_device_manager_add(m, input(&kbd, false)); krun_mmio_device_manager_add(m, input(&mouse, true)); }
+    if (has("input")) { krun_mmio_device_manager_add(m, input(&kbd, KEYBOARD)); krun_mmio_device_manager_add(m, input(&mouse, MOUSE)); krun_mmio_device_manager_add(m, input(&pad, PAD)); }
     KrunPayload p; TRY(p = krun_payload_load_firmware(KRUN_PATH(getenv("EFI") ?: "/opt/homebrew/share/krunkit/KRUN_EFI.silent.fd"), KRUN_STR(""), &e));
     KrunVmmBuilder v = krun_vmm_builder_new(); TRY(krun_vmm_builder_vcpus(v, getenv("CPUS") ? atoi(getenv("CPUS")) : 6, &e)); TRY(krun_vmm_builder_ram_mib(v, getenv("RAM") ? atoi(getenv("RAM")) : (int)MIN(16384, NSProcessInfo.processInfo.physicalMemory >> 21), &e)); krun_vmm_builder_payload(v, p); krun_vmm_builder_devices(v, m);
     krun_vmm_builder_reset_exit_code(v, 10); // Restart in Linux: start.sh's caller starts it again
