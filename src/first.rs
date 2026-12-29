@@ -209,7 +209,8 @@ fn omarchy(vm: &Vm, new: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) 
         String::from_utf8_lossy(&said).lines().rev().take(5).for_each(crate::app::log);
     }
     go_on(cancel).and(r)?;
-    vm.exec(HELPER, true, &["systemctl", "poweroff"], b"", SLOW)?;
+    // Linux may be gone before ssh has its answer: what counts is that it ends
+    let _ = vm.exec(HELPER, true, &["systemctl", "poweroff"], b"", SLOW);
     let end = std::time::Instant::now() + SLOW;
     while vm.running(HELPER)? {
         if std::time::Instant::now() > end {

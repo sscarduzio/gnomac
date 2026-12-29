@@ -33,7 +33,8 @@ Launch or show GNOME, and the settings you change most:
 - **Immersive Mode**: the desktop opens in macOS full screen.
 - **Mac Keyboard Layout**: every key types what it types on the Mac, in any layout, and Linux follows when you choose another one on the Mac. The right Option key types
   the symbols; the left one is Alt in Linux.
-- **Dark Style**, **Resources** (CPU, memory, size of the disk; applied when Linux starts next).
+- **Dark Style**, **Resources** (processor cores, memory, size of the disk; applied when Linux starts next). Automatic is all cores but one, and half of the
+  Mac's memory, 16 GiB at most. These are limits: Linux takes memory as it needs it and gives unused memory back.
 
 **Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,
 the main button sets up or launches the chosen desktop. See

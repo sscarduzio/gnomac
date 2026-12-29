@@ -181,7 +181,7 @@ impl Controller {
                 }
                 REFRESH.store(true, Ordering::SeqCst);
             }
-            act::RESOURCES => self.configure_resources(st.resources.unwrap_or_default(), st.running()),
+            act::RESOURCES => self.configure_resources(st.resources.unwrap_or_default(), &text::resources_text(&st, vm::mac()), st.running()),
             act::SHOW_WINDOW => self.show(),
             act::INSTALL => {
                 let v = View::now(c, st);
@@ -268,7 +268,7 @@ impl Controller {
         });
     }
 
-    pub(super) fn configure_resources(&self, cur: Resources, running: bool) {
+    pub(super) fn configure_resources(&self, cur: Resources, now: &str, running: bool) {
         let mtm = self.mtm();
         let popup = |items: Vec<String>, sel: usize| {
             let p = NSPopUpButton::initWithFrame_pullsDown(mtm.alloc(), NSRect::ZERO, false);
@@ -277,15 +277,20 @@ impl Controller {
             p
         };
         let idx = |v: &[u64], x: u64| v.iter().position(|y| *y == x).unwrap_or(0);
-        let cpu = popup(CPU.iter().map(|c| if *c == 0 { "Automatic".into() } else { format!("{c} cores") }).collect(), idx(CPU, cur.cpu));
-        let mem = popup(MEM_GB.iter().map(|g| if *g == 0 { "Automatic".into() } else { format!("{g} GiB") }).collect(), idx(MEM_GB, cur.memory_mib / 1024));
+        let auto = Resources::default().on(vm::mac());
+        let cpu =
+            popup(CPU.iter().map(|c| if *c == 0 { format!("Automatic ({} cores)", auto.cpu) } else { format!("{c} cores") }).collect(), idx(CPU, cur.cpu));
+        let mem = popup(
+            MEM_GB.iter().map(|g| if *g == 0 { format!("Automatic ({} GiB)", auto.memory_mib >> 10) } else { format!("{g} GiB") }).collect(),
+            idx(MEM_GB, cur.memory_mib / 1024),
+        );
         let disk = popup(DISK_GB.iter().map(|g| if *g == 0 { "As it is".into() } else { format!("{g} GiB") }).collect(), 0);
         let col = |l: &str, p: &NSPopUpButton| vstack(mtm, &[&label(mtm, l, 11.0, false, Some(NSColor::secondaryLabelColor())), p], 4.0);
         let acc = hstack(mtm, &[&col("Processor", &cpu), &col("Memory", &mem), &col("Disk", &disk)], 12.0);
-        acc.setFrameSize(NSSize::new(380.0, 50.0));
+        acc.setFrameSize(NSSize::new(440.0, 50.0));
         let a = NSAlert::new(mtm);
         a.setMessageText(&ns("Machine resources"));
-        a.setInformativeText(&ns("What Linux may use of this Mac. It applies when Linux starts. The disk can only grow, and takes only what is in it."));
+        a.setInformativeText(&ns(&format!("{now}\n\nA change applies when Linux starts. The disk can only grow, and takes only what is in it.")));
         a.setAccessoryView(Some(&acc));
         a.addButtonWithTitle(&ns(if running { "Save and Restart" } else { "Save" }));
         a.addButtonWithTitle(&ns("Cancel"));
@@ -513,7 +518,7 @@ impl View {
             lbl::MACHINE => text::machine_text(st, c.machine()),
             lbl::SNAPSHOTS => text::snapshots_text(st),
             lbl::SETUP => text::setup_text(st),
-            lbl::RESOURCES => text::resources_text(st.resources),
+            lbl::RESOURCES => text::resources_text(st, vm::mac()),
             lbl::NEW_VERSION => text::version_text(update, c.update_check),
             _ => return None,
         })

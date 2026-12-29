@@ -85,6 +85,20 @@ pub struct Resources {
     pub disk_bytes: u64,
 }
 
+/// The Mac's processor cores and memory (MiB).
+pub fn mac() -> (u64, u64) {
+    let p = objc2_foundation::NSProcessInfo::processInfo();
+    (p.processorCount() as u64, p.physicalMemory() >> 20)
+}
+
+impl Resources {
+    /// With figures for what is automatic: all cores but one, and half of the memory, 16 GiB at most. The engine gets these, so what is shown is what Linux has.
+    pub fn on(self, (cores, mib): (u64, u64)) -> Resources {
+        let or = |v, auto| if v == 0 { auto } else { v };
+        Resources { cpu: or(self.cpu, (cores - 1).max(1)), memory_mib: or(self.memory_mib, (mib / 2).min(16 << 10)), ..self }
+    }
+}
+
 /// The formats a disk can have; the first one there counts.
 const FORMATS: [&str; 2] = ["qcow2", "img"];
 
@@ -319,16 +333,10 @@ impl Vm {
 
     fn spawn(&self, dir: &Path, full: bool) -> Result<Child, String> {
         let log = File::create(dir.join("start.log")).map_err(|e| e.to_string())?;
-        let r = resources(dir)?;
+        let r = resources(dir)?.on(mac());
         let mut cmd = Command::new(&self.engine);
         cmd.env("QUIET", "1"); // no dialogs of its own: we say what went wrong
-        for (k, v) in [("CPUS", r.cpu), ("RAM", r.memory_mib)] {
-            if v == 0 {
-                cmd.env_remove(k)
-            } else {
-                cmd.env(k, v.to_string())
-            };
-        }
+        cmd.env("CPUS", r.cpu.to_string()).env("RAM", r.memory_mib.to_string());
         cmd.env_remove("FULL").envs(full.then_some(("FULL", "1")));
         let c = crate::app::Config::load();
         for (k, on) in [("CLIPBOARD", c.clipboard), ("CAMERA", c.camera), ("MIC", c.mic)] {
@@ -1000,7 +1008,8 @@ mod tests {
         vm.set_resources("m", Resources { cpu: 4, ..Default::default() }).unwrap();
         vm.start("m").unwrap();
         assert!(vm.running("m").unwrap());
-        assert_eq!(std::fs::read_to_string(dir.join("given")).unwrap(), "4 \n4 \n", "0 is left to the engine");
+        let given = format!("4 {}\n", Resources::default().on(mac()).memory_mib);
+        assert_eq!(std::fs::read_to_string(dir.join("given")).unwrap(), given.repeat(2), "at the restart too");
         vm.start("m").unwrap(); // already there
         vm.stop("m").unwrap();
         assert!(!vm.running("m").unwrap());

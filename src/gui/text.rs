@@ -185,12 +185,18 @@ pub fn passkey_text(on: bool, state: State) -> &'static str {
     }
 }
 
-pub fn resources_text(r: Option<Resources>) -> String {
-    let Some(r) = r else { return "Unknown".into() };
-    let cpu = if r.cpu == 0 { "Automatic CPU".into() } else { format!("{} processor cores", r.cpu) };
-    let mem = if r.memory_mib == 0 { "automatic memory".into() } else { format!("{} GiB memory", r.memory_mib / 1024) };
-    let disk = if r.disk_bytes == 0 { "disk unknown".into() } else { format!("{} GiB disk", r.disk_bytes >> 30) };
-    format!("{cpu} · {mem} · {disk}")
+/// `mac`: its cores and memory (MiB).
+pub fn resources_text(st: &Status, mac: (u64, u64)) -> String {
+    let Some(r) = st.resources.map(|r| r.on(mac)) else { return "Unknown".into() };
+    let used = st.machine.as_ref().map(|m| format!(" ({} used)", vm::human_bytes(m.disk_bytes))).unwrap_or_default();
+    let disk = if r.disk_bytes == 0 { "disk unknown".into() } else { format!("{} GiB disk{used}", r.disk_bytes >> 30) };
+    format!(
+        "{} of {} processor cores · up to {} of {} GiB memory · {disk}.\nThese are limits: Linux takes memory as it needs it and gives unused memory back.",
+        r.cpu,
+        mac.0,
+        r.memory_mib >> 10,
+        mac.1 >> 10
+    )
 }
 
 #[cfg(test)]
@@ -241,6 +247,11 @@ mod tests {
         let locked = Status { locked: true, ..with("running", None) };
         assert!(look(&locked).0.starts_with("Another Gnomac"));
         assert_eq!(look(&Status { vm: Some(Err("no engine".into())), ..Default::default() }), ("No engine".into(), "Launch"));
+        let st = |cpu, memory_mib| Status { resources: Some(Resources { cpu, memory_mib, disk_bytes: 100 << 30 }), ..with("stopped", None) };
+        let says = |cpu, mem, mac| resources_text(&st(cpu, mem), mac);
+        assert!(says(0, 0, (10, 64 << 10)).starts_with("9 of 10 processor cores · up to 16 of 64 GiB memory · 100 GiB disk ("), "automatic, in figures");
+        assert!(says(0, 0, (8, 16 << 10)).starts_with("7 of 8 processor cores · up to 8 of 16 GiB memory"), "half of a small Mac's");
+        assert!(says(4, 6 << 10, (10, 64 << 10)).starts_with("4 of 10 processor cores · up to 6 of 64 GiB memory"), "as chosen");
         assert!(passkey_text(true, State::NoBluetooth).contains("Bluetooth is off") && !passkey_text(false, State::Denied).contains("doesn't"));
     }
 }
