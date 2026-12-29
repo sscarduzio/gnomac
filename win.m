@@ -166,7 +166,7 @@ static bool held[256];
 - (void)mouseUp:(NSEvent *)e { [self button:0x110 down:0 at:e]; }
 - (void)rightMouseDown:(NSEvent *)e { [self button:0x111 down:1 at:e]; }
 - (void)rightMouseUp:(NSEvent *)e { [self button:0x111 down:0 at:e]; }
-- (void)scrollWheel:(NSEvent *)e { static double y, x; double k = e.hasPreciseScrollingDeltas ? 6 : 120;
+- (void)scrollWheel:(NSEvent *)e { static double y, x; double k = e.hasPreciseScrollingDeltas ? 1 : 120;
     y += e.scrollingDeltaY * k; x -= e.scrollingDeltaX * k; int a = y, b = x; y -= a; x -= b;
     if (a) ev(&mouse, 2, 11, a); if (b) ev(&mouse, 2, 12, b); if (a || b) syn(&mouse); }
 - (void)updateTrackingAreas { for (NSTrackingArea *a in self.trackingAreas) [self removeTrackingArea:a];
