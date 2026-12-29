@@ -31,7 +31,8 @@ disk() {
     (cd dep/img && grep "^SHA256 ($i)" sum | sed -E 's/.*\((.*)\) = (.*)/\2  \1/' | shasum -a 256 -c -) || { echo "wrong checksum: delete dep/img/$i"; exit 1; }
     [ -f vm/key ] || ssh-keygen -q -t ed25519 -N '' -C gnomac-krun -f vm/key
     mkdir -p dep/seed; printf 'instance-id: k1\nlocal-hostname: krun\n' > dep/seed/meta-data
-    printf "#cloud-config\nusers: [{name: t, sudo: 'ALL=(ALL) NOPASSWD:ALL', groups: [wheel, video, render], shell: /bin/bash, ssh_authorized_keys: ['%s']}]\n" "$(cat vm/key.pub)" > dep/seed/user-data
+    # to Linux the whole Mac is one address: without the exemption four wrong keys, from any program, lock us out for 20 s
+    printf "#cloud-config\nusers: [{name: t, sudo: 'ALL=(ALL) NOPASSWD:ALL', groups: [wheel, video, render], shell: /bin/bash, ssh_authorized_keys: ['%s']}]\nwrite_files: [{path: /etc/ssh/sshd_config.d/10-gnomac.conf, content: \"PerSourcePenaltyExemptList 192.168.127.1\"}]\n" "$(cat vm/key.pub)" > dep/seed/user-data
     rm -f vm/seed.iso; hdiutil makehybrid -quiet -iso -joliet -default-volume-name cidata -o vm/seed.iso dep/seed
     # "new" until everything is in it, so that a broken setup starts over
     cp dep/img/$i vm/new.qcow2; qemu-img resize -q vm/new.qcow2 20G; DISK=vm/new.qcow2 SERIAL=vm/serial.log nohup ./run.sh 1600 1000 >/dev/null 2>&1 &
