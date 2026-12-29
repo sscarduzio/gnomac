@@ -1048,7 +1048,8 @@ mod tests {
                 }
                 std::thread::sleep(Duration::from_millis(100));
             }
-            assert!(e.contains("wrong host key"), "{e}");
+            let log = std::fs::read_to_string(dir.join("sshd.log")).unwrap();
+            assert!(e.contains("wrong host key"), "ssh: {e}\nsshd: {log}");
             assert!(vm.check("m", "true").is_err(), "not 'no'");
             std::fs::write(dir.join("known_hosts"), "").unwrap();
             assert!(vm.check("m", "true").unwrap_err().contains("wrong host key"), "an unknown key is no better");
