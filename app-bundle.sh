@@ -10,7 +10,7 @@ cp -L win dep/pfx/libexec/virgl_render_server dep/pfx/bin/gvproxy "$M/"; chmod 7
 for x in win virgl_render_server; do own "$M/$x"; install_name_tool -add_rpath @executable_path/../Frameworks "$M/$x"; done
 lib dep/pfx/lib/libvulkan_kosmickrisp.dylib; lib $B/lib/libvulkan.dylib # opened at run time, by name
 sed 's|"library_path": .*|"library_path": "../Frameworks/libvulkan_kosmickrisp.dylib"|' dep/pfx/share/vulkan/icd.d/*.json > "$R/kosmickrisp.json"
-cp $B/share/krunkit/KRUN_EFI.silent.fd ssh.sh "$R/"; cp app-start.sh "$R/start.sh"; cp art/hills.svg "$R/art/"
+cp $B/share/krunkit/KRUN_EFI.silent.fd ssh.sh ports.sh "$R/"; cp app-start.sh "$R/start.sh"; cp art/hills.svg "$R/art/"
 cp licences/* "$R/licences/"; cp art/Credits.html "$R/"
 cat > "$C/Info.plist" <<P
 <?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>win</string><key>CFBundleIdentifier</key><string>io.github.sscarduzio.gnomac.next</string><key>CFBundleName</key><string>Gnomac Next</string><key>CFBundlePackageType</key><string>APPL</string><key>CFBundleShortVersionString</key><string>0.1</string><key>CFBundleVersion</key><string>1</string><key>NSHumanReadableCopyright</key><string>© 2026 Simone Scarduzio. GNU GPL version 2 or later.</string><key>CFBundleIconFile</key><string>icon</string><key>NSHighResolutionCapable</key><true/><key>LSMinimumSystemVersion</key><string>$(for f in "$M"/* "$F"/*; do otool -l "$f" | awk '/minos/ {print $2}'; done | sort -V | tail -1)</string></dict></plist>

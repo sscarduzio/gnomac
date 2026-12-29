@@ -1,0 +1,11 @@
+# net.sh: (in Linux, as root, again does no harm) .local and one-word names are asked of the Mac too; and the Mac may send 64 kB at once: 7 times as fast, for a fifth of the work,
+# while the MTU stays 1500: a VPN in Linux derives its own from it, and the Mac sends no packets over 9 kB
+set -e
+authselect current | grep -q with-mdns4 && authselect disable-feature with-mdns4 >/dev/null
+mkdir -p /etc/systemd/resolved.conf.d; printf '[Resolve]\nDNS=192.168.127.1\nDomains=~local\nResolveUnicastSingleLabel=yes\n' > /etc/systemd/resolved.conf.d/gnomac.conf
+printf '[connection-gnomac]\nmatch-device=interface-name:eth0\nethernet.mtu=1500\n' > /etc/NetworkManager/conf.d/gnomac.conf
+cat > /etc/NetworkManager/dispatcher.d/50-gnomac <<'X'
+#!/bin/sh
+[ "$1" = eth0 ] || exit 0; case $2 in up|dhcp4-change|reapply) ip route show dev eth0 | sed 's/ advmss [0-9]*//' | while read -r r; do ip route replace $r dev eth0 advmss 65480; done;; esac
+X
+chmod 755 /etc/NetworkManager/dispatcher.d/50-gnomac; systemctl restart systemd-resolved; systemctl reload NetworkManager; nmcli -g NAME,DEVICE connection show --active | sed -n 's/:eth0$//p' | while read -r c; do nmcli connection up "$c" >/dev/null; done

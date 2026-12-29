@@ -7,9 +7,10 @@ cd "$D" 2>/dev/null && [ -s seed.iso ] && [ -s key ] && for d in disk.img disk.q
 exec 8>>lock; lockf -s -t 0 8 || stop 11 "Linux is already running" "Close its window first."
 ln -sfn . vm # ssh.sh, splash.m and clip.m say vm/
 S=net.sock; rm -f $S; for p in $(seq 2244 2299); do nc -z 127.0.0.1 $p 2>/dev/null || break; done; echo $p >port
-"$M/gvproxy" -mtu 1500 -ssh-port $p -listen-vfkit "unixgram://$PWD/$S" -pid-file gv.pid 8>&- >gv.log 2>&1 & g=$!
+"$M/gvproxy" -mtu 65520 -ssh-port $p -listen-vfkit "unixgram://$PWD/$S" -pid-file gv.pid 8>&- >gv.log 2>&1 & g=$!
 for i in $(seq 50); do [ -S $S ] && break; sleep 0.1; done
 exec 9> >(exec 8>&-; cat >/dev/null; kill $g) # the window holds the other end: when it is gone, so is the network
+"$R/ports.sh" $g 8>&- 9>&- >ports.log 2>&1 &
 export SHARE=${GNOMAC_SHARE:-$HOME/Gnomac}; mkdir -p "$SHARE"
 (exec 8>&- 9>&-; for i in $(seq 120); do "$R/ssh.sh" "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||'); sudo mkdir -p '$SHARE'; mountpoint -q '$SHARE' || sudo mount -t virtiofs -o nosuid,nodev mac '$SHARE'; [ -e ~/Gnomac ] || ln -s '$SHARE' ~/Gnomac; sudo systemctl start desk" && break; sleep 0.3; done) >/dev/null 2>&1 &
 export VK_DRIVER_FILES=$R/kosmickrisp.json RENDER_SERVER_EXEC_PATH=$M/virgl_render_server EFI=$R/KRUN_EFI.silent.fd SERIAL=serial.log CPUS=${CPUS-$(($(sysctl -n hw.ncpu)-1))}

@@ -12,6 +12,7 @@ Linux draws on the Mac's GPU (Venus, virglrenderer, KosmicKrisp). The memory it 
 | The Mac's video chip for VP9 and H.264, in Firefox and Chrome as shipped | libkrun patches, `video/` |
 | Clipboard, text and pictures | `clip.m`, `clip.sh` |
 | A Mac folder in Linux | `SHARE=folder ./go.sh`, `files.sh` |
+| Servers in Linux open at the same port of the Mac's `localhost`, by themselves; the Mac's own are at `host.docker.internal` in Linux; the Mac's VPN and name servers | `ports.sh`, `net.sh` (in Linux), `net-check.sh` |
 | Camera and microphone path, with made-up data | `media/` |
 | The Mac's sleep: Linux carries on, its clock is set right | `clip.m`, `sleep.sh` |
 | Flat-shaded drawing, compared with Mesa's software renderer | Mesa patches, `flat.sh` |
@@ -29,7 +30,7 @@ Power on an M1 Max, full-screen KDE at 3600x2260, against Gnomac's KDE on OrbSta
 | Whole screen repainted at 60/s | 12.9 W | 12.6 W | -0.3 ± 0.9 W, undecided |
 | 4K60 VP9 in Firefox | 17.8 W | 13.5 W | -4.3 ± 0.5 W |
 
-Missing: HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
+Missing: IPv6 to the outside, ports under 1024 and those of containers started as root on the Mac's `localhost` (use `podman` without `sudo`), HEVC and 10-bit video, newer OpenGL than 3.3 claimed over 2.1.
 
 `setup.sh` makes everything from a fresh clone: the libraries (`patches/*/BASE` names each repository and commit, the patches go on top, in `dep/`) and the Linux disk (`vm/`, Fedora 45 with KDE). `go.sh` builds what changed and starts it, `stop.sh` stops it.
 
