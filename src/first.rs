@@ -90,7 +90,7 @@ pub fn new_machine(vm: &Vm, name: &str, desktop: Desktop, cancel: &AtomicBool, l
     vm.start(name)?;
     let got = vm.ask(name, CHECK)?;
     log(&format!("Self-check: {}", got.lines().collect::<Vec<_>>().join(", ")));
-    let release = if desktop.on_fedora() { format!("release fedora {FEDORA}") } else { "release arch".into() };
+    let release = if desktop.on_fedora() { format!("release fedora {FEDORA}") } else { "release omarchy ".into() };
     let release = got.lines().any(|l| l.starts_with(&release));
     if release && ["sudo ok", "network ok", "disk ok"].iter().all(|w| got.lines().any(|l| l == *w)) {
         return Ok(());

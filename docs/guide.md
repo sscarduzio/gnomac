@@ -34,7 +34,7 @@ Launch or show GNOME, and the settings you change most:
 
 **Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,
 the main button sets up or launches the chosen desktop. See
-[KDE Plasma instead of GNOME](../README.md#kde-plasma-instead-of-gnome) for what differs.
+[KDE Plasma instead of GNOME](../README.md#kde-plasma-instead-of-gnome) for what differs. [Omarchy](../README.md#omarchy) is there too, as an experiment.
 
 ![KDE Plasma in its Mac window](screenshots/kde-desktop.png)
 
