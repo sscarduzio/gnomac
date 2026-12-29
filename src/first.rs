@@ -126,8 +126,14 @@ fn make(vm: &Vm, name: &str, desktop: Desktop, image: &Image, disk: MakeDisk, ca
         log("Making Linux's keys");
         seed(&new, &work, name)?;
         let file = work.join("fedora.qcow2");
-        download(image, &file, cancel, log)?;
-        log("Unpacking Linux's disk");
+        let what = if desktop.on_fedora() {
+            format!("Fedora {FEDORA}")
+        } else {
+            log("Omarchy's installer is a small Fedora: it runs only for this and is deleted afterwards");
+            "the installer".into()
+        };
+        download(image, &what, &file, cancel, log)?;
+        log(if desktop.on_fedora() { "Unpacking Linux's disk" } else { "Unpacking the installer" });
         let about = |distro, version| {
             let v = serde_json::json!({"desktop": desktop.id(), "distro": distro, "version": version, "user": USER, "cpus": 0, "memory_mib": 0});
             format!("{v}\n")
@@ -337,12 +343,13 @@ impl Sha {
 
 /// Download `image` to the new file `to` and check it. When the connection breaks it goes on where it was; it gives up after
 /// five tries in a row that brought nothing new. curl writes to us, not to the file: it ends when we do.
-fn download(image: &Image, to: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> Result<(), String> {
+/// `what`: its name for the user.
+fn download(image: &Image, what: &str, to: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&str)) -> Result<(), String> {
     let mut file = File::create_new(to).map_err(|e| format!("{}: {e}", to.display()))?;
     let (mut got, mut best, mut sha, mut shown) = (0, 0, Sha::new(), 0);
     let (mut tries, mut in_vain) = (0, 0);
     let mut buf = vec![0; 1 << 20];
-    log(&format!("Downloading Fedora {FEDORA} ({})", human_bytes(image.size)));
+    log(&format!("Downloading {what} ({})", human_bytes(image.size)));
     while got < image.size {
         let url = format!("{}/{}", image.sources[tries % image.sources.len()], image.path);
         // -q: nothing of the user's own curl settings. 30 s with hardly a byte counts as broken
@@ -372,7 +379,7 @@ fn download(image: &Image, to: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&
                 let percent = got * 20 / image.size * 5;
                 if percent > shown {
                     shown = percent;
-                    log(&format!("Downloading Fedora {FEDORA}: {percent}%"));
+                    log(&format!("Downloading {what}: {percent}%"));
                 }
             }
             Err(WRONG.into()) // more than there should be
@@ -391,7 +398,7 @@ fn download(image: &Image, to: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&
         best = best.max(got);
         tries += 1;
         if in_vain == 5 {
-            return Err(format!("Fedora could not be downloaded ({why}). Check the internet connection and try again."));
+            return Err(format!("Downloading {what} failed ({why}). Check the internet connection and try again."));
         }
         log(&format!("The download broke off, trying again: {why}"));
         if ended.status.code() == Some(33) {
@@ -407,7 +414,7 @@ fn download(image: &Image, to: &Path, cancel: &AtomicBool, log: &mut dyn FnMut(&
     if got == image.size && sha.hex() == image.sha256 { Ok(()) } else { Err(WRONG.into()) }
 }
 
-const WRONG: &str = "what was downloaded is not the Fedora we expect (wrong checksum), so it was not used: try again";
+const WRONG: &str = "what was downloaded is not what it should be (wrong checksum), so it was not used: try again";
 
 // Fedora's file is a qcow2: tables of 64-bit big-endian numbers, two levels, one entry for each 64 KiB ("cluster") of the disk.
 const CLUSTER: u64 = 1 << 16;
@@ -668,7 +675,7 @@ mod tests {
             let (url, asked) = serve(body.clone(), breaks, ranges);
             let image = Image { sources: &[&url], path: "x", size: body.len() as u64, sha256: &sum, room: 0 };
             let (to, mut said) = (dir.join(format!("{ranges}{breaks}")), vec![]);
-            download(&image, &to, &NO, &mut |l| said.push(l.to_string())).unwrap();
+            download(&image, "Fedora 45", &to, &NO, &mut |l| said.push(l.to_string())).unwrap();
             assert!(std::fs::read(&to).unwrap() == body);
             assert_eq!(asked.load(Ordering::SeqCst), asks, "{said:?}"); // without ranges: broken, refused to go on, whole
             assert_eq!(said.last().unwrap(), "Downloading Fedora 45: 100%");
@@ -676,7 +683,7 @@ mod tests {
         // too long and too short are wrong too
         let (url, _) = serve(body.clone(), 0, true);
         let image = Image { sources: &[&url], path: "x", size: body.len() as u64 - 1, sha256: &sum, room: 0 };
-        assert_eq!(download(&image, &dir.join("long"), &NO, &mut |_| {}).unwrap_err(), WRONG);
+        assert_eq!(download(&image, "Fedora 45", &dir.join("long"), &NO, &mut |_| {}).unwrap_err(), WRONG);
         std::fs::remove_dir_all(dir).unwrap();
     }
 

@@ -38,8 +38,8 @@ is "Linux started" box "$A/MacOS/Gnomac" start
 for _ in $(seq 60); do grep -q '^picture 1:' "$V/win.log" 2>/dev/null && break; sleep 1; done
 is "the desktop is on the Mac's GPU" grep '^picture 1:' "$V/win.log"
 sleep 8; echo shot > "$V/ctl"; sleep 2; is "picture in $V/shot.png" test -s "$V/shot.png"
-pids=$(pgrep -f "$T/Gnomac.app|^./win vm/.*$V|$V/net.sock" | xargs); ps -o pid=,comm= -p "${pids// /,}"
+pids=$(pgrep -f "$T/Gnomac.app|^./win vm/.*$V|$V/gv.pid" | xargs); ps -o pid=,comm= -p "${pids// /,}"
 none "has no file open from Homebrew or the sources" "$(lsof -Fn -p "${pids// /,}" 2>/dev/null | sed -n 's|^n/|/|p' | grep -E "^(/opt/homebrew|/usr/local|$HOME/src)" | sort -u)"
 is "Linux shut down" box "$A/MacOS/Gnomac" close
-sleep 2; none "nothing is left running" "$(pgrep -fl "$T/Gnomac.app|$V/net.sock")"
+sleep 2; none "nothing is left running" "$(pgrep -fl "$T/Gnomac.app|$V")"
 exit $bad

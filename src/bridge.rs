@@ -5,6 +5,7 @@
 use crate::vm::{self, Vm};
 use std::ffi::CStr;
 use std::io::{Read, Write};
+use std::os::unix::fs::MetadataExt;
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 use std::process::{Child, Stdio};
@@ -206,7 +207,11 @@ pub fn answer(o: &Vm, machine: &str) {
     }
     let _ = std::fs::remove_file(&socket); // of a Gnomac that is gone
     all.push(socket.clone());
-    match UnixListener::bind(&socket) {
+    // by macOS's short name for the folder: a socket's path may have 104 bytes, and the folder's own may be longer
+    // (not every disk's file system has these)
+    let dir = socket.parent().unwrap();
+    let short = std::fs::metadata(dir).ok().map(|d| PathBuf::from(format!("/.vol/{}/{}", d.dev(), d.ino()))).filter(|d| d.is_dir());
+    match UnixListener::bind(short.as_deref().unwrap_or(dir).join("open.sock")) {
         Err(e) => crate::app::log(&format!("{}: {e}", socket.display())),
         Ok(l) => drop(std::thread::spawn(move || {
             for c in l.incoming().flatten() {
@@ -236,10 +241,16 @@ mod tests {
 
     #[test]
     fn linux_can_only_ask_for_what_we_know() {
-        let vm = vm::fake_vm("word", "running", "exit 1");
+        let fake = vm::fake_vm("word", "running", "exit 1");
+        // a folder too deep for a socket's path
+        let vm = vm::Vm { root: fake.root.join("deep".repeat(30)), ..fake.clone() };
+        std::fs::create_dir(&vm.root).unwrap();
+        std::fs::rename(fake.root.join("m"), vm.root.join("m")).unwrap();
+        let near = fake.root.join("near");
+        std::os::unix::fs::symlink(vm.root.join("m"), &near).unwrap();
         answer(&vm, "m");
         let say = |word: &[u8]| {
-            let mut c = std::os::unix::net::UnixStream::connect(vm.root.join("m/open.sock")).unwrap();
+            let mut c = std::os::unix::net::UnixStream::connect(near.join("open.sock")).unwrap();
             c.write_all(word).unwrap();
             drop(c);
             (0..20).find_map(|_| {
@@ -251,7 +262,7 @@ mod tests {
         std::fs::remove_file(vm.root.join("m/open.sock")).unwrap(); // the machine was made again
         answer(&vm, "m");
         assert_eq!(say(b"update"), Some("update"));
-        std::fs::remove_dir_all(&vm.root).unwrap();
+        std::fs::remove_dir_all(&fake.root).unwrap();
     }
 
     /// Gnomac's part of scripts/e2e-passkey.sh: the real connection to a real Linux, with a made-up phone in place of the Mac's Bluetooth,
