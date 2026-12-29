@@ -1,0 +1,26 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 08:08:04 +0100
+Subject: [PATCH] gpu: refuse a scanout rectangle that lies outside the picture
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ src/devices/src/virtio/gpu/virtio_gpu.rs | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index 8e2a5bd..b5c2045 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -603,6 +603,11 @@ impl<B: DisplayContext> VirtioGpu<B> {
+         if end > resource.size || u64::from(plane.stride) < u64::from(info.width) * 4 {
+             return Err(ErrInvalidParameter);
+         }
++        if u64::from(rect.x) + u64::from(rect.width) > u64::from(info.width)
++            || u64::from(rect.y) + u64::from(rect.height) > u64::from(info.height)
++        {
++            return Err(ErrInvalidParameter);
++        }
+ 
+         let dmabuf_id = match resource.dmabuf {
+             Some((known, id)) if known == info => id,

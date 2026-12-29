@@ -1,0 +1,113 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 07:14:20 +0100
+Subject: [PATCH] snd: the host says whether the guest may hear anything
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ src/devices/src/virtio/snd/microphone.rs | 40 +++++++++++++++++++-----
+ 1 file changed, 33 insertions(+), 7 deletions(-)
+
+diff --git a/src/devices/src/virtio/snd/microphone.rs b/src/devices/src/virtio/snd/microphone.rs
+index 93df499..390d4dc 100644
+--- a/src/devices/src/virtio/snd/microphone.rs
++++ b/src/devices/src/virtio/snd/microphone.rs
+@@ -42,6 +42,20 @@ impl Heard {
+     }
+ }
+ 
++/// Whether the guest may hear anything. The host says so; until then, and after it says no, a recording is silence.
++static ALLOWED: AtomicBool = AtomicBool::new(false);
++
++/// The app's switch, at any time and from any thread. Off: the Mac's microphone closes within 0.2 s, and nothing it
++/// hears from now on reaches the guest.
++#[unsafe(no_mangle)]
++pub extern "C" fn krun_snd_microphone_allow(yes: bool) {
++    ALLOWED.store(yes, Ordering::Release);
++}
++
++fn allowed() -> bool {
++    ALLOWED.load(Ordering::Acquire)
++}
++
+ /// `Tone` and `Refused` are for tests: they never touch the Mac's microphone.
+ #[derive(Clone, Copy, PartialEq)]
+ pub enum Source {
+@@ -80,7 +94,7 @@ impl Mic {
+             on: on.clone(),
+             recorder: None,
+         };
+-        let refused = source == Source::Refused || source == Source::Mac && refused();
++        let refused = source == Source::Refused || source == Source::Mac && allowed() && refused();
+         if refused {
+             say_refused(source == Source::Mac);
+         }
+@@ -131,7 +145,8 @@ fn fill_in(heard: &Mutex<Heard>, on: &AtomicBool, tone: bool) {
+         if !on.load(Ordering::Acquire) {
+             return; // the next Mic may have begun
+         }
+-        if tone {
++        if tone && allowed() {
++            h.last = Instant::now();
+             h.add((given..due).map(tone_at));
+         } else if h.last.elapsed() > QUIET {
+             h.add((given..due).map(|_| 0.0));
+@@ -150,14 +165,19 @@ fn tone_at(sample: u64) -> f32 {
+ fn record(heard: &Arc<Mutex<Heard>>, on: &Arc<AtomicBool>) {
+     let mut said = false;
+     while on.load(Ordering::Acquire) {
++        if !allowed() {
++            thread::park_timeout(QUIET);
++            continue;
++        }
+         let opened = Instant::now();
+         match Recorder::start(heard.clone(), on.clone()) {
+             Ok(_recorder) => {
+                 // opened again when nothing came for a while, as after its device was unplugged
+                 while on.load(Ordering::Acquire)
++                    && allowed()
+                     && heard.lock().unwrap().last.max(opened).elapsed() < 10 * QUIET
+                 {
+-                    thread::park_timeout(5 * QUIET);
++                    thread::park_timeout(QUIET);
+                 }
+             }
+             Err(status) => {
+@@ -220,7 +240,7 @@ unsafe extern "C" fn input(
+     unsafe {
+         let (c, b) = (&*(context as *const Context), &*buffer);
+         if let Ok(mut h) = c.heard.lock() {
+-            if c.on.load(Ordering::Acquire) {
++            if c.on.load(Ordering::Acquire) && allowed() {
+                 h.last = Instant::now();
+                 h.add(
+                     std::slice::from_raw_parts(b.data, b.bytes as usize / 4)
+@@ -359,11 +379,17 @@ mod tests {
+ 
+     #[test]
+     fn tone_and_silence_keep_time_and_end() {
+-        for (source, loudest) in [(Source::Tone, 0.5), (Source::Refused, 0.0)] {
++        for (source, allow, loudest) in [
++            (Source::Tone, true, 0.5),
++            (Source::Tone, false, 0.0),
++            (Source::Refused, true, 0.0),
++        ] {
++            krun_snd_microphone_allow(allow);
+             let h = Arc::new(Mutex::new(Heard::new(None)));
+             let (mic, start) = (Mic::open(h.clone(), source).unwrap(), Instant::now());
+             thread::sleep(Duration::from_millis(320));
+-            let quiet = if source == Source::Tone {
++            let heard = source == Source::Tone && allow;
++            let quiet = if heard {
+                 0
+             } else {
+                 QUIET.as_millis() as usize
+@@ -381,7 +407,7 @@ mod tests {
+             let h = h.lock().unwrap();
+             assert_eq!(h.samples.len(), n);
+             assert!(h.samples.iter().all(|s| s.abs() <= loudest));
+-            assert_eq!(h.samples.iter().any(|s| *s != 0.0), source == Source::Tone);
++            assert_eq!(h.samples.iter().any(|s| *s != 0.0), heard);
+         }
+     }
+ }
