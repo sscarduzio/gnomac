@@ -23,7 +23,7 @@ static const uint8_t config[] = {9, 2, W2(9 + 8 + 9 + 13 + 17 + 9 + 9 + 14 + 27 
 static const uint8_t probe[26] = {W2(0), 1, 1, W4(333333), W2(0), W2(0), W2(0), W2(0), W2(0), W4(SIZE), W4(PACKET)};
 
 typedef struct { uint32_t cmd, seq, dev, in, ep; union { struct { uint32_t flags, len, frame, packets, interval; uint8_t setup[8]; }; struct { uint32_t status, got, start, count; }; uint32_t unlink; uint32_t pad[7]; }; } Msg; // USB/IP's, big-endian
-static int fd = -1; static dispatch_queue_t q; static bool on, real; static NSMutableArray<NSArray *> *asked; // Linux's waiting requests for a picture: number, packets
+static int fd = -1; static dispatch_queue_t q; static bool allowed, on, real; static NSMutableArray<NSArray *> *asked; // Linux's waiting requests for a picture: number, packets
 static NSData *now, *next; static size_t at; static uint8_t turn; static NSDate *seen; // the picture being sent, the newest one, how far, and when the camera gave one
 static dispatch_source_t clock_;
 
@@ -72,7 +72,7 @@ static void refused(void) {
         CFSTR("A Linux program wants to use the camera, but macOS does not allow it. Turn it on in System Settings > Privacy & Security > Camera, then open this app again."), NULL); }); });
 }
 static void set(bool want) { // on q
-    if (on == want) return;
+    want = want && allowed; if (on == want) return;
     on = want; now = next = nil; seen = nil; fprintf(stderr, "camera: %s\n", on ? "on" : "off");
     if (clock_) dispatch_source_cancel(clock_); clock_ = nil; [session stopRunning]; session = nil;
     if (!on) { [asked removeAllObjects]; return; }
@@ -114,9 +114,12 @@ static void serve(void) {
     }
     dispatch_sync(q, ^{ set(false); [asked removeAllObjects]; close(fd); fd = -1; });
 }
+void camera_allow(bool yes) { // the switch in the app, at any time. Off: the Mac's camera closes and the webcam is unplugged from Linux; on again, Linux's side has to connect again
+    dispatch_async(q, ^{ allowed = yes; if (!yes) { set(false); if (fd >= 0) shutdown(fd, SHUT_RDWR); } });
+}
 void camera_start(const char *path) { // before Linux: its side connects once, /opt/gnomac/camera.py
-    const char *e = getenv("GNOMAC_CAMERA"); real = !e || !*e; asked = [NSMutableArray new]; q = dispatch_queue_create("camera", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
+    const char *e = getenv("GNOMAC_CAMERA"); real = !e || !*e; e = getenv("CAMERA"); allowed = e && !strcmp(e, "1"); asked = [NSMutableArray new]; q = dispatch_queue_create("camera", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INTERACTIVE, 0));
     struct sockaddr_un a = {.sun_family = AF_UNIX}; strlcpy(a.sun_path, path, sizeof a.sun_path); unlink(path); int l = socket(AF_UNIX, SOCK_STREAM, 0); mode_t was = umask(077);
     if (bind(l, (void *)&a, sizeof a) || listen(l, 1)) perror("camera"); umask(was);
-    [NSThread detachNewThreadWithBlock:^{ for (;;) { int c = accept(l, NULL, NULL); if (c < 0) return; fd = c; @autoreleasepool { serve(); } } }];
+    [NSThread detachNewThreadWithBlock:^{ for (;;) { int c = accept(l, NULL, NULL); if (c < 0) return; __block bool yes; dispatch_sync(q, ^{ if ((yes = allowed)) fd = c; }); if (!yes) close(c); else @autoreleasepool { serve(); } } }];
 }

@@ -16,7 +16,8 @@
 #include "splash.h"
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
-void camera_start(const char *path); // camera.m
+void camera_start(const char *path), camera_allow(bool yes); // camera.m
+void krun_snd_microphone_allow(bool yes); // libkrun
 
 static _Atomic int W, H, Hz = 60, Dpi = 192; // 96 for each step of the Mac's own scale: desktops then choose exactly 2 on Retina, 1 elsewhere
 static _Atomic bool told; // the app says what is going on
@@ -184,7 +185,7 @@ static bool held[256];
 @end
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "hold CODE", "size W H", "full", "boot", "about", "close", "shot" (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY", "key CODE [FLAGS]", "hold CODE", "size W H", "full", "boot", "about", "close", "shot", "camera 1|0", "mic 1|0" (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -195,6 +196,8 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"click"]) { [w sendEvent:m(NSEventTypeLeftMouseDown)]; [w sendEvent:m(NSEventTypeLeftMouseUp)]; }
             if ([cmd isEqual:@"size"]) [w setContentSize:NSMakeSize(a, b)];
             if ([cmd isEqual:@"wake"]) woke();
+            if ([cmd isEqual:@"camera"]) camera_allow(a == 1); // the app's switches: off until it says otherwise, here or with CAMERA=1 and MIC=1
+            if ([cmd isEqual:@"mic"]) krun_snd_microphone_allow(a == 1);
             if ([cmd isEqual:@"hold"]) { [(View *)w.contentView key:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a] down:1]; [w.delegate windowDidResignKey:[NSNotification notificationWithName:@"" object:w]]; } // pressed, then another window
             if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
             if ([cmd isEqual:@"about"]) [NSApp orderFrontStandardAboutPanel:nil];
@@ -258,6 +261,7 @@ int main(int ac, char **av) { @autoreleasepool {
         if (checked) fprintf(stderr, "of %d: new colour %d, two colours on arrival %d, after showing %d\n", atomic_exchange(&checked, 0), atomic_exchange(&colours, 0), atomic_exchange(&early, 0), atomic_exchange(&late, 0)); }];
     signal(SIGTERM, SIG_IGN); static dispatch_source_t term; term = dispatch_source_create(DISPATCH_SOURCE_TYPE_SIGNAL, SIGTERM, 0, dispatch_get_main_queue()); dispatch_source_set_event_handler(term, ^{ [NSApp terminate:nil]; }); dispatch_resume(term); // as polite as closing the window
     static id busy_; busy_ = [NSProcessInfo.processInfo beginActivityWithOptions:NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical reason:@"Linux is running"]; // else App Nap stops Linux for seconds while its window is covered; without "latency critical" all its threads still fall to priority 20 after 30 to 40 s, and a busy Mac stops it for up to 0.3 s
+    const char *mic = getenv("MIC"); krun_snd_microphone_allow(mic && !strcmp(mic, "1"));
     camera_start("vm/camera.sock"); [NSThread detachNewThreadWithBlock:^{ machine(av); }]; [NSThread detachNewThreadWithBlock:^{ control(w); }]; clip_start();
     [app run];
 } }
