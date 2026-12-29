@@ -27,6 +27,7 @@ S
 }
 T=$(cargo test --no-run --message-format=json 2>/dev/null | sed -n 's/.*"executable":"\([^"]*\)".*/\1/p' | tail -1); cargo build 2>/dev/null
 trap 'touch "$W/end"; sleep 1; rm -rf "$W"' EXIT
+inside true || { echo "FAIL Linux is not running: open it first"; exit 1; }
 gnomac set passkey off
 ok "off: nobody stands in for BlueZ" not bluez
 phone chrome; ok "off: Chrome doesn't offer a phone" not chromelog 'BLE adapter address'
