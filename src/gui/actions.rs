@@ -8,14 +8,34 @@ impl Controller {
 
     pub(super) fn show(&self) {
         if let Some(w) = &self.ivars().borrow().window {
+            if w.isMiniaturized() {
+                w.deminiaturize(None);
+            }
             w.makeKeyAndOrderFront(None);
         }
+        self.dock();
         if !app::background() {
             NSApplication::sharedApplication(self.mtm()).activate();
+            // macOS lets us only if the program in front agrees: a Linux window of ours does when told
+            if let Some(m) = app::in_front(&vm::files(), &all()) {
+                let _ = vm::files().tell(&m, &format!("front {}", std::process::id()));
+            }
         }
     }
 
-    /// See which machines there are and which run. One icon in the Dock: Linux's window has it while there is one, else this process.
+    /// In the Dock and in Cmd-Tab, or only in the menu bar.
+    fn dock(&self) {
+        let ns_app = NSApplication::sharedApplication(self.mtm());
+        // a hidden app's window counts as not visible
+        let open = ns_app.isHidden() || self.ivars().borrow().window.as_ref().is_some_and(|w| w.isVisible() || w.isMiniaturized());
+        let want =
+            if in_dock(open, all().iter().any(Machine::running)) { NSApplicationActivationPolicy::Regular } else { NSApplicationActivationPolicy::Accessory };
+        if ns_app.activationPolicy() != want {
+            ns_app.setActivationPolicy(want);
+        }
+    }
+
+    /// See which machines there are and which run.
     pub(super) fn follow(&self) {
         let found = vm::files().machines();
         let now = found.clone().unwrap_or_default();
@@ -32,16 +52,13 @@ impl Controller {
             REFRESH.store(true, Ordering::SeqCst);
         }
         let up = now.iter().any(Machine::running);
-        if up != LINUX_UP.swap(up, Ordering::SeqCst) {
-            let policy = if up { NSApplicationActivationPolicy::Accessory } else { NSApplicationActivationPolicy::Regular };
-            NSApplication::sharedApplication(self.mtm()).setActivationPolicy(policy);
-        }
         // links and the menu are about the Linux the user looks at
         if let Some(m) = up.then(|| app::in_front(&vm::files(), &now)).flatten() {
             app::select(&m);
         }
         let ok = found.is_ok();
         shared(|s| s.all = Some(found));
+        self.dock();
         let at = shared(|s| s.at.clone());
         if ok && at.is_some_and(|m| !now.iter().any(|x| x.name == m)) {
             self.show_page(MACHINES); // the machine is gone
@@ -629,6 +646,11 @@ const QUESTION: f64 = 290.0;
 /// An alert's own text begins this much further in than what is put into it.
 const EDGE: f64 = 6.0;
 
+/// Gnomac is in the Dock while its window is open, also in the Dock or hidden. Closed, Linux's window is enough, if there is one.
+fn in_dock(window_open: bool, linux_runs: bool) -> bool {
+    window_open || !linux_runs
+}
+
 /// How a machine is shown in the list: what its row is built from, its text, and how far its work is.
 fn row(m: &Machine, today: i64) -> (Shows, String, f64) {
     let locked = app::setup_running(&m.name);
@@ -1182,6 +1204,12 @@ fn chrome_profile_picker(mtm: MainThreadMarker, machine: &str) -> Option<String>
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn opening_linux_leaves_gnomac_in_the_dock() {
+        assert!(in_dock(true, true) && in_dock(true, false) && in_dock(false, false));
+        assert!(!in_dock(false, true));
+    }
 
     #[test]
     fn marks_on_the_apps_page() {

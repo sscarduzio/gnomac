@@ -131,7 +131,7 @@ A machine's name can be changed at any time. Its folder keeps its name (`gnomac-
 folder, in `machine.json`.
 
 Links open Gnomac's pages from the Mac: `gnomac://machines`, `gnomac://settings` and `gnomac://settings/system` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first). They are about the machine used last;
-*Gnomac Settings* inside Linux opens the settings of that Linux.
+*Gnomac Settings* inside Linux (in the launcher; in Omarchy also in its menu, under Setup) and the gear in the title bar of its window open the settings of that Linux.
 
 ### Where Linux comes from
 Gnomac downloads Fedora's official image for virtual machines (Fedora 45 today, 570 MB) from Fedora, checks it against the checksum that

@@ -78,8 +78,6 @@ enum AppState {
 
 static SHARED: Mutex<Shared> =
     Mutex::new(Shared { update: None, mac_layout: None, login_item: false, all: None, at: None, note: String::new(), sides: vec![] });
-/// Does a Linux window of ours have the Dock's icon? (Controller::follow)
-static LINUX_UP: AtomicBool = AtomicBool::new(false);
 static REFRESH: AtomicBool = AtomicBool::new(true);
 /// Someone can see Gnomac's window, or part of it (Controller::look): the poller refreshes every 3 s then, else every 30 s.
 static VISIBLE: AtomicBool = AtomicBool::new(true);

@@ -402,17 +402,21 @@ apply_kdesession() {
 # ---------- Omarchy machines: Omarchy itself is there from the start (omarchy/make.sh) ----------
 OMAWAKE=~/.local/state/omarchy/indicators/stay-awake
 OMALOCK=/etc/pam.d/omarchy-lock-password
+OMAMENU=~/.config/omarchy/extensions/omarchy-menu.jsonc  # the user's own additions to Omarchy's menu: updates leave it alone
 oma_flags() { # Chrome's and Chromium's, which are there: scrolling as on Fedora (CHROME_FEATURE). The last --enable-features counts, so ours goes into Omarchy's
   local f; for f in ~/.config/chrome-flags.conf ~/.config/chromium-flags.conf; do [ ! -f $f ] || grep -q $CHROME_FEATURE $f || "$@" $f || return 1; done
 }
 oma_flag() { grep -q ^--enable-features= $1 || echo --enable-features= >> $1; sed -i "s|^--enable-features=|&$CHROME_FEATURE,|; \$a --disable-smooth-scrolling" $1; }
-check_oma() { oma_flags false && [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
+check_oma() { oma_flags false && [ -f $OMAWAKE ] && [ ! -e $OMALOCK ] && grep -q '"setup.gnomac"' $OMAMENU && same $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop; }
 apply_oma() {
   # The Mac locks and sleeps itself. Omarchy's lock screen would ask for a Linux password, which the user doesn't have:
   # without this file it says so, and doesn't lock
   sudo -n rm -f $OMALOCK
   mkdir -p ${OMAWAKE%/*}; touch $OMAWAKE  # no screensaver
   oma_flags oma_flag
+  [ -s $OMAMENU ] || { mkdir -p ${OMAMENU%/*}; printf '{\n}\n' > $OMAMENU; }
+  grep -q '"setup.gnomac"' $OMAMENU || # in Setup
+    sed -i '0,/^\s*{/s||&\n  "setup.gnomac": {"icon":"󰒓","label":"Gnomac Settings","action":"python3 /opt/gnomac/open.py settings"},|' $OMAMENU
   install -D -m 644 $D/gnomac-settings.desktop $APPS/gnomac-settings.desktop
 }
 

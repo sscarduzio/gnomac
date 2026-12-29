@@ -12,7 +12,7 @@ machine and settings aren't touched. Build the app first: `scripts/bundle.sh`.
 | `scripts/e2e-keys.sh <machine> [LAYOUT...]` | The Mac's keyboard layouts: every key on 4 levels and after dead keys, what macOS says it types against what a program in Linux gets; Ctrl shortcuts with Russian; Linux follows a change while it runs; a broken layout file changes nothing |
 | `scripts/e2e-passkey.sh <machine> <desktop>` | Phone passkeys through Gnomac's own connection, also after ssh is cut and Linux restarts: a made-up phone's Bluetooth message, made from the QR code Linux Chrome shows, is accepted; another phone's and anything else isn't; the Mac is told to listen only while Chrome waits; only Chrome sees the adapter. Takes no focus: Chrome runs in a GNOME without a screen |
 | `scripts/e2e-camera.sh <machine>` | The switches for the Mac's camera and microphone, seen from real Chrome in Linux, with a picture and tone the engine makes up: off at first, on and off while Linux runs and while Chrome films |
-| `scripts/e2e-app.sh <machine> <gnome\|kde> <Gnomac.app>` | The real app with a machine that is off: one icon in the Dock in every state, and what it does when Linux restarts, shuts down, or its window is killed |
+| `scripts/e2e-app.sh <machine> <gnome\|kde> <Gnomac.app>` | The real app with a machine that is off: which of the two is in the Dock, "Gnomac Settings" from Linux and from the title bar, and what it does when Linux restarts, shuts down, or its window is killed |
 
 Each ends with a count and exits non-zero when a check failed **or fewer checks ran than a complete run has**. Logs go to
 `target/e2e/` and start with the commit, the app's version and the binary's checksum. `SKIP` lines name what couldn't run.
