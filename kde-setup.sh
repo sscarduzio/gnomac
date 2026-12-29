@@ -17,6 +17,9 @@ sudo dnf install -yq --setopt=install_weak_deps=False plasma-desktop plasma-work
 # the versions are claimed: only transform feedback is missing (KosmicKrisp has none), and without them Firefox paints in software
 echo 'pref("gfx.webrender.all", true);' | sudo tee /usr/lib64/firefox/defaults/pref/gnomac.js >/dev/null
 printf '%s\n' 'VK_LOADER_DRIVERS_SELECT=*virtio*' MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLES_VERSION_OVERRIDE=3.2 | sudo tee /etc/environment >/dev/null
+# the Mac locks and blanks its screen itself, and nobody here has a password for Plasma's lock screen. [$i]: fixed
+printf '%s\n' '[Daemon][$i]' Autolock=false LockOnResume=false Timeout=0 | sudo tee /etc/xdg/kscreenlockerrc >/dev/null
+printf '%s\n' '[AC][Display][$i]' DimDisplayWhenIdle=false TurnOffDisplayWhenIdle=false LockBeforeTurnOffDisplay=false '[AC][SuspendAndShutdown][$i]' AutoSuspendAction=0 | sudo tee /etc/xdg/powerdevilrc >/dev/null
 sudo tee /etc/systemd/system/desk.service >/dev/null <<X
 [Unit]
 # After: a desktop started while the text console is still letting go of the terminal ends at once
