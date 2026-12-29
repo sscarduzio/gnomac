@@ -1,0 +1,135 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 08:09:59 +0100
+Subject: [PATCH] macOS virtio-fs: a file the host replaced stays usable while
+ the guest has it open
+
+fstat reaches us as a GETATTR without a file handle, so it failed with
+ESTALE once the host had replaced or removed the file: its /.vol path is
+gone. Answer from any handle the guest still has open for that inode.
+
+A new read-only open got the old file, because it shares the host file of
+the open handle. Return ESTALE when that has no name left, so that Linux
+looks the name up again. A directory is still looked up again when it was
+replaced, open or not: is_gone asks for the path only.
+
+Both ideas, and the test for a shared file without a name, are from
+containers/libkrun pull request 1108 by tomotake; this keeps no list of
+files per inode.
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 73 ++++++++++++++++++-
+ 1 file changed, 70 insertions(+), 3 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 11f1bea..511eefd 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -9,6 +9,7 @@ use std::ffi::{CStr, CString};
+ use std::fs::File;
+ use std::io;
+ use std::mem::{MaybeUninit, offset_of, size_of};
++use std::os::unix::fs::MetadataExt;
+ use std::os::unix::io::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+ use std::os::unix::net::UnixListener;
+ use std::path::{Path, PathBuf};
+@@ -1133,6 +1134,18 @@ impl PassthroughFs {
+             .ok_or_else(ebadf)?;
+         let mut shared = data.read_only_file.lock().unwrap();
+         if let Some(file) = shared.upgrade() {
++            // No name left, and not because of the guest: the host replaced or removed the file.
++            if data.unlinked_fd.load(Ordering::Acquire) < 0
++                && file
++                    .read()
++                    .unwrap()
++                    .metadata()
++                    .map_err(linux_error)?
++                    .nlink()
++                    == 0
++            {
++                return Err(io::Error::from_raw_os_error(LINUX_ESTALE));
++            }
+             return Ok(file);
+         }
+         let file = Arc::new(RwLock::new(self.open_inode(inode, flags)?));
+@@ -1156,15 +1169,27 @@ impl PassthroughFs {
+     }
+ 
+     fn is_gone(&self, ctx: &Context, inode: Inode) -> bool {
+-        self.do_getattr(ctx, inode)
+-            .is_err_and(|e| e.raw_os_error() == Some(LINUX_ESTALE))
++        matches!(self.inode_to_handle(inode, true), Ok(InodeHandle::Path(path))
++            if lstat(ctx, self.cfg.ownership(), &path, false)
++                .is_err_and(|e| e.raw_os_error() == Some(libc::ENOENT)))
+     }
+ 
+     fn do_getattr(&self, ctx: &Context, inode: Inode) -> io::Result<(bindings::stat64, Duration)> {
+         let ihandle = self.inode_to_handle(inode, true)?;
+         let st = match ihandle {
+             InodeHandle::Path(c_path) => {
+-                lstat(ctx, self.cfg.ownership(), &c_path, false).map_err(stale_if_gone)?
++                lstat(ctx, self.cfg.ownership(), &c_path, false).or_else(|e| {
++                    // Linux does not say that a request comes from fstat: if the guest has the
++                    // file open, answer from that, or its fstat would fail.
++                    let handles = self.handles.read().unwrap();
++                    match handles.values().find(|hd| hd.inode == inode) {
++                        Some(hd) if e.raw_os_error() == Some(libc::ENOENT) => {
++                            let fd = hd.file.read().unwrap().as_raw_fd();
++                            fstat(ctx, self.cfg.ownership(), fd, false)
++                        }
++                        _ => Err(stale_if_gone(e)),
++                    }
++                })?
+             }
+             InodeHandle::Fd(fd) => fstat(ctx, self.cfg.ownership(), fd, false)?,
+         };
+@@ -3395,6 +3420,48 @@ mod tests {
+         assert!(shared.upgrade().is_none());
+     }
+ 
++    #[test]
++    fn a_file_the_host_replaced_answers_from_its_open_handle() {
++        let share = Share::with_file("replaced");
++        let estale = |e: io::Error| assert_eq!(e.raw_os_error(), Some(LINUX_ESTALE));
++        let inode = share.inode("replaced");
++        let handle = share.open(inode, libc::O_RDONLY);
++        fs::write(share.dir.join("new"), b"new contents").unwrap();
++        fs::rename(share.dir.join("new"), share.dir.join("replaced")).unwrap();
++
++        // The guest's fstat comes without a handle.
++        assert_eq!(share.fs.getattr(CTX, inode, None).unwrap().0.st_size, 8);
++        // By name, the guest has to look again, or it would get the old file.
++        estale(
++            share
++                .fs
++                .open(CTX, inode, false, libc::O_RDONLY as u32)
++                .err()
++                .unwrap(),
++        );
++        let new = share.inode("replaced");
++        assert_eq!(share.fs.getattr(CTX, new, None).unwrap().0.st_size, 12);
++
++        share.fs.do_release(inode, handle).unwrap();
++        estale(share.fs.getattr(CTX, inode, None).err().unwrap());
++    }
++
++    #[test]
++    fn a_directory_the_host_replaced_is_looked_up_again_while_open() {
++        let share = Share::with_file("file");
++        fs::create_dir(share.dir.join("dir")).unwrap();
++        let inode = share.inode("dir");
++        share.fs.opendir(CTX, inode, libc::O_RDONLY as u32).unwrap();
++        fs::remove_dir(share.dir.join("dir")).unwrap();
++        fs::create_dir(share.dir.join("dir")).unwrap();
++        fs::write(share.dir.join("dir/new"), b"new").unwrap();
++
++        share.fs.getattr(CTX, inode, None).unwrap();
++        let err = share.fs.lookup(CTX, inode, c"new").err().unwrap();
++        assert_eq!(err.raw_os_error(), Some(LINUX_ESTALE));
++        assert_ne!(share.inode("dir"), inode);
++    }
++
+     fn override_of(path: &CString) -> (Option<u32>, Option<u32>, Option<u32>) {
+         let mut st = MaybeUninit::<bindings::stat64>::zeroed();
+         assert_eq!(unsafe { libc::lstat(path.as_ptr(), st.as_mut_ptr()) }, 0);

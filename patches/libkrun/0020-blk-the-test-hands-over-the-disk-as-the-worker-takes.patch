@@ -1,0 +1,23 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Tue, 29 Dec 2026 09:42:13 +0100
+Subject: [PATCH] blk: the test hands over the disk as the worker takes it now
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ src/devices/src/virtio/block/worker.rs | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/devices/src/virtio/block/worker.rs b/src/devices/src/virtio/block/worker.rs
+index 135d33e..f87f62d 100644
+--- a/src/devices/src/virtio/block/worker.rs
++++ b/src/devices/src/virtio/block/worker.rs
+@@ -880,7 +880,7 @@ mod tests {
+                 ),
+                 InterruptTransport::new(DummyIrqChip::new().into(), "block test".into()).unwrap(),
+                 mem.clone(),
+-                test_disk(false),
++                Arc::new(test_disk(false)),
+                 EventFd::new(EFD_NONBLOCK).unwrap(),
+                 parallel,
+                 None,
