@@ -17,4 +17,4 @@ exec 9> >(exec 8>&-; cat >/dev/null; kill $g) # the window holds the other end: 
 export SHARE=${GNOMAC_SHARE:-$HOME/Gnomac}; mkdir -p "$SHARE"
 (exec 8>&- 9>&-; for i in $(seq 120); do kill -0 $g || exit; "$R/ssh.sh" "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||'); sudo mkdir -p '$SHARE'; mountpoint -q '$SHARE' || sudo mount -t virtiofs -o nosuid,nodev mac '$SHARE'; [ -e ~/Gnomac ] || ln -s '$SHARE' ~/Gnomac; systemctl cat desk >/dev/null 2>&1 || exit 0; sudo systemctl start desk" && break; sleep 0.3; done) >/dev/null 2>&1 &
 export VK_DRIVER_FILES=$R/kosmickrisp.json VK_LOADER_LAYERS_DISABLE='~implicit~' RENDER_SERVER_EXEC_PATH=$M/virgl_render_server EFI=$R/KRUN_EFI.silent.fd SERIAL=serial.log CPUS=${CPUS-$(($(sysctl -n hw.ncpu)-1))}
-exec -a ./win "$M/win" vm/$d vm/seed.iso "$PWD/$S" 2880 1800 >win.log 2>&1
+mv -f win.log win.old.log 2>/dev/null; exec -a ./win "$M/win" vm/$d vm/seed.iso "$PWD/$S" 2880 1800 >win.log 2>&1

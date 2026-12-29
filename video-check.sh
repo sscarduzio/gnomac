@@ -43,7 +43,7 @@ for b; do
     ./ssh.sh "command -v $b" >/dev/null || { echo "$b: not installed, left out"; continue; }
     for c in VP9 H.264; do
         n=$(wc -l < vm/win.log); s=$(./kde.sh "timeout 45 python3 /tmp/video-check.py $b $c" </dev/null 2>&1) && r=ok || r=WRONG
-        tail -n +$((n + 1)) vm/win.log | grep -qE 'resulted in CS error|vn_dispatch_command failed' && r=WRONG s="$s; graphics context lost (vm/win.log)"
+        l=$(tail -n +$((n + 1)) vm/win.log | grep -m1 -E 'resulted in CS error|vn_dispatch_command failed') && r=WRONG s="$s; graphics context lost: $l"
         [ $r = ok ] || bad=1; echo "$c in $b: $r ($s)"
     done
 done; exit $bad

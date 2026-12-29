@@ -3,7 +3,7 @@
 cd "$(dirname "$0")" || exit 1
 pgrep -f '^./win vm/' >/dev/null && { echo 'already running: ./stop.sh first'; exit 1; }
 exec 8>>vm/lock; lockf -s -t 0 8 || { echo 'already running, as the app: close it first'; exit 1; }
-S=/tmp/gnomac-krun.sock; rm -f vm/win.log
+S=/tmp/gnomac-krun.sock; mv -f vm/win.log vm/win.old.log 2>/dev/null
 # the first free port that is really ours: another Linux may take the same one in the same moment
 for p in $(seq 2244 2299); do nc -z 127.0.0.1 $p 2>/dev/null && continue; rm -f $S
     dep/pfx/bin/gvproxy -mtu 65520 -ssh-port $p -listen-vfkit unixgram://$S -pid-file vm/gv.pid 8>&- >vm/gv.log 2>&1 & g=$!
