@@ -63,7 +63,7 @@ The desktop's own power menu works too: **Restart** brings Linux back in a new w
 
 | Page | Settings |
 |---|---|
-| Home | Launch / show the desktop, and choose which; **Immersive Mode** (it opens in macOS full screen), **Mac Keyboard Layout** (Linux uses the Mac variant of the Mac's layout, e.g. `fi+mac`), **Dark Style**, **Resources** (CPU, memory, size of the disk) |
+| Home | Launch / show the desktop, and choose which; **Immersive Mode** (it opens in macOS full screen), **Mac Keyboard Layout** (Linux types what the Mac types, key for key, and follows when another layout is chosen; the right Option key types the symbols, the left one is Alt), **Dark Style**, **Resources** (CPU, memory, size of the disk) |
 | Apps | Tick what you want, untick what you don't, and click once. Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned). Below them the coding agents: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, each from its maker, some with a desktop app as a separate choice. Everything else from Software or Discover inside Linux, with no password |
 | Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts, GitHub sign-in |
 | Permissions | The Mac's camera and microphone in Linux (off at first; macOS asks once for each; they are on only while a Linux program uses them), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, no passwords in Linux |

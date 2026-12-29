@@ -20,7 +20,7 @@ pub struct Config {
     pub extras: Vec<String>,
     /// The desktop opens in macOS full screen
     pub immersive: bool,
-    /// Linux keyboard layout follows the Mac's (Mac variant of the xkb layout)
+    /// Linux keyboard layout follows the Mac's (keyboard.rs)
     pub keyboard_match: bool,
     pub dark: bool,
     pub large_text: bool,
@@ -201,45 +201,14 @@ impl Config {
     }
 }
 
-/// macOS keyboard layout name -> (xkb layout+variant, readable name). Mac variants keep the symbols where the
-/// Mac keyboard prints them. None: unknown layout, Linux keeps its own setting.
-pub fn xkb_for_mac_layout(name: &str) -> Option<(&'static str, &'static str)> {
-    Some(match name {
-        "Finnish" => ("fi+mac", "Finnish"),
-        "Swedish" | "Swedish - Pro" => ("se+mac", "Swedish"),
-        "Norwegian" => ("no+mac", "Norwegian"),
-        "Danish" => ("dk+mac", "Danish"),
-        "German" => ("de+mac", "German"),
-        "Austrian" => ("at+mac", "German (Austria)"),
-        "Swiss German" => ("ch+de_mac", "Swiss German"),
-        "Swiss French" => ("ch+fr_mac", "Swiss French"),
-        "French" | "French - Numerical" => ("fr+mac", "French"),
-        "Italian" | "Italian - Pro" => ("it+mac", "Italian"),
-        "Spanish" | "Spanish - ISO" => ("es", "Spanish"),
-        "Portuguese" => ("pt+mac", "Portuguese"),
-        "Dutch" => ("nl+mac", "Dutch"),
-        "Icelandic" => ("is+mac", "Icelandic"),
-        "British" | "British - PC" => ("gb+mac", "British"),
-        "U.S." | "ABC" | "US" => ("us+mac", "U.S."),
-        _ => return None,
-    })
-}
-
-/// The Mac's current keyboard layout name, e.g. "Finnish" (from com.apple.keylayout.Finnish).
-pub fn mac_layout() -> Option<String> {
-    let out = Command::new("/usr/bin/defaults").args(["read", "com.apple.HIToolbox", "AppleCurrentKeyboardLayoutInputSourceID"]).output().ok()?;
-    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    id.strip_prefix("com.apple.keylayout.").map(|n| n.replace('-', " - ").replace("  ", " "))
-}
-
 /// The script that applies the preferences that changed since the last time (guest/pref.sh), `now` in any case.
 fn prefs_script(cfg: &Config, now: &str) -> String {
     let b = |x: bool| if x { "1" } else { "0" };
-    let xkb = if cfg.keyboard_match { mac_layout().and_then(|n| xkb_for_mac_layout(&n)).map(|(x, _)| x).unwrap_or("") } else { "" };
+    let keys = if cfg.keyboard_match { crate::keyboard::current().unwrap_or_default().1 } else { String::new() };
     format!(
-        "P_DARK={} P_XKB={} P_LARGE_TEXT={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
+        "P_DARK={} P_KEYS={} P_LARGE_TEXT={} P_NOW={now} P_SWITCHED={}\n{}\n{}",
         b(cfg.dark),
-        provision::shq(xkb),
+        provision::shq(&keys),
         b(cfg.large_text),
         provision::shq(&cfg.switched.join(" ")),
         provision::asset("pref.sh"),
@@ -250,6 +219,21 @@ fn prefs_script(cfg: &Config, now: &str) -> String {
 /// Push the preferences into the running machine, live while the desktop runs. `now`: the one just switched, or "".
 pub fn apply_prefs(o: &Vm, cfg: &Config, now: &str) -> Result<(), String> {
     o.peek(cfg.machine(), &prefs_script(cfg, now), vm::SLOW).map(drop)
+}
+
+/// Another keyboard layout was chosen on the Mac: Linux follows. The process that watches this machine calls it.
+pub extern "C" fn layout_changed() {
+    let (c, args) = (Config::load(), std::env::args().collect::<Vec<_>>());
+    // the machine of the other desktop gets it when that is chosen again
+    if c.keyboard_match && args.get(2).is_some_and(|m| m == c.machine()) {
+        let done = (0..10).any(|_| {
+            vm::require().and_then(|o| apply_prefs(&o, &c, "")).is_ok() || {
+                std::thread::sleep(Duration::from_secs(3)); // Linux is starting
+                false
+            }
+        });
+        log(&format!("the Mac's keyboard layout changed{}", if done { "" } else { ", and Linux didn't take it" }));
+    }
 }
 
 /// "Open Gnomac at login": a LaunchAgent that opens the app bundle.
@@ -340,8 +324,14 @@ impl Status {
 /// (setup steps, the desktop's version); off while an action runs.
 pub fn status(cfg: &Config, probe: bool) -> Status {
     let m = cfg.machine();
-    let mut s =
-        Status { about: m.into(), vm: Some(vm::require()), mac_layout: mac_layout(), login_item: login_item(), locked: setup_running(m), ..Default::default() };
+    let mut s = Status {
+        about: m.into(),
+        vm: Some(vm::require()),
+        mac_layout: crate::keyboard::current().map(|k| k.0),
+        login_item: login_item(),
+        locked: setup_running(m),
+        ..Default::default()
+    };
     let Some(o) = s.vm() else { return s };
     match o.machine(m) {
         Ok(m) => s.machine = m,
@@ -833,7 +823,7 @@ mod tests {
     fn run_prefs(home: &Path, script: &str, panel: &str) -> String {
         let stubs = "pgrep() { false; }; dbus-send() { :; }; kreadconfig6() { case $* in *plasmarc*) echo $PANEL;; esac; }
             gsettings() { echo \"SET $*\"; }; kwriteconfig6() { echo \"SET $*\"; }
-            plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x; systemctl() { false; }\n";
+            plasma-apply-colorscheme() { echo \"SET $*\" >&2; }; XDG_RUNTIME_DIR=/x; systemctl() { false; }; sudo() { [ $2 != tee ] || cat >/dev/null; }; python3() { :; }\n";
         let mut c = Command::new("/bin/bash");
         let out = c.arg("-c").arg(format!("exec 2>&1; {stubs}{script}")).env("HOME", home).env("PANEL", panel).output().unwrap();
         String::from_utf8_lossy(&out.stdout).into_owned()
@@ -873,15 +863,15 @@ mod tests {
     }
 
     #[test]
-    fn a_keyboard_layout_gnomac_does_not_know_changes_nothing() {
+    fn no_keyboard_layout_changes_nothing() {
         for (desktop, set) in [(Desktop::Gnome, "input-sources"), (Desktop::Kde, "LayoutList")] {
             let home = std::env::temp_dir().join(format!("gnomac-keys-{}-{}", desktop.id(), std::process::id()));
             std::fs::create_dir_all(home.join(".local/state/gnomac")).unwrap();
             std::fs::write(home.join(".local/state/gnomac/prefs"), "").unwrap();
             let script = prefs_script(&Config { desktop, keyboard_match: false, ..Config::default() }, "");
-            let set_by = |xkb: &str| run_prefs(&home, &script.replacen("P_XKB=''", &format!("P_XKB='{xkb}'"), 1), "default").contains(set);
-            // ABC, Russian, ABC: the layouts set in Linux meanwhile stay; German is a change
-            assert_eq!(["us+mac", "", "us+mac", "de+mac"].map(set_by), [true, false, false, true], "{desktop:?}");
+            let set_by = |keys: &str| run_prefs(&home, &script.replacen("P_KEYS=''", &format!("P_KEYS='{keys}'"), 1), "default").contains(set);
+            // ABC, none, ABC: the layouts set in Linux meanwhile stay; German is a change
+            assert_eq!(["ABC", "", "ABC", "German"].map(set_by), [true, false, false, true], "{desktop:?}");
             std::fs::remove_dir_all(&home).unwrap();
         }
     }
@@ -934,17 +924,6 @@ mod tests {
         assert_eq!(parse_release_cache("garbage").0, 0);
         assert_eq!(parse_tag(r#"{"id": 1, "tag_name": "v0.3.0", "name": "x"}"#).as_deref(), Some("v0.3.0"));
         assert_eq!(parse_tag(r#"{"message": "API rate limit exceeded"}"#), None);
-    }
-
-    #[test]
-    fn keyboard_map() {
-        assert_eq!(xkb_for_mac_layout("Finnish"), Some(("fi+mac", "Finnish")));
-        assert_eq!(xkb_for_mac_layout("U.S.").unwrap().0, "us+mac");
-        assert_eq!(xkb_for_mac_layout("Klingon"), None);
-        // every mapped layout must exist in xkb (Fedora 44 evdev.lst has these Mac variants)
-        for n in ["Swiss German", "Swiss French", "Spanish", "British"] {
-            assert!(xkb_for_mac_layout(n).is_some());
-        }
     }
 
     #[test]

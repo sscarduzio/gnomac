@@ -1,6 +1,6 @@
 # shellcheck shell=bash
 # KDE Plasma variant of prefs.sh (after pref.sh). Live while Plasma runs (user bus).
-# Vars: P_DARK P_XKB ("" = leave the layout alone, else "layout" or "layout+variant") P_LARGE_TEXT P_NOW P_SWITCHED
+# Vars: P_DARK P_KEYS P_LARGE_TEXT P_NOW P_SWITCHED
 set -uo pipefail
 export DBUS_SESSION_BUS_ADDRESS=unix:path=$XDG_RUNTIME_DIR/bus
 running() { systemctl --user is-active -q plasma-plasmashell; }
@@ -30,12 +30,14 @@ text() {
   ! running || dbus-send --session --type=signal /KGlobalSettings org.kde.KGlobalSettings.notifyChange int32:1 int32:0
 }
 pref large_text "$P_LARGE_TEXT" text
-# Keyboard layout of the Mac (Mac variant). --notify: KWin reloads it at once
+# Keyboard layout of the Mac. --notify: KWin reloads it at once
 layout() {
+  mac_keys || return
+  latin || KEYS+=,us
   kwriteconfig6 --notify --file kxkbrc --group Layout --key Use true
-  kwriteconfig6 --notify --file kxkbrc --group Layout --key LayoutList "${P_XKB%%+*}"
-  kwriteconfig6 --notify --file kxkbrc --group Layout --key VariantList "$([ "${P_XKB#*+}" != "$P_XKB" ] && echo "${P_XKB#*+}")"
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key LayoutList "$KEYS"
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key VariantList ""
+  kwriteconfig6 --notify --file kxkbrc --group Layout --key DisplayNames mac,us  # in the panel, where there are two
 }
-# not recorded without one: the same layout coming back is no change
-[ -z "$P_XKB" ] || pref keyboard_match "$P_XKB" layout
+keyboard
 echo prefs applied

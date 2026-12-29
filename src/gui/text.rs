@@ -152,10 +152,7 @@ pub fn setup_text(st: &Status) -> String {
 pub fn keyboard_text(mac_layout: Option<&str>, follow: bool) -> String {
     match mac_layout {
         _ if !follow => "Off: Linux keeps its own layout".into(),
-        Some(n) => match app::xkb_for_mac_layout(n) {
-            Some((_, name)) => format!("Linux types like this Mac: {name} (Mac variant)"),
-            None => format!("The Mac's layout ({n}) has no Linux match yet; Linux keeps its own"),
-        },
+        Some(n) => format!("Linux types like this Mac: {n}. The right Option key types the symbols, the left one is Alt"),
         None => "Follows the Mac's keyboard layout".into(),
     }
 }

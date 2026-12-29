@@ -4,6 +4,7 @@ mod chrome;
 mod dotfiles;
 mod first;
 mod gui;
+mod keyboard;
 mod provision;
 mod t3;
 mod vm;
@@ -133,8 +134,16 @@ fn cli(args: &[String]) -> Result<(), String> {
         ["start"] => app::boot(&vm()?, &cfg)?,
         // not for people: what `start` leaves behind, until Linux is off
         ["watch", machine, full @ ..] => {
-            let code = vm()?.watch(machine, full == ["full"]).inspect_err(|e| app::log(&format!("'{machine}' did not start: {e}")))?;
-            std::process::exit(code.unwrap_or(vm::KILLED))
+            let (vm, machine, full) = (vm()?, machine.to_string(), full == ["full"]);
+            std::thread::spawn(move || {
+                let code = vm.watch(&machine, full).inspect_err(|e| app::log(&format!("'{machine}' did not start: {e}")));
+                std::process::exit(code.map_or(1, |c| c.unwrap_or(vm::KILLED)))
+            });
+            keyboard::watch(app::layout_changed)
+        }
+        ["keys"] => {
+            let (name, text) = keyboard::symbols().ok_or("macOS names no keyboard layout")?;
+            print!("{name}\n{text}");
         }
         ["stop" | "close"] => app::stop_machine(&vm()?, cfg.machine())?,
         ["snapshot"] => println!("{}", app::snapshot(&vm()?, &cfg, None)?),

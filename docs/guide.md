@@ -31,7 +31,8 @@ Plasma goes on and the unsaved text is lost, unless you press **Cancel Logout** 
 
 Launch or show GNOME, and the settings you change most:
 - **Immersive Mode**: the desktop opens in macOS full screen.
-- **Mac Keyboard Layout**: Linux uses the Mac variant of the Mac's layout.
+- **Mac Keyboard Layout**: every key types what it types on the Mac, in any layout, and Linux follows when you choose another one on the Mac. The right Option key types
+  the symbols; the left one is Alt in Linux.
 - **Dark Style**, **Resources** (CPU, memory, size of the disk; applied when Linux starts next).
 
 **Desktop** switches between GNOME and KDE Plasma. Each has its own machine; the other one stays as it is. After switching,

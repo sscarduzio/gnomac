@@ -34,3 +34,15 @@ gnomac_screen()
 
 -- Cmd-Space, Omarchy's key for its menu, is Spotlight's on the Mac
 o.bind("ALT + SPACE", "Omarchy menu", { menu = "root" })
+
+-- The Mac's layout (prefs.sh): where / and . need Shift, Omarchy takes the key instead, but it knows only layouts of its own by name
+local layouts = require("default.hypr.keyboard").selected().XKBLAYOUT or ""
+local layout = layouts:match("mac_%w")
+local typed = layout and read("/etc/xkb/symbols/" .. layout, "*a") or ""
+if typed ~= "" and not typed:find("[ U002F", 1, true) then
+  o.bind("SUPER + code:61", "Monitor scaling up", "omarchy-hyprland-monitor-scaling up")
+  o.bind("SUPER + ALT + code:61", "Monitor scaling down", "omarchy-hyprland-monitor-scaling down")
+end
+if typed ~= "" and not typed:find("[ U002E", 1, true) then o.bind("SUPER + CTRL + code:60", "Transcode", "omarchy-transcode") end
+-- Greek, Russian: it is the second layout, after one with Latin letters for Hyprland's own keys
+if layouts:find("^us,mac_") then hl.exec_cmd("sleep 1; hyprctl switchxkblayout all 1") end
