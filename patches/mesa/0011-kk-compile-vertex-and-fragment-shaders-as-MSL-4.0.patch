@@ -1,0 +1,48 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 15:25:22 +0100
+Subject: [PATCH] kk: compile vertex and fragment shaders as MSL 4.0
+
+From MSL 4.1 on, Metal's compiler needs about 190 ms instead of 75 for any source that mentions a texture, and an application waits for that when it draws its first window. Only atomic adds to threadgroup floats need 4.1, and these stages lack them. Chrome's first start without compiled shaders: 4.47 -> 2.48 s on KDE; the chip's instructions are the same.
+---
+ src/kosmickrisp/vulkan/kk_shader.c | 11 +++++++----
+ 1 file changed, 7 insertions(+), 4 deletions(-)
+
+diff --git a/src/kosmickrisp/vulkan/kk_shader.c b/src/kosmickrisp/vulkan/kk_shader.c
+index 5d47d73..2333653 100644
+--- a/src/kosmickrisp/vulkan/kk_shader.c
++++ b/src/kosmickrisp/vulkan/kk_shader.c
+@@ -1531,8 +1531,6 @@ gather_graphics_pipeline_create_info(
+ static VkResult
+ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+ {
+-   struct kk_physical_device *pdev = kk_device_physical(device);
+-
+    VkResult result = VK_SUCCESS;
+    struct kk_pipeline_handles *pipe = &vs->pipeline;
+    mesa_shader_stage vs_stage = MESA_SHADER_VERTEX;
+@@ -1567,9 +1565,14 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+          return VK_ERROR_INVALID_SHADER_NV;
+    }
+ 
++   /* From MSL 4.1 on, Metal's compiler needs more than twice as long for any
++    * source that mentions a texture, about 190 ms instead of 75, and an
++    * application waits for that when it draws its first window. All that we need
++    * 4.1 for is atomic adds to threadgroup floats, which these stages lack. */
++   const enum mtl_language_version msl_version = MTL_LANGUAGE_VERSION_4_0;
+    const struct msl_compile_data *vs_data = &vs->msl_data[vs_stage];
+    mtl_library *vertex_library = mtl_new_library(
+-      device->mtl_compiler_handle, vs_data->code, pdev->info.msl_version,
++      device->mtl_compiler_handle, vs_data->code, msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+    if (vertex_library == NULL)
+       return VK_ERROR_INVALID_SHADER_NV;
+@@ -1580,7 +1583,7 @@ kk_compile_graphics_pipeline(struct kk_device *device, struct kk_shader *vs)
+ 
+    const struct msl_compile_data *fs_data = &vs->msl_data[MESA_SHADER_FRAGMENT];
+    mtl_library *fragment_library = mtl_new_library(
+-      device->mtl_compiler_handle, fs_data->code, pdev->info.msl_version,
++      device->mtl_compiler_handle, fs_data->code, msl_version,
+       MTL_MATH_MODE_FAST, MTL_MATH_FLOATING_POINT_FUNCTIONS_FAST);
+    if (fragment_library == NULL) {
+       result = VK_ERROR_INVALID_SHADER_NV;
