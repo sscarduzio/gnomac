@@ -44,6 +44,8 @@
         "com.apple.system.opendirectoryd.api"
         "com.apple.system.opendirectoryd.libinfo"
         "com.apple.system.opendirectoryd.membership"))
+; no service of our own that other programs might take for somebody else's
+(deny mach-register) (allow mach-register (local-name-prefix ""))
 ; memory that programs share by name: only virglrenderer's own
 (deny ipc-posix-shm*) (allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata (ipc-posix-name "apple.shm.notification_center") (ipc-posix-name-prefix "apple.cfprefs."))
 (deny user-preference*) (allow user-preference-read (preference-domain "kCFPreferencesAnyApplication") (preference-domain-prefix "com.apple."))
