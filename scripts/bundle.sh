@@ -16,7 +16,7 @@ rm -rf "$APP"; mkdir -p "$C"
 cp -Rc "$E"/{MacOS,Frameworks,Resources} "$C/"
 cp target/release/gnomac "$C/MacOS/$NAME"
 cp assets/AppIcon.icns "$C/Resources/"  # regenerate with: scripts/make-icon.sh
-sed -i '' 's/Gnomac Next/Gnomac/g' "$C/Resources/Credits.html"
+sed -i '' 's/Gnomac Next/Gnomac/g' "$C/Resources/Credits.rtf"
 scripts/licences.sh > "$C/Resources/licences/gnomac-crates.txt"
 cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" "$C/Resources/licences/rust-library.html"
 echo "gnomac $VER https://github.com/sscarduzio/gnomac/tree/$(git describe --always --abbrev=40 --dirty --exclude='*')" >> "$C/Resources/VERSIONS"

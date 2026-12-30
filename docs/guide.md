@@ -136,6 +136,9 @@ macOS wants you to turn Gnomac on for that in System Settings → Privacy & Secu
 then the Mac keeps them. These stay the Mac's: Control-Cmd-Q (lock), Control-Option-Cmd-F (full screen) and Cmd-Option-Esc (force quit).
 **Control-Option-Esc** gives the others back too, until you leave the window. In a window nothing changes.
 
+Turning it on has a price. Gnomac's engine is closed off from the rest of your Mac, so that Linux can't reach your files even through a bug in it; with Accessibility, such a bug could type
+and click in your Mac's other programs. If you'd rather not, use Option as the Super key: it needs no permission.
+
 **Option as the Super Key** (off at first) needs no permission and works in a window too: the left Option key is Linux's Super key, and both Cmd keys are Alt.
 The right Option key still types symbols.
 

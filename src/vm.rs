@@ -223,6 +223,7 @@ fn engine_end(code: Option<i32>) -> String {
         Some(0) => "Linux shut down".into(),
         Some(11) => "Linux is already running".into(),
         Some(12) => "Linux's disk or its key is missing".into(),
+        Some(13) => "Linux was not started: macOS did not close it off from your files, or it got no network. win.log and gv.log in the machine's folder say why".into(),
         c => format!(
             "Linux ended unexpectedly ({}): win.log in the machine's folder says why",
             c.filter(|c| *c != KILLED).map_or("killed".into(), |c| c.to_string())
