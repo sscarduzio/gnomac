@@ -51,7 +51,10 @@
 (deny user-preference*) (allow user-preference-read (preference-domain "kCFPreferencesAnyApplication") (preference-domain-prefix "com.apple."))
 
 (deny network*)
-; ponytail: IOKit stays open, all of it. Later: iokit-open-user-client by class, as application.sb has it (GPU, surfaces, sound, Hypervisor)
+; nor the Mac's firmware, key store, code signing and APFS
+(deny iokit-open-user-client (iokit-user-client-class "AppleSMCClient" "AppleKeyStoreUserClient" "AppleMobileFileIntegrityUserClient" "AppleAPFSUserClient"))
+(deny nvram* system-kext* hid-control)
+; ponytail: the rest of IOKit stays open. Later: iokit-open-user-client by class, as application.sb has it (GPU, surfaces, sound, Hypervisor)
 
 (if (equal? (param "ROLE") "net") (begin
     (allow process-exec* (literal (param "RENDER")))

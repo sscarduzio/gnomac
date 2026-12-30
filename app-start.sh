@@ -12,11 +12,13 @@ for p in $(seq 2244 2299); do nc -z 127.0.0.1 $p 2>/dev/null && continue; rm -f 
     sandbox-exec -f "$R/wall.sb" -D ROLE=net -D "MACHINE=$PWD" -D "APP=${R%/Contents/*}" -D "TMP=$(cd "$(getconf DARWIN_USER_TEMP_DIR)" && pwd -P)" -D "RENDER=$M/gvproxy" "$M/gvproxy" -mtu 65520 -ssh-port $p -listen-vfkit "unixgram://$V/$S" -pid-file "$PWD/gv.pid" 8>&- >gv.log 2>&1 & g=$!
     for i in $(seq 50); do lsof -nP -a -p $g -iTCP:$p -sTCP:LISTEN >/dev/null 2>&1 && [ -S $S ] && break 2; kill -0 $g 2>/dev/null || break; sleep 0.1; done; kill $g 2>/dev/null
 done; [ -S $S ] || stop 13 "Linux was not started" "Its network did not start: $PWD/gv.log says why."; echo $p >port
+# a child that a taken-over window leaves may hold on to 9: without the window no network. Killed, so that it takes no file of the next Linux along
+(exec 8>&-; while sleep 10; do kill -0 $$ || { kill -9 $g; exit; }; done) 2>/dev/null & w=$!
 # the window holds the other end: when it is gone, so is the network. It may start no programs (wall.sb), but ask for these three
 exec 9> >(exec 8>&-; while read -r x; do [ $SECONDS -ge ${t-0} ] || continue; t=$((SECONDS + 5)); case $x in
     (licences) open "$R/licences";; (accessibility) open 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';;
     (settings) e=(); for k in ${!GNOMAC_*} HOME USER LOGNAME PATH SHELL TMPDIR LANG; do e+=("$k=${!k}"); done; env -i "${e[@]}" open -n ${GNOMAC_BACKGROUND+-g} "${R%/Contents/*}";; # -n: we are the same app to macOS, which would only bring us to the front; not what the app set for this Linux (TITLE, CPUS, FULL)
-    esac; done; kill $g)
+    esac; done; kill $g; pkill -P $w)
 "$R/ports.sh" $g 8>&- 9>&- >ports.log 2>&1 &
 export SHARE=${GNOMAC_SHARE:-$HOME/Gnomac}; mkdir -p "$SHARE"
 (exec 8>&- 9>&-; for i in $(seq 120); do kill -0 $g || exit; "$R/ssh.sh" "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||'); sudo mkdir -p '$SHARE'; mountpoint -q '$SHARE' || sudo mount -t virtiofs -o nosuid,nodev mac '$SHARE'; [ -e ~/Gnomac ] || ln -s '$SHARE' ~/Gnomac; systemctl cat desk >/dev/null 2>&1 || exit 0; sudo systemctl start desk" && break; sleep 0.3; done) >/dev/null 2>&1 &
