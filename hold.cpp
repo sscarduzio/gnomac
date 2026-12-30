@@ -4,6 +4,7 @@
 // The clean fix is a fence on the flush in Linux's virtio-gpu driver, for host blobs too.
 #include <QCoreApplication>
 #include <QTimer>
+#include <algorithm>
 #include <chrono>
 #include <cstring>
 #include <dlfcn.h>
@@ -54,10 +55,19 @@ extern "C" int drmModeAddFB2(int fd, uint32_t w, uint32_t h, uint32_t format, co
 }
 // KWin starts each picture as late as it dares, by how long the last ones took to draw. One passed on takes no time, so it starts too late for
 // the app's next picture. The same two numbers as in Gnomac (guest/kde/through.c, measured there): 2 ms to draw while passing on, 4 ms spare.
+// And KWin's guess is the average plus twice the spread: one slow picture (an app starts, the Mac is busy) has it work two refreshes ahead for ten
+// seconds and more, and Firefox in a window then loses every fifth picture of a video. The median of the last ones stays calm, yet follows a KWin that is always slow.
+static int64_t took[15]; static unsigned drawn;
+extern "C" void _ZN4KWin13RenderJournal3addENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEES5_(void *self, int64_t t, int64_t at)
+{
+    static const auto real = reinterpret_cast<void (*)(void *, int64_t, int64_t)>(dlsym(RTLD_NEXT, __func__));
+    took[drawn++ % 15] = t; real(self, t, at);
+}
+static int64_t median() { int64_t t[15]; std::copy(took, took + 15, t); std::nth_element(t, t + 7, t + 15); return t[7]; }
 extern "C" int64_t _ZNK4KWin13RenderJournal6resultEv(const void *self)
 {
     static const auto real = reinterpret_cast<int64_t (*)(const void *)>(dlsym(RTLD_NEXT, __func__));
-    return now() - handed < 100 ? 2000000 : real(self);
+    return now() - handed < 100 ? 2000000 : drawn < 15 ? real(self) : std::min(real(self), std::max<int64_t>(8000000, median()));
 }
 extern "C" void _ZN4KWin10RenderLoop27setPresentationSafetyMarginENSt6chrono8durationIlSt5ratioILl1ELl1000000000EEEE(void *self, int64_t)
 {
