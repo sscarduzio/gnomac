@@ -45,6 +45,14 @@ camera() { # machine
   "$BIN" set camera on; "$BIN" stop; "$BIN" start; ok "what is on is on after a restart" within 20 guest 'ls /dev/video0'
   "$BIN" set camera off; "$BIN" set mic off; ok "and off again" within 3 guest '! ls /dev/video*'; rm "$f"
 }
+# Linux doesn't get out of the shared folder: a hard link made of a symlink, or a symlink that is renamed, must not reach a file of
+# the Mac beside it, while links inside the folder work
+contained() {
+  local s=${GNOMAC_SHARE:-$HOME/Gnomac} o l r=0; o=$(mktemp -d) && rm -rf "$s/.e2e-links" && echo e2e-secret > "$o/f"
+  l=$(guest "mkdir '$s/.e2e-links' && cd '$s/.e2e-links' && ln -s '$o/f' a; ln a b; cat b; echo gone >> b; ln -s '$o/f' c; mv c d; cat d; echo gone >> d; echo in > r; ln -s r s; ln r h; cat s h" 2>/dev/null)
+  [ "$l" = $'in\nin' ] && [ "$(cat "$o/f")" = e2e-secret ] && [ "$(stat -f %l "$o/f")" = 1 ] || { r=1; echo "  Linux read '$(xargs <<<"$l")'; the Mac's file: '$(xargs < "$o/f")', $(stat -f %l "$o/f") names"; }
+  rm -rf "$o" "$s/.e2e-links"; return $r
+}
 # A file the Mac makes just after Linux looked for it in vain: Linux remembers for up to a second that it isn't there
 seen_soon() {
   local f=${GNOMAC_SHARE:-$HOME/Gnomac}/.e2e-late a l; rm -f "$f"

@@ -31,7 +31,7 @@ echo "== 1. setup"; t "$BIN" setup || exit 1
 echo "== 2. setup again"; ok "second setup: every step already done" again
 echo "== 3. open, close, open"; t "$BIN" open; ok "window open" opened; ok "with the desktop" within 60 desktop_up; sleep 8; picture desktop
 t "$BIN" close; ok "window gone, Linux off" within 30 closed; t "$BIN" open; ok "window back" opened; ok "with the desktop" within 60 desktop_up; sleep 8
-echo "== 4. checks inside the machine"; bash scripts/e2e-verify-omarchy.sh "$DATA/$M"; echo "  -> exit $? (checks)"; ok "a file the Mac makes just after Linux looked for it is there in a second" seen_soon
+echo "== 4. checks inside the machine"; bash scripts/e2e-verify-omarchy.sh "$DATA/$M"; echo "  -> exit $? (checks)"; ok "a file the Mac makes just after Linux looked for it is there in a second" seen_soon; ok "Linux doesn't get out of the shared folder through links" contained
 echo "== 5. the window's size"
 for s in "1000 650" "1203 751" "700 420" "1440 900"; do
   # shellcheck disable=SC2086
@@ -76,4 +76,4 @@ O=$(GNOMAC_DESKTOP=gnome "$BIN" setup 2>&1); ok "GNOME's setup refuses this mach
 O=$("$BIN" install telegram 2>&1); ok "Gnomac's apps are refused" grep -q 'installer of its own' <<<"$O"
 echo "== last. status"; "$BIN" status; t "$BIN" stop
 } 2>&1 | clean | tee $OUT/"$M"-run.txt
-finish "$OUT/$M-run.txt" $((106 + CAMERA_CHECKS))
+finish "$OUT/$M-run.txt" $((107 + CAMERA_CHECKS))
