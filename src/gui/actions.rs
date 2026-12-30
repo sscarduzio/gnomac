@@ -7,6 +7,9 @@ impl Controller {
     }
 
     pub(super) fn show(&self) {
+        if ANSWER.lock().unwrap().is_some() {
+            return; // a picture is drawn (`pages::picture`): no window
+        }
         if let Some(w) = &self.ivars().borrow().window {
             if w.isMiniaturized() {
                 w.deminiaturize(None);
