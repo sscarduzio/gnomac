@@ -74,9 +74,11 @@ apply_fonts() {
 
 # What a desktop needs of the machine itself. Fedora's cloud image has no drivers for sound (kernel-modules, which dnf then keeps in step
 # with the kernel) and none for the GPU. OpenGL is Mesa's zink on the Mac's Vulkan. The versions are claimed: only transform
-# feedback is missing, and without them Firefox paints in software.
+# feedback is missing, and without them Firefox paints in software. The last one: zink's way of smoothing edges in one go calls itself
+# without end when a page clears a part of its picture, and Chrome's GPU process dies. Without it Chrome smooths them in two steps.
+# Mesa 26.3 has the fault; its open changes 47713 and 45785 are cures, and with one of them this can go
 GPU_PKGS="mesa-vulkan-drivers mesa-dri-drivers mesa-libEGL mesa-libGL vulkan-loader"
-GPU_ENV="VK_LOADER_DRIVERS_SELECT=*virtio* MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLES_VERSION_OVERRIDE=3.2"
+GPU_ENV="VK_LOADER_DRIVERS_SELECT=*virtio* MESA_LOADER_DRIVER_OVERRIDE=zink MESA_GL_VERSION_OVERRIDE=3.3 MESA_GLES_VERSION_OVERRIDE=3.2 MESA_EXTENSION_OVERRIDE=-GL_EXT_multisampled_render_to_texture"
 check_machine() {
   local l; ! on_fedora || rpm -q $GPU_PKGS "kernel-modules-$(uname -r)" >/dev/null || return 1
   set -f; for l in $GPU_ENV; do grep -qxF "$l" /etc/environment || return 1; done; set +f

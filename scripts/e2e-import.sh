@@ -42,6 +42,7 @@ guest "[ ! -e ~/t3.real ] || mv ~/t3.real $APPIMAGE"   # a run that was stopped 
 guest 'pkill -fx "sleep 600"'
 guest 'rm -rf ~/.config/google-chrome ~/.t3 ~/.config/T3* ~/.config/t3* ~/.ssh/{config,id_e2e,id_e2e.pub}* ~/.config/gh; mkdir -p ~/.config/google-chrome; touch ~/.config/google-chrome/First\ Run'  # no first-start questions
 echo "== 1. the apps, before any import"
+ok "Chrome draws a page with smooth edges that clears a part of its picture" inside webgl
 starts Chrome $CHROME google-chrome
 says "importing while Chrome is open in Linux" "Chrome is open in Linux" 20 chrome-import Default
 quit chrome

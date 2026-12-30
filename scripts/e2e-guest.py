@@ -1,6 +1,6 @@
 #!/usr/bin/python3
 # Runs in the machine, for e2e-import.sh: starts apps in the open desktop as their launchers do, lists the desktop's windows,
-# and reads back what the imports brought. Usage: e2e-guest.py launch <x.desktop> <window's app id> | chrome | google <file> | t3 | windows
+# and reads back what the imports brought. Usage: e2e-guest.py launch <x.desktop> <window's app id> | chrome | google <file> | t3 | webgl | windows
 import json, os, shutil, sqlite3, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from cdp import Browser, js
@@ -98,6 +98,25 @@ def chrome():
         shutil.rmtree(d, ignore_errors=True)
 
 
+def webgl():
+    """A page with smooth edges that clears a part of its picture, for 6 s: Chrome's GPU process must live (Mesa's zink ended it)."""
+    d = '/tmp/e2e-webgl'
+    shutil.rmtree(d, ignore_errors=True)
+    b = Browser(9381, ['google-chrome-stable', f'--user-data-dir={d}', '--no-first-run', '--no-default-browser-check', '--password-store=basic', 'about:blank'], env)
+    try:
+        p = b.page('about:blank')
+        r = js(p, """new Promise(done => { const c = document.body.appendChild(document.createElement('canvas')), g = c.getContext('webgl', { preserveDrawingBuffer: true }); let n = 0, lost = 0
+            c.width = 1200; c.height = 800; c.addEventListener('webglcontextlost', () => lost++)
+            const draw = () => { g.enable(g.SCISSOR_TEST); g.scissor(n++ % 90 * 13, 0, 13, 800); g.clearColor(.1, .1, .1, 1); g.clear(g.COLOR_BUFFER_BIT); requestAnimationFrame(draw) }; draw()
+            const e = g.getExtension('WEBGL_debug_renderer_info')
+            setTimeout(() => done({ smooth: g.getContextAttributes()?.antialias, by: g.getParameter(e.UNMASKED_RENDERER_WEBGL), lost, drawn: n > 60 }), 6000) })""", 1)
+        print(json.dumps(r))
+        return bool(r.get('smooth') and r['drawn'] and not r['lost'] and 'zink' in (r['by'] or ''))
+    finally:
+        b.close()
+        shutil.rmtree(d, ignore_errors=True)
+
+
 def google(cookie):
     """Linux Chrome's own sign-in to Google, made up: a cookie as Chrome would have written it."""
     c = sqlite3.connect(os.path.expanduser('~/.config/google-chrome/Default/Cookies'))
@@ -121,5 +140,5 @@ def t3():
 
 
 what, *args = sys.argv[1:]
-r = {'launch': launch, 'chrome': chrome, 'google': google, 't3': t3, 'windows': lambda: print('\n'.join(windows()))}[what](*args)
+r = {'launch': launch, 'chrome': chrome, 'google': google, 't3': t3, 'webgl': webgl, 'windows': lambda: print('\n'.join(windows()))}[what](*args)
 sys.exit(r is False)
