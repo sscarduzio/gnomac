@@ -16,9 +16,9 @@ lib dep/pfx/lib/libvulkan_kosmickrisp.dylib; lib $B/lib/libvulkan.dylib # opened
 for x in "$F"/*; do strip -S "$x" 2>&1 | grep -v 'invalidate the code signature' || true; done # the names of the object files: folders of this Mac
 x=$PWD/dep/pfx/libexec/virgl_render_server; X=$x LC_ALL=C perl -pi -e 's/\Q$ENV{X}\E/"virgl_render_server" . "\0" x (length($ENV{X}) - 19)/ge' "$F"/libvirglrenderer.*; # start.sh always says where it is
 sed 's|"library_path": .*|"library_path": "../Frameworks/libvulkan_kosmickrisp.dylib"|' dep/pfx/share/vulkan/icd.d/*.json > "$R/kosmickrisp.json"
-cp "$P/krunkit/file" "$R/KRUN_EFI.silent.fd"; cp ssh.sh ports.sh "$R/"; cp app-start.sh "$R/start.sh"; cp art/hills.svg "$R/art/"
+cp "$P/krunkit/file" "$R/KRUN_EFI.silent.fd"; cp ssh.sh ports.sh wall.sb "$R/"; cp app-start.sh "$R/start.sh"; cp art/hills.svg "$R/art/"
 cp hv.plist "$R/win.plist" # what win may do, for whoever signs it again
-cp licences/* "$R/licences/"; cp art/Credits.html "$R/"
+cp licences/* "$R/licences/"; textutil -convert rtf -output "$R/Credits.rtf" art/Credits.html # as HTML it needs a service that the wall keeps out
 # the oldest macOS all of this has run on. The files themselves would load on MACOSX_DEPLOYMENT_TARGET: lower it here once somebody has tried
 OLDEST=27.0
 { echo "macos $OLDEST"; echo "source https://github.com/sscarduzio/gnomac/tree/$(git describe --always --abbrev=40 --dirty --exclude='*')"; for d in patches/*/BASE; do d=${d%/BASE}; echo "${d#*/} $(cat $d/BASE) and $d"; done; awk '{print $3, $4, $2, $1}' pins.txt

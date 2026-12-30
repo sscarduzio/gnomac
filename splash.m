@@ -4,6 +4,7 @@
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include <stdatomic.h>
+#include "wall.h"
 #include <sys/socket.h>
 #include <sys/un.h>
 #include "splash.h"
@@ -46,7 +47,7 @@ bool splash_desktop(const void *p, size_t row, int w, int h) { int lit = 0;
 
 // Quit, or closing the window: Linux's programs are asked to close (quit.js), they ask about unsaved work, and then Linux shuts down; that ends us (krun_vmm_run_and_exit).
 // The Mac's own log-out is refused meanwhile: the questions have to be answered first.
-static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = [NSTask new]; t.launchPath = [NSBundle.mainBundle pathForResource:@"ssh" ofType:@"sh"]; t.arguments = @[cmd];
+static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = in_linux(cmd);
     t.terminationHandler = ^(NSTask *x) { bool ok = x.terminationStatus == 0; dispatch_async(dispatch_get_main_queue(), ^{ then(ok); }); }; [t launch]; }
 static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to reach it, then 60 s for it to finish
     ssh(@"sudo poweroff", ^(bool ok) { if (!ok && CACurrentMediaTime() < end) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ force(end); }); return; }
@@ -56,12 +57,6 @@ static NSString *gnomac(void) { return [NSBundle.mainBundle pathForAuxiliaryExec
 static bool ask(void) { struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = "vm/open.sock"}; int s = socket(AF_UNIX, SOCK_STREAM, 0), on = 1; setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof on);
     bool ok = !connect(s, (struct sockaddr *)&a, sizeof a) && write(s, "settings", 8) == 8; close(s); return ok; }
 static void ask_until(CFTimeInterval end) { if (ask() || CACurrentMediaTime() > end) return; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC / 5), dispatch_get_main_queue(), ^{ ask_until(end); }); }
-static void launch(void) { NSTask *t = [NSTask new]; t.launchPath = @"/usr/bin/open"; NSString *me = NSBundle.mainBundle.bundlePath; bool quiet = getenv("GNOMAC_BACKGROUND");
-    t.arguments = quiet ? @[@"-n", @"-g", me] : @[@"-n", me]; // -n: we are the same app to macOS, which would only bring us to the front
-    NSMutableDictionary *env = [NSMutableDictionary new]; // it gets ours, but not what start.sh and the app set for this Linux (TITLE, CPUS, FULL); GNOMAC_...: where tests keep their machines
-    [NSProcessInfo.processInfo.environment enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { if ([k hasPrefix:@"GNOMAC_"] || [@[@"HOME", @"USER", @"LOGNAME", @"PATH", @"SHELL", @"TMPDIR", @"LANG"] containsObject:k]) env[k] = v; }];
-    t.environment = env; [t launch]; }
-
 @interface Menu : NSObject <NSApplicationDelegate> @end
 @implementation Menu
 - (void)force { static bool going; if (going) return; going = true; splash_show("Closing your desktop"); say(@"Closing your desktop"); force(CACurrentMediaTime() + 15); }
@@ -75,8 +70,8 @@ static void launch(void) { NSTask *t = [NSTask new]; t.launchPath = @"/usr/bin/o
     return NSTerminateCancel; }
 - (void)settings:(id)s { static CFTimeInterval end; CFTimeInterval now = CACurrentMediaTime(); if (ask() || now < end) return; end = now + 20; // the app takes a moment to listen
     bool runs = false; for (NSRunningApplication *a in [NSRunningApplication runningApplicationsWithBundleIdentifier:NSBundle.mainBundle.bundleIdentifier]) runs |= [a.executableURL.lastPathComponent isEqual:@"Gnomac"];
-    if (!runs) launch(); ask_until(end); }
-- (void)licences:(id)s { [NSWorkspace.sharedWorkspace openURL:[NSBundle.mainBundle.resourceURL URLByAppendingPathComponent:@"licences"]]; }
+    if (!runs) please("settings"); ask_until(end); }
+- (void)licences:(id)s { please("licences"); }
 - (void)boot:(NSMenuItem *)i { NSUserDefaults *d = NSUserDefaults.standardUserDefaults; bool on = ![d boolForKey:PREF]; [d setBool:on forKey:PREF]; over.hidden = on; }
 - (BOOL)validateMenuItem:(NSMenuItem *)i { if (i.action == @selector(boot:)) i.state = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; return YES; }
 @end

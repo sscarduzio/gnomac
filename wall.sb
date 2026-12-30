@@ -1,0 +1,63 @@
+; What the engine may do on this Mac, whatever Linux makes it do: wall.c puts win and all it starts behind this, start.sh puts gvproxy behind it (ROLE=net).
+; All of macOS stays allowed except files, network, programs and the ways to have another program act; those are named one by one. Denials: log stream --predicate 'sender == "Sandbox"'
+(version 1)
+(allow default)
+
+; files: macOS itself to read, and what is named below
+(deny file*)
+(allow file-read-metadata file-test-existence (path-ancestors (param "MACHINE")) (path-ancestors (param "APP")) (path-ancestors (param "TMP")) (path-ancestors (string-append (param "TMP") "/x")))
+(allow file-read* file-test-existence file-map-executable file-ioctl (literal "/") (subpath "/System") (subpath "/usr") (subpath "/bin") (subpath "/sbin") (subpath "/Library") (literal "/dev") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/dtracehelper") (literal "/dev/autofs_nowait") (literal "/dev/tty") (subpath "/dev/fd") (subpath "/private/etc") (subpath "/private/var/db")
+    (literal "/private/var/run/resolv.conf") (literal "/etc") (literal "/tmp") (literal "/var") (subpath (param "APP")))
+(allow file-write-data (literal "/dev/null") (literal "/dev/dtracehelper") (literal "/dev/tty"))
+
+; other programs: none that is outside this wall
+(deny process-exec* lsopen appleevent-send job-creation mach-priv-task-port mach-task-read file-mount)
+(deny signal) (allow signal (target self) (target children))
+(deny process-info*) (allow process-info* (target self) (target children)) (allow process-info-codesignature)
+(deny sysctl-read (sysctl-name-prefix "kern.procargs"))
+; macOS's services, by name: none that keeps passwords, searches files, mounts disks or fetches from the web. One that is missing costs what needs it, not Linux's start.
+; After a macOS update: app-check.sh lists what was refused; add it here if something stopped working and /System/Library/Sandbox/Profiles/application.sb gives it to every app
+(deny mach-lookup)
+(allow mach-lookup (global-name "com.apple.logd" "com.apple.logd.events" "com.apple.diagnosticd" "com.apple.analyticsd" "com.apple.analyticsd.messagetracer" "com.apple.system.logger" "com.apple.system.notification_center" "com.apple.cfprefsd.agent" "com.apple.cfprefsd.daemon" "com.apple.bsd.dirhelper" "com.apple.tccd" "com.apple.tccd.system" "com.apple.trustd" "com.apple.trustd.agent" "com.apple.runningboard" "com.apple.SystemConfiguration.configd" "com.apple.SystemConfiguration.DNSConfiguration" "com.apple.dnssd.service")
+    (global-name-prefix "com.apple.distributed_notifications") (global-name-prefix "com.apple.system.opendirectoryd."))
+; memory that programs share by name: only virglrenderer's own
+(deny ipc-posix-shm*) (allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata (ipc-posix-name "apple.shm.notification_center") (ipc-posix-name-prefix "apple.cfprefs."))
+(deny user-preference*) (allow user-preference-read (preference-domain "kCFPreferencesAnyApplication") (preference-domain-prefix "com.apple."))
+
+(deny network*)
+
+(if (equal? (param "ROLE") "net") (begin
+    (allow process-exec* (literal (param "RENDER")))
+    (allow network*) (deny network* (subpath "/")) (allow network-outbound (literal "/private/var/run/mDNSResponder"))
+    (allow file-read-metadata (literal (param "MACHINE")))
+    (allow file-read* file-write* network-bind network-inbound (literal (string-append (param "MACHINE") "/net.sock")) (literal (string-append (param "MACHINE") "/gv.pid")))
+    (allow file-read* file-write* network-outbound (regex (string-append "^" (regex-quote (param "TMP")) "/krun-net-[0-9]+-[0-9]+\\.sock$")))
+) (begin
+    (allow mach-lookup (global-name "com.apple.windowserver.active" "com.apple.CARenderServer" "com.apple.CoreDisplay.Notification" "com.apple.CoreDisplay.master" "com.apple.windowmanager.server" "com.apple.windowmanager.dragserver" "com.apple.window_proxies" "com.apple.dock.server" "com.apple.dock.fullscreen" "com.apple.touchbarserver.mig" "com.apple.uiintelligencesupport.agent" "com.apple.MenuBarAgent.systemservices" "com.apple.UNCUserNotification" "com.apple.CoreServices.coreservicesd" "com.apple.coreservices.launchservicesd" "com.apple.coreservices.appleevents" "com.apple.lsd.mapdb" "com.apple.iconservices" "com.apple.iconservices.store" "com.apple.fonts" "com.apple.FontObjectsServer" "com.apple.colorsync.useragent" "com.apple.colorsyncd" "com.apple.pasteboard.1" "com.apple.tsm.uiserver" "com.apple.inputmethodkit.getxpcendpoint" "com.apple.inputmethodkit.launchagent" "com.apple.inputmethodkit.launcher" "com.apple.inputmethodkit.setxpcendpoint" "com.apple.iohideventsystem" "com.apple.VoiceOver.running" "com.apple.PowerManagement.control" "com.apple.iokit.powerdxpc") ; the window
+        (global-name "com.apple.cvmsServ" "com.apple.gpumemd.source" "com.apple.gamepolicyd.app") (xpc-service-name "com.apple.MTLCompilerService" "com.apple.coremedia.videodecoder") ; the GPU, the video chip
+        (global-name "com.apple.audio.audiohald" "com.apple.audio.coreaudiod" "com.apple.audio.AudioComponentPrefs" "com.apple.audio.AudioComponentRegistrar" "com.apple.audio.AudioSession" "com.apple.audio.isolated.micactivityd" "com.apple.audioanalyticsd" "com.apple.applecamerad" "com.apple.appleh13camerad" "com.apple.cmio.registerassistantservice" "com.apple.cmio.registerassistantservice.system-extensions" "com.apple.mediaexperience.endpoint.xpc" "com.apple.rtcreportingd")) ; sound, microphone, camera
+    (allow ipc-posix-shm* (ipc-posix-name-prefix "/vkr-") (ipc-posix-name-prefix "/proxy-"))
+    ; the machine: not the files that start.sh or the app write or believe (port, pid, machine.json, logs): a link put there would have them write elsewhere
+    (allow file-read* file-test-existence (subpath (param "MACHINE")))
+    (define (its f) (literal (string-append (param "MACHINE") f)))
+    (allow file-write-data (its "/ctl") (literal (param "DISK")) (literal (param "DISK2")))
+    (allow file-read* (literal (param "DISK")) (literal (param "DISK2")))
+    (allow file-write* (its "/serial.log") (its "/camera.sock") (regex (string-append "^" (regex-quote (param "MACHINE")) "/shot\\.png(\\.sb-[^/]+(/shot\\.png)?)?$")))
+    (allow file-write-create (require-all (its "/ctl") (vnode-type FIFO)))
+    (deny file-write-create file-link (require-all (subpath (param "MACHINE")) (vnode-type SYMLINK)))
+    (allow file* (subpath (param "SHARE")))
+    (deny file-write-create file-write-unlink (literal (param "SHARE"))) ; or a link in its place would be the shared folder next time
+    (if (equal? (param "ID") "win") (allow file-read* file-map-executable (subpath "/opt/homebrew"))) ; no app around win: run.sh
+    ; compiled shaders, macOS's list of apps, the user's own keyboard layouts
+    (allow file-read-metadata file-test-existence (path-ancestors (param "CACHE")))
+    (allow file-read* (subpath (string-append (param "HOME") "/Library/Keyboard Layouts")) (literal (string-append (param "HOME") "/Library/Input Methods")))
+    (allow file-issue-extension (require-all (subpath (param "APP")) (extension-class "com.apple.app-sandbox.read"))) ; the About panel, drawn by another process
+    (allow file* (subpath (param "CACHE")))
+    (deny file-write-create file-write-unlink (literal (param "CACHE")))
+    (allow file-read* (regex (string-append "^" (regex-quote (param "USER0")) "/com\\.apple\\.LaunchServices")))
+    (allow user-preference-read user-preference-write (preference-domain (param "ID"))) (allow file-read-metadata (literal (param "HOME"))) ; without the second, macOS keeps them only until we end
+    (allow process-exec* (literal (param "RENDER")) (literal "/usr/bin/ssh"))
+    (allow file* network-bind network-inbound network-outbound (regex (string-append "^" (regex-quote (param "TMP")) "/krun-net-" (param "PID") "-[0-9]+\\.sock$")))
+    (allow network-bind network-inbound network-outbound (literal (string-append (param "MACHINE") "/camera.sock")))
+    (allow network-outbound (literal (param "NET")) (literal (string-append (param "MACHINE") "/open.sock")) (remote ip (string-append "localhost:" (param "PORT"))))
+))

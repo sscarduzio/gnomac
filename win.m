@@ -17,6 +17,7 @@
 #include <stdatomic.h>
 #include "splash.h"
 #include "capture.h"
+#include "wall.h"
 void krun_gpu_display_changed(void); // ours, in dep/libkrun
 void clip_start(void), woke(void); // clip.m
 void camera_start(const char *path), camera_allow(bool yes); // camera.m
@@ -345,6 +346,7 @@ static void machine(char **av) {
 int main(int ac, char **av) { @autoreleasepool {
     if (ac < 2) execl([NSBundle.mainBundle.resourcePath stringByAppendingString:@"/start.sh"].fileSystemRepresentation, "start.sh", NULL); // double-clicked: comes back here with arguments
     if (ac < 6) { fprintf(stderr, "win DISK SEED NET-SOCKET WIDTH HEIGHT\n"); return 1; }
+    wall(av[1], av[3]); // before anything of Linux's, and for good
     W = atoi(av[4]); H = atoi(av[5]);
     gpu = MTLCreateSystemDefaultDevice(); queue = [gpu newCommandQueue]; shared = [NSMutableDictionary new]; surfaces = [NSMutableDictionary new]; draw = dispatch_queue_create("draw", DISPATCH_QUEUE_SERIAL);
     NSError *err; id<MTLLibrary> l = [gpu newLibraryWithSource:@"#include <metal_stdlib>\nusing namespace metal; struct V { float4 p [[position]]; float2 t; };\n"

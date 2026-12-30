@@ -3,7 +3,11 @@
 // As in Gnomac: the Mac's clipboard is read only when it changed and our window is in front; secrets never leave; contents are never logged.
 #import <AppKit/AppKit.h>
 #import <QuartzCore/QuartzCore.h>
+#include "wall.h"
 #define MAX_CLIP (10u << 20) // as in clip-sink.py
+// ssh.sh's own command: no shell may start behind the wall (wall.sb)
+NSTask *in_linux(NSString *cmd) { NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/usr/bin/ssh"]; NSString *port = [[NSString stringWithContentsOfFile:@"vm/port" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
+    bool known = [NSData dataWithContentsOfFile:@"vm/known_hosts"].length; t.arguments = @[@"-q", @"-F", @"/dev/null", @"-o", @"IdentityAgent=none", @"-i", @"vm/key", @"-p", port ?: @"2244", @"-o", known ? @"StrictHostKeyChecking=yes" : @"StrictHostKeyChecking=no", @"-o", known ? @"UserKnownHostsFile=vm/known_hosts" : @"UserKnownHostsFile=/dev/null", @"-o", @"ConnectTimeout=3", @"t@127.0.0.1", cmd]; return t; }
 static NSPasteboard *board; static bool private_; static NSFileHandle *out; static dispatch_queue_t sending;
 static NSInteger now = -1, done = -1; static NSDate *at; // the pasteboard's change count, the one Linux needs nothing of, when `now` was noticed (nil: before we looked)
 
@@ -22,9 +26,9 @@ static void tick(void) {
 static NSData *take(NSFileHandle *h, NSUInteger n) { NSMutableData *d = [NSMutableData new];
     while (d.length < n) { NSData *x = [h readDataUpToLength:n - d.length error:nil]; if (!x.length) return nil; [d appendData:x]; } return d; }
 static void link_(void) {
-    NSTask *t = [NSTask new]; NSPipe *i = [NSPipe pipe], *o = [NSPipe pipe]; t.executableURL = [NSBundle.mainBundle URLForResource:@"ssh" withExtension:@"sh"]; t.standardInput = i; t.standardOutput = o; t.standardError = NSFileHandle.fileHandleWithNullDevice;
+    NSPipe *i = [NSPipe pipe], *o = [NSPipe pipe];
     // waits in Linux for a desktop: a login every 2 s cost more than all the rest of a machine without one. /proc/net/unix has only live sockets, not a killed desktop's file; read ends the wait when we are gone
-    t.arguments = @[@"until grep -q \"/run/user/$UID/wayland-[0-9]*$\" /proc/net/unix; do read -t 1; [ $? -gt 128 ] || exit; done; exec 3<>/dev/tcp/127.0.0.1/5603 && echo $(cat ~/.config/gnomac/bridge.token) >&3 && { cat <&0 >&3 & cat <&3; kill $!; }"];
+    NSTask *t = in_linux(@"until grep -q \"/run/user/$UID/wayland-[0-9]*$\" /proc/net/unix; do read -t 1; [ $? -gt 128 ] || exit; done; exec 3<>/dev/tcp/127.0.0.1/5603 && echo $(cat ~/.config/gnomac/bridge.token) >&3 && { cat <&0 >&3 & cat <&3; kill $!; }"); t.standardInput = i; t.standardOutput = o; t.standardError = NSFileHandle.fileHandleWithNullDevice;
     if (![t launchAndReturnError:nil]) return;
     NSFileHandle *r = o.fileHandleForReading, *w = i.fileHandleForWriting; NSData *h = take(r, 3);
     while (h && (h = take(r, 5))) {
@@ -45,8 +49,7 @@ static double gap;
 void woke(void) { gap -= 3600; } // tests
 static void clock_(void) {
     double g = NSDate.date.timeIntervalSince1970 - CACurrentMediaTime(), was = gap; gap = g; if (!was || fabs(g - was) < 1) return;
-    NSTask *t = [NSTask new]; t.executableURL = [NSBundle.mainBundle URLForResource:@"ssh" withExtension:@"sh"]; t.standardError = NSFileHandle.fileHandleWithNullDevice; t.standardOutput = NSFileHandle.fileHandleWithNullDevice;
-    t.arguments = @[[NSString stringWithFormat:@"sudo date -s @%.3f", NSDate.date.timeIntervalSince1970 + 0.1]]; if (![t launchAndReturnError:nil]) gap = was;
+    NSTask *t = in_linux([NSString stringWithFormat:@"sudo date -s @%.3f", NSDate.date.timeIntervalSince1970 + 0.1]); t.standardError = NSFileHandle.fileHandleWithNullDevice; t.standardOutput = NSFileHandle.fileHandleWithNullDevice; if (![t launchAndReturnError:nil]) gap = was;
 }
 void clip_start(void) {
     signal(SIGPIPE, SIG_IGN); const char *p = getenv("GNOMAC_PASTEBOARD"); private_ = p && *p; board = private_ ? [NSPasteboard pasteboardWithName:@(p)] : NSPasteboard.generalPasteboard;

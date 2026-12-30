@@ -2,6 +2,7 @@
 // macOS does it: PushSymbolicHotKeyMode, for programs with the Accessibility permission, while they are in front; it ends by itself if we die
 #import <Carbon/Carbon.h>
 #include "capture.h"
+#include "wall.h"
 #include "splash.h"
 #define ASKED @"askedForShortcuts"
 static NSWindow *win; static void (^let_go)(void); static void *token; static bool on, may_ask, back, passing;
@@ -32,7 +33,7 @@ static void ask(void) { NSUserDefaults *d = NSUserDefaults.standardUserDefaults;
     [a addButtonWithTitle:@"Open System Settings"]; [a addButtonWithTitle:@"Not Now"];
     [a beginSheetModalForWindow:win completionHandler:^(NSModalResponse r) { if (r != NSAlertFirstButtonReturn) return;
         AXIsProcessTrustedWithOptions((__bridge CFDictionaryRef)@{(__bridge id)kAXTrustedCheckOptionPrompt: @YES}); // puts us on the list
-        [NSWorkspace.sharedWorkspace openURL:[NSURL URLWithString:@"x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"]]; }]; }
+        please("accessibility"); }]; }
 
 void capture_allow(bool o) { on = o; look(); }
 void capture_ask(bool o) { may_ask = o; }
