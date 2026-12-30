@@ -101,15 +101,17 @@ static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectF
 static id<MTLTexture> on;
 static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; on_surface = surfaces[@(i)]; return 0; }
 static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { if (on_surface) show(on_surface); else put(on); return 0; }
-static NSCursor *arrow; static NSView *view_; // Linux's own pointer picture on the Mac's pointer, so it never lags. None: Linux draws its own into the desktop, and the Mac's is clear
+static NSCursor *arrow; static NSView *view_; static uint32_t picture; // Linux's own pointer picture on the Mac's pointer, so it never lags. None: Linux draws its own into the desktop, and the Mac's is clear
 static NSImage *clear(void) { NSImage *n = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; // with no picture in it macOS shows its arrow
     NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:16 pixelsHigh:16 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
     memset(b.bitmapData, 0, b.bytesPerRow * 16); [n addRepresentation:b]; return n; }
 static void cur(void *u, uint32_t s, uint32_t cw, uint32_t ch, uint32_t x, uint32_t y, KrunBytes px) {
     NSImage *m; if (px.len) { CGDataProviderRef d = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:px.data length:px.len]); CGColorSpaceRef c = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGImageRef i = CGImageCreate(cw, ch, 8, 32, cw * 4, c, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, d, NULL, false, kCGRenderingIntentDefault); m = [[NSImage alloc] initWithCGImage:i size:NSZeroSize]; CGImageRelease(i); CGColorSpaceRelease(c); CGDataProviderRelease(d); }
-    dispatch_async(dispatch_get_main_queue(), ^{ double k = view_.bounds.size.width / W; NSImage *n = m ?: clear(); if (m) n.size = NSMakeSize(cw * k, ch * k);
-        arrow = [[NSCursor alloc] initWithImage:n hotSpot:NSMakePoint(MIN(x, cw) * k, MIN(y, ch) * k)]; [view_.window invalidateCursorRectsForView:view_]; }); }
+    uint32_t sum = 0; for (size_t i = 0; i + 4 <= px.len; i += 4) sum = sum * 31 + *(const uint32_t *)((const char *)px.data + i); // which picture; 0: nothing to see
+    dispatch_async(dispatch_get_main_queue(), ^{ picture = sum; double k = view_.bounds.size.width / W; NSImage *n = m ?: clear(); if (m) n.size = NSMakeSize(cw * k, ch * k);
+        arrow = !m && cw ? NSCursor.arrowCursor : [[NSCursor alloc] initWithImage:n hotSpot:NSMakePoint(MIN(x, cw) * k, MIN(y, ch) * k)]; // a size without pixels: libkrun can't read the picture, and Linux draws none
+        [view_.window invalidateCursorRectsForView:view_]; }); }
 static KrunDisplayContextVtable ctx_v = KRUN_VTABLE(KrunDisplayContextVtable, .display_info = info, .configure_scanout_frame = conf, .disable_scanout = off, .alloc_frame = al, .frame_buffer = fb,
     .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd, .set_cursor = cur);
 static uint32_t one(void *u) { return 1; }
@@ -230,7 +232,7 @@ static double at_[2], owed[2], sent; static int stage; static bool over; enum { 
 
 static bool has(const char *d) { const char *s = getenv("SKIP"); return !(s && strstr(s, d)); }
 static void option_super(bool on) { [(View *)view_ letGo]; option = on; capture_ask(!on); }
-// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "settings", "front PID" (lets that program come to the front), "close", "shot", "camera 1|0", "mic 1|0", "cmd_capture 1|0", "option_super 1|0", "captured" (says on stderr who has the shortcuts) (points from the top left; Mac key codes)
+// tests: a line on vm/ctl becomes an event for the window: "click X Y", "move X Y", "scroll DY [DX PHASE]" (1 began, 2 goes on, 4 ended, 16 + these: running on; none: a mouse's fine wheel), "wheel N", "key CODE [FLAGS]", "chord CODE FLAGS", "hold CODE", "lost", "size W H", "full", "boot", "about", "settings", "front PID" (lets that program come to the front), "close", "shot", "camera 1|0", "mic 1|0", "cmd_capture 1|0", "option_super 1|0", "captured" (says on stderr who has the shortcuts), "pointer" (whose the pointer is, and its picture) (points from the top left; Mac key codes)
 static void control(NSWindow *w) {
     mkfifo("vm/ctl", 0600); FILE *f = fopen("vm/ctl", "r+"); char l[100];
     while (f && fgets(l, sizeof l, f)) {
@@ -246,6 +248,7 @@ static void control(NSWindow *w) {
             if ([cmd isEqual:@"cmd_capture"]) capture_allow(a == 1);
             if ([cmd isEqual:@"option_super"]) option_super(a == 1);
             if ([cmd isEqual:@"captured"]) capture_say();
+            if ([cmd isEqual:@"pointer"]) fprintf(stderr, "pointer: %s\n", splash_up() || arrow == NSCursor.arrowCursor ? "the Mac's" : !picture ? "clear" : [NSString stringWithFormat:@"Linux's %08x", picture].UTF8String);
             if ([cmd isEqual:@"hold"]) { [(View *)w.contentView key:[NSEvent keyEventWithType:NSEventTypeKeyDown location:NSZeroPoint modifierFlags:0 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:a] down:1]; [w.delegate windowDidResignKey:[NSNotification notificationWithName:@"" object:w]]; } // pressed, then another window
             if ([cmd isEqual:@"lost"]) [w.contentView flagsChanged:[NSEvent keyEventWithType:NSEventTypeFlagsChanged location:NSZeroPoint modifierFlags:NSEventModifierFlagCommand | 8 timestamp:0 windowNumber:w.windowNumber context:nil characters:@"" charactersIgnoringModifiers:@"" isARepeat:NO keyCode:55]]; // ⌘ down, and no "up" ever
             if ([cmd isEqual:@"close"]) dispatch_async(dispatch_get_main_queue(), ^{ [w performClose:nil]; });
