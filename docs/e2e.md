@@ -52,6 +52,8 @@ M1 Max, macOS 27.0.1, Fedora 45 and Omarchy on Arch Linux. Each machine was made
   The same day on KDE Plasma, on a machine in daily use that 0.2.1 had set up and 0.2.2 updated (4 s, 14 of 14 steps): signing in to a real Google account
   in Linux Chrome with the phone's passkey worked. Before that, the update was rehearsed on a throwaway 0.2.1 machine: Chrome's cookies, passwords, bookmarks and
   history and T3 Code's settings were the same afterwards, and restoring the snapshot brought the old state back.
+  By hand because of macOS 27 (on 2026-12-30 the Mac heard nothing for 10 minutes): open the machine from Gnomac's window, not from Terminal, and sign in with the
+  phone twice, with Gnomac's window open and with it closed. `log show --last 5m --predicate 'process == "bluetoothd" AND eventMessage CONTAINS "delivered"'` must not say 0.
 - The Mac's swipes: the runs hand the window made-up ones (distance, back and forward). Real fingers by hand, before a release that changes scrolling: the same, and scroll a wide table, let a long page run on.
 - Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 

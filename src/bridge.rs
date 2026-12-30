@@ -81,9 +81,20 @@ impl Passkeys {
     fn link(&mut self, id: u32) -> Option<&mut Link> {
         self.links.iter_mut().find(|l| l.id == id)
     }
+    /// Those whose Chrome looks for a phone.
+    fn searching(&mut self) -> impl Iterator<Item = &mut Link> {
+        self.links.iter_mut().filter(|l| l.linux == State::InUse)
+    }
     /// The Mac listens while Chrome looks for a phone in any of them.
-    fn listen(&self) {
-        unsafe { gnomac_bluetooth_listen(self.links.iter().any(|l| l.linux == State::InUse)) };
+    fn listen(&mut self) {
+        unsafe { gnomac_bluetooth_listen(self.searching().next().is_some()) };
+    }
+    fn pass_on(&mut self, frame: &[u8]) {
+        for l in self.searching() {
+            if let Some(to_linux) = l.ssh.as_mut().and_then(|c| c.stdin.as_mut()) {
+                let _ = to_linux.write_all(frame);
+            }
+        }
     }
     /// A thread of its own connects it, again and again until it is dropped.
     fn add(&mut self, machine: &str) {
@@ -199,12 +210,19 @@ extern "C" fn gnomac_bluetooth_heard(uuid: *const std::ffi::c_char, data: *const
     }
     let (uuid, data) = unsafe { (CStr::from_ptr(uuid).to_string_lossy(), std::slice::from_raw_parts(data, len)) };
     if let Some(frame) = passkey_frame(&uuid, data) {
-        // only where Chrome looks for a phone
-        for l in passkeys().links.iter_mut().filter(|l| l.linux == State::InUse) {
-            if let Some(to_linux) = l.ssh.as_mut().and_then(|c| c.stdin.as_mut()) {
-                let _ = to_linux.write_all(&frame);
-            }
-        }
+        passkeys().pass_on(&frame);
+    }
+}
+
+/// For src/bluetooth.swift: Chrome looks for a phone, and the Mac hears nothing at all, not even with a new start. The phone would wait without a word.
+#[unsafe(no_mangle)]
+extern "C" fn gnomac_bluetooth_silent() {
+    crate::app::log("passkeys: the Mac's Bluetooth hears nothing");
+    for machine in passkeys().searching().map(|l| l.machine.clone()) {
+        std::thread::spawn(move || {
+            let say = "notify-send 'Phone passkeys' \"The Mac's Bluetooth hears nothing. Turn it off and on in the Mac's menu bar, then try again.\"";
+            vm::require().and_then(|vm| vm.ask(&machine, say))
+        });
     }
 }
 
@@ -274,6 +292,24 @@ mod tests {
         assert_eq!(passkey_frame("0000fde2-0000-1000-8000-00805f9b34fb", &ad).unwrap()[21], 20);
         assert!(passkey_frame("FFF9", &ad[1..]).is_none() && passkey_frame("FFF9", &[0; 21]).is_none() && passkey_frame("FFF9", &[]).is_none());
         assert!(passkey_frame("FEAA", &ad).is_none() && passkey_frame("0000FFF9-0000-1000-8000-000000000000", &ad).is_none());
+    }
+
+    #[test]
+    fn every_machine_that_searches_hears_the_phone() {
+        let link = |id: u32| {
+            let ssh = std::process::Command::new("cat").stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
+            Link { machine: id.to_string(), id, ssh: Some(ssh), linux: State::Ready }
+        };
+        let mut p = Passkeys { bluetooth: State::Ready, links: vec![link(1), link(2)], made: 2 };
+        for (frame, one, two) in [(b"a", false, false), (b"b", true, false), (b"c", true, true), (b"d", false, true), (b"e", false, false)] {
+            for (l, on) in p.links.iter_mut().zip([one, two]) {
+                l.linux = if on { State::InUse } else { State::Ready };
+            }
+            p.pass_on(frame);
+            assert_eq!(p.searching().next().is_some(), one || two); // the Mac listens on while one still searches
+        }
+        let heard = p.links.into_iter().map(|l| String::from_utf8(l.ssh.unwrap().wait_with_output().unwrap().stdout).unwrap());
+        assert_eq!(heard.collect::<Vec<_>>(), ["bc", "cd"]);
     }
 
     #[test]
