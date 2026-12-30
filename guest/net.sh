@@ -10,6 +10,7 @@ Operation = Install
 Operation = Upgrade
 Type = Package
 Target = omarchy-settings
+Target = omarchy-settings-dev
 [Action]
 Description = Gnomac: .local names are asked of the Mac
 When = PostTransaction
@@ -21,6 +22,7 @@ mkdir -p /etc/systemd/resolved.conf.d; printf '[Resolve]\nDNS=192.168.127.1\nDom
 printf '[connection-gnomac]\nmatch-device=interface-name:eth0\nethernet.mtu=1500\n' > /etc/NetworkManager/conf.d/gnomac.conf
 cat > /etc/NetworkManager/dispatcher.d/50-gnomac <<'X'
 #!/bin/sh
-[ "$1" = eth0 ] || exit 0; case $2 in up|dhcp4-change|reapply) ip route show dev eth0 | sed 's/ advmss [0-9]*//' | while read -r r; do ip route replace $r dev eth0 advmss 65480; done;; esac
+# connectivity-change names no interface: once online, NetworkManager adds its routes again, without this
+case $2 in up|dhcp4-change|reapply|connectivity-change) ip route show dev eth0 | sed 's/ advmss [0-9]*//' | while read -r r; do ip route replace $r dev eth0 advmss 65480; done;; esac
 X
 chmod 755 /etc/NetworkManager/dispatcher.d/50-gnomac; systemctl restart systemd-resolved; systemctl reload NetworkManager; nmcli -g NAME,DEVICE connection show --active | sed -n 's/:eth0$//p' | while read -r c; do nmcli connection up "$c" >/dev/null; done
