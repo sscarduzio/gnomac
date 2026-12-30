@@ -1,8 +1,8 @@
-From 3e2f78a82682b88f5b6a366ff9900e967b980e71 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Simone Scarduzio <scarduzio@gmail.com>
 Date: Wed, 30 Dec 2026 02:44:22 +0100
-Subject: [PATCH 2/2] macOS virtio-fs: Linux remembers a missing name as long
- as any other
+Subject: [PATCH] macOS virtio-fs: Linux remembers a missing name as long as
+ any other
 
 A lookup that finds nothing was answered with ENOENT, which Linux asks again
 every time: 118,129 of the 422,490 requests of an `npm ci` were for names that
@@ -295,6 +295,3 @@ index 0f287be..2febe84 100644
      #[test]
      fn cache_policy_applies_file_and_directory_options() {
          for (name, policy, file_options, directory_options) in [
--- 
-2.56.0
-
