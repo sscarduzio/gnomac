@@ -1,0 +1,19 @@
+ok   the app runs
+ok   it launches Linux by itself
+ok   Linux and the app, whose window is open, are in the Dock
+ok   Linux answers
+ok   Gnomac Settings in Linux opens this machine's pages
+ok   and so does the button in the title bar
+ok   Restart in Linux: it comes back
+ok   both still in the Dock
+ok   window killed: the app lives and is in the Dock
+ok   it says so
+ok   and knows that Linux is off
+ok   opened again, from a terminal
+ok   both in the Dock
+ok   the app opened again: no second one
+ok   shut down
+ok   the app stays in the Dock
+ok   the button starts the app when it isn't there
+all good
+exit 0

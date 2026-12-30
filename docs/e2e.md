@@ -35,12 +35,14 @@ M1 Max, macOS 27.0.1, Fedora 45 and Omarchy on Arch Linux. Each machine was made
 | Imports and apps | [32 / 0](e2e/gnome-import.txt) | [32 / 0](e2e/kde-import.txt) | [27 / 0](e2e/omarchy-import.txt) |
 | Phone passkeys | [23 / 0](e2e/gnome-passkey.txt) | [23 / 0](e2e/kde-passkey.txt) | [26 / 0](e2e/omarchy-passkey.txt) |
 | Keyboard layouts | [20 / 0](e2e/gnome-keys.txt) | [20 / 0](e2e/kde-keys.txt) | [20 / 0](e2e/omarchy-keys.txt) |
-| Coding agents | not run | [94 / 0](e2e/kde-agents.txt) | has no such page |
+| Coding agents | [94 / 0](e2e/gnome-agents.txt) | [94 / 0](e2e/kde-agents.txt) | has no such page |
+| The app itself, its window and Linux's in the Dock | [17 / 0](e2e/gnome-app.txt) | [17 / 0](e2e/kde-app.txt) | not run |
 
 - Skipped in GNOME: that a copy marked secret in Linux stays there (2 checks). The test has no program for GNOME that can mark one.
 - The counts differ because the desktops do: Omarchy has checks for tiling, themes and its own menu, and no T3 Code settings or optional apps of Gnomac's.
 - A file the Mac makes just after Linux looked for it was there after 0.8 s on all three; the check allows 1.5 s.
-- Not run this time: `e2e-app.sh`, and updating a machine that an older Gnomac made.
+- Since then every run also checks that Linux doesn't get out of the shared folder through links. That was checked by itself on all three desktops, with the engine that has the fix.
+- A GNOME and an Omarchy machine made by an older build of Gnomac (8ca568a, same version number, 15 of 17 and 8 of 10 steps current): both open, Gnomac asks whether to update them, and the update takes 2 to 3 s. The user's files, look, Chrome data, a program installed by hand and the settings stay, and the old snapshot can be restored. By hand; there is no script for it.
 
 ## Not covered
 - The Keychain prompts of the Chrome and GitHub imports: the tests hand Gnomac made-up secrets instead (`GNOMAC_CHROME_SAFE_STORAGE`, `GNOMAC_GH_TOKEN`).
