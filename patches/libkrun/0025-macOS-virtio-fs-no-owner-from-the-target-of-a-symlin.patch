@@ -1,0 +1,105 @@
+From 7670689088ebae581c09b55a1473a7d737a56c1d Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 11:44:44 +0100
+Subject: [PATCH 2/2] macOS virtio-fs: no owner from the target of a symlink
+
+Where owners are kept in extended attributes: if a program on the Mac put a
+symlink in the place of a file between lstat() and getxattr(), the guest was
+shown the owner and mode in the attribute of the file it points to.
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 42 +++++++++----------
+ 1 file changed, 20 insertions(+), 22 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 0e368eb..e3c0d72 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -392,22 +392,9 @@ fn get_xattr_fstat(
+     get_xattr_common(&buf)
+ }
+ 
+-fn get_xattr_lstat(
+-    path: &CString,
+-    st: bindings::stat64,
+-) -> io::Result<(Option<u32>, Option<u32>, Option<u32>)> {
+-    let options = if (st.st_mode & libc::S_IFMT) == libc::S_IFLNK {
+-        libc::XATTR_NOFOLLOW
+-    } else {
+-        0
+-    };
+-    get_xattr_path(path, options)
+-}
+-
+-fn get_xattr_path(
+-    path: &CStr,
+-    options: libc::c_int,
+-) -> io::Result<(Option<u32>, Option<u32>, Option<u32>)> {
++fn get_xattr_path(path: &CStr) -> io::Result<(Option<u32>, Option<u32>, Option<u32>)> {
++    // Always: a symlink may have taken the place of what lstat found.
++    let options = libc::XATTR_NOFOLLOW;
+     if !has_override_xattr(|names, len| unsafe {
+         libc::listxattr(path.as_ptr(), names, len, options)
+     }) {
+@@ -470,7 +457,7 @@ fn set_xattr_stat(
+     } else {
+         let (orig_uid, orig_gid, orig_mode) = match file {
+             InodeHandle::Fd(fd) => get_xattr_fstat(*fd, st)?,
+-            InodeHandle::Path(c_path) => get_xattr_lstat(c_path, st)?,
++            InodeHandle::Path(c_path) => get_xattr_path(c_path)?,
+         };
+ 
+         let (uid, gid) = match owner {
+@@ -675,7 +662,7 @@ fn as_guest(
+ ) -> io::Result<bindings::stat64> {
+     match ownership {
+         Ownership::Xattr => {
+-            let (uid, gid, mode) = get_xattr_lstat(c_path, st)?;
++            let (uid, gid, mode) = get_xattr_path(c_path)?;
+             return stat_xattr_common(&mut st, uid, gid, mode);
+         }
+         Ownership::Requester => {
+@@ -1949,7 +1936,7 @@ impl FileSystem for PassthroughFs {
+                     path.extend_from_slice(entry.name);
+                     path.push(0);
+                     let entry_path = CStr::from_bytes_with_nul(&path).map_err(|_| einval())?;
+-                    let metadata = get_xattr_path(entry_path, libc::XATTR_NOFOLLOW);
++                    let metadata = get_xattr_path(entry_path);
+                     path.truncate(prefix_len);
+                     if let Some(mode) = metadata?.2 {
+                         let type_ = mode_to_dir_type(mode as libc::mode_t);
+@@ -3556,9 +3543,7 @@ mod tests {
+     }
+ 
+     fn override_of(path: &CString) -> (Option<u32>, Option<u32>, Option<u32>) {
+-        let mut st = MaybeUninit::<bindings::stat64>::zeroed();
+-        assert_eq!(unsafe { libc::lstat(path.as_ptr(), st.as_mut_ptr()) }, 0);
+-        get_xattr_lstat(path, unsafe { st.assume_init() }).unwrap()
++        get_xattr_path(path).unwrap()
+     }
+ 
+     #[test]
+@@ -3977,6 +3962,19 @@ mod tests {
+         assert_eq!(before, all.state());
+     }
+ 
++    #[test]
++    fn the_owner_is_never_that_of_a_symlinks_target() {
++        let all = Beside::new("owner");
++        let path = |p: PathBuf| CString::new(p.to_str().unwrap()).unwrap();
++        let (secret, value) = (path(all.out.join("folder/secret")), b"1234:1234:0644");
++        let (key, len) = (XATTR_KEY.as_ptr().cast(), value.len());
++        let set = unsafe { libc::setxattr(secret.as_ptr(), key, value.as_ptr().cast(), len, 0, 0) };
++        assert_eq!(0, set);
++        let owner = |p: &CStr| get_xattr_path(p).unwrap().0;
++        assert_eq!(Some(1234), owner(&secret));
++        assert_eq!(None, owner(&path(all.share.dir.join("to-secret"))));
++    }
++
+     #[test]
+     fn a_symlink_swapped_in_meanwhile_leads_nowhere() {
+         let all = Beside::new("swapped");
+-- 
+2.56.0
+
