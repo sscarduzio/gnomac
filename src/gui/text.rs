@@ -140,8 +140,10 @@ pub fn detail_text(st: &Status, d: Desktop, update: Option<&str>) -> String {
     if !st.unknown() {
         parts.extend(st.error.as_deref().map(|e| format!("not everything could be checked: {}", brief(e))));
     }
-    parts.join(" · ")
+    let line = parts.join(" · ");
+    if st.running() { format!("{line}\n{CLOSING}") } else { line }
 }
+const CLOSING: &str = "Closing its window shuts Linux down. Closing the Mac's lid only pauses it.";
 
 /// (what the big button does, its symbol)
 pub const SET_UP: (&str, &str) = ("Set Up", "arrow.down.circle.fill");
@@ -355,6 +357,8 @@ mod tests {
         assert_eq!(look(&with("stopped", None)), ("Off".into(), "Open"));
         assert!(look(&with("running", rec(false, 1))).0.starts_with("Setup incomplete") && look(&with("running", rec(false, 1))).1 == "Set Up");
         assert_eq!(look(&with("running", rec(true, 3))), ("GNOME is open".into(), "Show"));
+        assert!(detail_text(&with("running", rec(true, 3)), Desktop::Gnome, None).ends_with(CLOSING));
+        assert!(!detail_text(&with("stopped", None), Desktop::Gnome, None).contains(CLOSING));
         assert!(look(&with("running", rec(true, 2))).0.contains("out of date") && look(&with("running", rec(true, 2))).1 == "Show");
         let other = with("running", Some(Recorded { other: Some(Desktop::Kde), ..rec(false, 0).unwrap() }));
         assert!(look(&other).0.contains("is set up for KDE Plasma"));
