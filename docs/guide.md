@@ -14,6 +14,14 @@ Screenshots: GNOME 51 on Fedora 45, macOS 27, taken with Gnomac 0.3; Linux's win
 - [System](#system)
 - [General](#general)
 - [After updating Gnomac](#after-updating-gnomac)
+- [Several machines](#several-machines)
+- [Full screen](#full-screen)
+- [Updates](#updates)
+- [Names and folders](#names-and-folders)
+- [Omarchy](#omarchy)
+- [What the Chrome import does](#what-the-chrome-import-does)
+- [What setup does inside the machine](#what-setup-does-inside-the-machine)
+- [All pages at a glance](#all-pages-at-a-glance)
 
 ## The desktop on the Mac
 
@@ -22,6 +30,8 @@ Screenshots: GNOME 51 on Fedora 45, macOS 27, taken with Gnomac 0.3; Linux's win
 Linux runs in one Mac window, with its whole screen in it. Cmd is Linux's Super key. In a window macOS keeps a few shortcuts for itself, such as Cmd-Tab and Cmd-Space;
 in full screen Linux can have them too: see [Permissions](#permissions).
 Copy and paste in Linux programs are Ctrl+C and Ctrl+V. ⌃⌥⌘F switches macOS full screen on and off.
+
+**When you close the lid, do nothing else:** Linux pauses with the Mac and goes on when you open it. Connections to other computers may have to be made again.
 
 Closing the window shuts Linux down. Programs with unsaved work ask first; Cancel there keeps Linux open.
 Restart in the desktop's own menu brings Linux back in a new window; Shut Down closes it. In KDE Plasma's own menu a Cancel only holds for two minutes: then
@@ -51,7 +61,7 @@ Open or show Linux, and the settings you change most:
 - **Dark Style**, **Resources** (processor cores, memory, size of the disk; applied when Linux starts next). Automatic is all cores but one, and half of the
   Mac's memory, 16 GiB at most. These are limits: Linux takes memory as it needs it and gives unused memory back.
 
-See [Several machines](../README.md#several-machines) for having GNOME and KDE Plasma side by side, and [Omarchy](../README.md#omarchy) for that experiment.
+See [Several machines](#several-machines) for having GNOME and KDE Plasma side by side, and [Omarchy](#omarchy) for that experiment.
 
 ![KDE Plasma in its Mac window](screenshots/kde-desktop.png)
 
@@ -166,7 +176,6 @@ anywhere means Linux didn't answer; Gnomac keeps asking.
 Each machine is a folder on the Mac, `~/Library/Application Support/Gnomac/machines/<machine>/`, with Linux's disk and its settings in it. The disk can grow to 100 GB and takes only what is in it.
 If the Mac loses power or crashes, the last moments of work in Linux can be missing; the order of what was written is kept, so the disk itself should stay intact.
 If only Linux or Gnomac crashes, nothing is lost that Linux had confirmed as saved.
-Machines that Gnomac 0.3 and older made are in OrbStack; this version leaves them alone.
 
 ## General
 
@@ -192,5 +201,92 @@ machine was last set up by another version (the machine records which), it asks 
 **Update System** (menu-bar item, or `gnomac update`) also brings setup up to date after updating Linux packages.
 A machine that was never set up isn't asked about: it shows **Set Up** instead. While `gnomac setup` or `gnomac update` runs in a
 terminal, Gnomac waits for it and doesn't ask.
+
+## Several machines
+**New…** in the list sets up one more Linux, with any desktop; two of the same kind are fine. Each has its own disk, apps and settings, and nothing one does touches another.
+A new one starts with the settings of the machine you used last. In a terminal: `gnomac machines` lists them, `gnomac --machine NAME COMMAND` is about one of them,
+and `gnomac --machine "Work" setup --desktop gnome` sets up a new one. Without `--machine`, commands are about the machine used last.
+
+Several can run at once, each in its own window. The Mac's clipboard goes to the one in front; the camera and the microphone can be used in all of them.
+If they could take more memory than the Mac has to spare, Gnomac asks before it opens another.
+
+## Full screen
+**Control-Option-Command-F** (or **Full Screen** in the menu-bar item, or `gnomac fullscreen`) switches the window
+in and out of macOS full screen, in its own Space. Linux's screen takes the size of the window. Gnomac needs no permission for it.
+
+macOS still shows a few things over a full-screen app. These are your Mac's settings; Gnomac doesn't change them:
+
+- **Menu bar** slides down when the pointer pushes against the top edge. Keep System Settings → Control Center →
+  *Automatically hide and show the menu bar* on **In Full Screen Only** (the default): **Never** keeps it on screen.
+- **Dock** appears when the pointer reaches its edge. Desktop & Dock → Position on screen puts it on another side.
+- **Hot corners** (Desktop & Dock → Hot Corners…) fire in full screen too.
+
+## Updates
+**Update System** in the menu-bar item (or `gnomac update`) shuts Linux down, takes a `pre-update-…` snapshot
+(the last two are kept), starts Linux again, runs `dnf upgrade` and `flatpak update` there, then rechecks setup. The older snapshots go only
+after all of that worked. If it fails, the error names the snapshot to restore. It stays on the same Fedora release.
+
+## Names and folders
+A machine's name can be changed at any time. Its folder keeps its name (`gnomac-kde`, `gnome`, then `gnomac-kde-2`...), and nothing in Linux changes. Its settings are in the
+folder, in `machine.json`.
+
+Links open Gnomac's pages from the Mac: `gnomac://machines`, `gnomac://settings` and `gnomac://settings/system` (any page), `gnomac://fullscreen`, `gnomac://update` (asks first). They are about the machine used last;
+*Gnomac Settings* inside Linux (in the launcher; in Omarchy also in its menu, under Setup) and the gear in the title bar of its window open the settings of that Linux.
+
+## Omarchy
+**New…** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
+of Omarchy's own installer, in a machine of its own. Two things differ from that installer: the disk isn't encrypted (the Mac's is, with FileVault), and there is no lock
+screen (the Mac has one). Cmd is Omarchy's Super key; as Cmd-Space is Spotlight's in a window, Omarchy's menu also opens with Option-Space. Apps come from Omarchy's own menu, and *Update System* runs its own update.
+
+## What the Chrome import does
+
+**Import → Chrome Profile** (or `gnomac chrome-import [PROFILE]`) copies a Mac Chrome profile's cookies
+(sign-ins to most sites), saved passwords, bookmarks and history into Chrome in Linux, so you don't sign in again there.
+**Google accounts are not copied**: Google signs you out everywhere, on the Mac too, when one sign-in is used on two systems. Sign in to
+Google once in Linux; an import leaves that sign-in alone. Signing in to Chrome there also brings synced passwords and bookmarks.
+Quit Chrome in Linux first; Mac Chrome can stay open. The first time, macOS's own dialog opens on Chrome's folder: click Open, and
+Gnomac may read it. Then macOS asks whether Gnomac may use Chrome's key from your Keychain. Gnomac decrypts each secret with it and re-encrypts it with Linux Chrome's built-in key in memory, and
+sends it to Linux over ssh; nothing decrypted is written on the Mac. Inside Linux those secrets
+are then protected only by Linux's file permissions. Replaced files are kept as `*.before-import`. Sites
+that tie a sign-in to the device (banks, for example) still ask you to sign in. Passwords
+and bookmarks saved to a Google Account come along too, into the Linux profile's own; one that is in both places is taken from the profile. Secrets
+Gnomac can't decrypt (Chrome 158+ "v11", in profiles kept outside Chrome's usual folder) are left out, and the result says how many.
+
+Every import ends within a few minutes, with the result or the reason it failed under its row on the Import page.
+
+## What setup does inside the machine
+Everything is in [`guest/steps.sh`](../guest/steps.sh), one `check_`/`apply_` pair per step:
+- The desktop's packages from Fedora, fonts for every language, and Firefox.
+- The drivers for the Mac's GPU, sound and video chip, the Mac's network, and the Mac's camera as a USB webcam.
+- For KDE, a small library that starts each picture at the right moment. If it doesn't fit KWin, KWin starts without it.
+- **The Mac is the security boundary.** Linux belongs to one Mac user, who already has passwordless sudo in
+  it, so nothing inside asks for a Linux password: polkit allows every action for that user (the app store
+  installs packages, settings change the system), and the login keyring has no password (Chrome and other apps never
+  prompt). The desktop never locks or sleeps (lock the Mac instead). SELinux stays on.
+- Flatpak with Flathub, plus the Vulkan driver for Flatpak apps (Flathub's arm64 runtime has none). Apps get their texts in English and
+  the Mac's languages (all languages would be another 820 MB); for others, `flatpak config --user --set languages "en;de"` and `flatpak update`.
+- Fedora's list of where IP addresses are is removed (145 MB; only `ipcalc --geo-info` reads it).
+- New sound outputs at 100% volume.
+- `wl-clipboard` (`wl-copy`/`wl-paste`), so terminal apps reach the clipboard.
+- Gnomac's wallpaper as the default, light and dark, following Dark Style. It is never set over one you chose, and both
+  desktops' own wallpaper settings offer it.
+- The shared folder in the file manager's sidebar. Downloads and Documents are Linux's own.
+
+## All pages at a glance
+
+| Page | Settings |
+|---|---|
+| **Machines** | All Linux machines on this Mac: open one, go into its settings, add, rename, shut down or delete |
+| **General** | Open Gnomac at login (a LaunchAgent written only when you turn it on), open the machine used last when Gnomac opens, check for new versions, macOS's permissions |
+| *In a machine:* Home | Open / show the desktop; **Immersive Mode** (it opens in macOS full screen), **Mac Keyboard Layout** (Linux types what the Mac types, key for key, and follows when another layout is chosen; the right Option key types the symbols, the left one is Alt), **Dark Style**, **Resources** (CPU, memory, size of the disk) |
+| Apps | Tick what you want, untick what you don't, and click once. Google Chrome (Google's arm64 repo), Telegram (Telegram Desktop from Flathub), WhatsApp (WhatsApp Web in a Chrome window of its own: there is no WhatsApp for Linux) and T3 Code (official AppImage, checksum-pinned). Below them the coding agents: Claude Code, Codex, OpenCode, Oh My Pi and Antigravity CLI, each from its maker, some with a desktop app as a separate choice. Everything else from Software or Discover inside Linux, with no password |
+| Import | From this Mac: a Chrome profile, T3 Code settings, SSH keys and hosts, GitHub sign-in |
+| Permissions | The Mac's camera and microphone in Linux (off at first; macOS asks once for each; they are on only while a Linux program uses them), the Mac's shortcuts in full screen (on, once macOS allows it), Option as the Super key (off at first), phone passkeys for Linux Chrome over the Mac's Bluetooth (off at first), sound, no passwords in Linux |
+| Sharing | Clipboard, the shared folder |
+| Network | How to reach Linux's servers from the Mac |
+| System | Name, Shut Down, Resources, snapshots (take/restore), Repair (reruns setup), Delete |
+
+Dark Style and the keyboard layout apply at once; Immersive Mode, the clipboard switch and Resources the next time Linux starts.
+The same from a terminal: `gnomac set immersive|keyboard|dark|large-text|clipboard|launch-on-open|update-check on|off`, and `gnomac help` for the rest.
 
 How it works: [ARCHITECTURE.md](../ARCHITECTURE.md).

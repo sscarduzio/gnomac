@@ -3,10 +3,10 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Gnomac: a Linux desktop on your Mac, in a native window</title>
-<meta name="description" content="A full GNOME or KDE Plasma desktop on your Mac in a native window: GPU-accelerated Wayland, no RDP or VNC, no compression.">
-<meta property="og:title" content="Gnomac: a Linux desktop on your Mac, in a native window">
-<meta property="og:description" content="GPU-accelerated Wayland in a native macOS window. Not a remote desktop.">
+<title>Gnomac: Linux on your Mac, without the remote desktop in between</title>
+<meta name="description" content="A full GNOME or KDE Plasma desktop in one Mac window, drawn by your Mac's GPU. One click to set up, free and open source.">
+<meta property="og:title" content="Linux on your Mac, without the remote desktop in between">
+<meta property="og:description" content="A full GNOME or KDE Plasma desktop in one Mac window, drawn by your Mac's GPU.">
 <meta property="og:image" content="https://sscarduzio.github.io/gnomac/screenshots/gnome-desktop.png">
 <link rel="icon" id="icon" href="logo.svg">
 <style>
@@ -57,14 +57,11 @@ pre{background:#04060f;border:1px solid var(--line);border-radius:10px;padding:1
 .tag{position:absolute;background:#0b1026e6;border:1px solid #ffffff26;border-radius:10px;padding:7px 12px;font-size:.84rem;font-weight:600;box-shadow:0 10px 30px #0008;white-space:nowrap;backdrop-filter:blur(8px)}
 .tag::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:8px;box-shadow:0 0 10px var(--good)}
 .tag.a{left:-18px;top:22%}.tag.b{right:-18px;top:44%}.tag.c{left:6%;bottom:9%}
-.stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:1px;background:var(--line);border:1px solid var(--line);border-radius:16px;overflow:hidden;margin-top:56px}
-.stats div{background:var(--bg);padding:20px 14px;text-align:center}
-.stats b{display:block;font-size:1.9rem;letter-spacing:-.03em;line-height:1.1;background:linear-gradient(180deg,#fff,#9db4ff);-webkit-background-clip:text;background-clip:text;color:transparent}
-.stats span{color:var(--dim);font-size:.86rem}
 /* sections */
 .eyebrow{display:block;color:var(--blue);font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:5.2em 0 .5em}
 h2{font-size:clamp(1.7rem,3.6vw,2.5rem);letter-spacing:-.025em;line-height:1.12;margin:0 0 .6em;text-wrap:balance;max-width:20em}
 section>p{color:#c5cde6;max-width:760px}
+section>p:has(.shot){max-width:none;margin:1.8em 0}
 .shot{width:100%;height:auto;border-radius:14px;border:1px solid #ffffff22;box-shadow:0 40px 100px #000a;display:block}
 .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
 .card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:22px;transition:border-color .2s,transform .2s}
@@ -73,18 +70,15 @@ section>p{color:#c5cde6;max-width:760px}
 .card b{display:block;margin-bottom:4px;font-size:1.05rem}
 .card span{color:var(--dim);font-size:.95rem}
 .tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
-table{border-collapse:collapse;width:100%;min-width:760px;font-size:.94rem}
+table{border-collapse:collapse;width:100%;font-size:1rem}
 th,td{padding:13px 16px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
 tr:last-child td{border-bottom:0}
 th{color:var(--dim);font-weight:600;font-size:.84rem;letter-spacing:.04em;text-transform:uppercase}
-td:first-child{color:var(--fg);font-weight:600;white-space:nowrap}
-td:nth-child(2),td:nth-child(3),td:nth-child(4){color:var(--dim)}
+td{color:var(--dim)}
+td:first-child{color:var(--fg);font-weight:600}
 td:last-child,th:last-child{background:linear-gradient(90deg,#1b2c63,#1a2456);color:var(--fg);font-weight:600;border-left:1px solid #4a61b8}
 th:last-child{color:var(--good)}
-.path{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:1.4em 0 1.8em}
-.path span{background:var(--card2);border:1px solid var(--line);border-radius:99px;padding:7px 15px;font-size:.92rem;font-weight:600}
-.path span:last-child{border-color:var(--good);color:var(--good)}
-.path i{color:var(--blue);font-style:normal}
+.big b{font-size:1.35rem;letter-spacing:-.02em}
 .final{text-align:center;margin-top:90px;padding:56px 24px;border:1px solid var(--line);border-radius:24px;background:radial-gradient(500px 240px at 50% 0,#2b6bea44,transparent),var(--card)}
 .final h2{margin:0 auto .7em}
 footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
@@ -100,108 +94,69 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
     const d = new Date();
     if (d.getMonth() === 11 && d.getDate() >= 20 && d.getDate() <= 27) icon.href = logo.src = "logo-christmas.svg";
   </script>
-  <a href="#why">Why it's different</a><a href="#features">Features</a><a href="#how">How it works</a><a href="#credits">Credits</a>
+  <a href="#why">Why Gnomac</a><a href="#features">Features</a><a href="#how">How it works</a>
   <a class="gh" href="https://github.com/sscarduzio/gnomac">GitHub</a>
 </div></nav>
 <main>
 <header class="hero">
-  <a class="pill" href="https://github.com/sscarduzio/gnomac/releases/latest"><b>New</b> Fedora 45 · GNOME 51 or KDE Plasma 6 · Apple Silicon</a>
-  <h1>Linux on your Mac.<em>Not a remote desktop.</em></h1>
-  <p class="lead">A full Linux desktop, GNOME or KDE Plasma, in a <b>native macOS window</b>, drawn by <b>your Mac's GPU</b> .
-  No compression, no network in between.</p>
+  <h1>Linux on your Mac, <em>without the remote desktop in between.</em></h1>
+  <p class="lead">A full GNOME or KDE Plasma desktop in one Mac window, drawn by <b>your Mac's own GPU</b>. One click sets it up.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
-    <a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Read the guide</a>
+    <a class="btn" href="https://github.com/sscarduzio/gnomac">See it on GitHub</a>
   </div>
   <div class="brew"><span><i>$</i> brew install --cask sscarduzio/tap/gnomac</span><button onclick="navigator.clipboard.writeText('brew install --cask sscarduzio/tap/gnomac');this.textContent='Copied'">Copy</button></div>
-
-  <div class="stage">
-    <img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME Shell running in a native window on macOS" width="1400" height="878">
-    <span class="tag a">Native macOS window</span>
-    <span class="tag b">Rendered on the Mac GPU</span>
-    <span class="tag c">No video in between</span>
-  </div>
-
-  <div class="stats">
-    <div><b>0</b><span>video codecs in the display path</span></div>
-    <div><b>1</b><span>app: nothing else to install</span></div>
-    <div><b>2×</b><span>Retina, no compression</span></div>
-    <div><b>11 s</b><span>from off to KDE Plasma, on an M1 Max</span></div>
-    <div><b>40 MB</b><span>app, with all that runs Linux</span></div>
-  </div>
+  <div class="stage"><img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME in a window on macOS" width="1400" height="878"></div>
 </header>
 
 <section id="why">
-<span class="eyebrow">Why it's different</span>
-<h2>Not a video of a screen</h2>
-<p>Remote desktops (RDP, VNC) compress the picture and send it as video. Gnomac doesn't: Linux draws
-<b>on the Mac's GPU, and the memory it drew into is what the window shows</b>. The picture is never compressed and never crosses a network.
-Some VM apps draw on the Mac's GPU too. What Gnomac adds is GNOME or KDE set up with one click, and tied into your Mac.</p>
-
-<div class="path">
-  <span>GNOME or KDE Plasma</span><i>→</i><span>zink (OpenGL on Vulkan)</span><i>→</i><span>Venus virtio-gpu</span><i>→</i><span>Mac GPU</span><i>→</i><span>native macOS window</span>
+<span class="eyebrow">Why Gnomac</span>
+<h2>What Linux draws is what you see</h2>
+<div class="grid big">
+  <div class="card"><b>No video stream</b><span>A remote desktop films the screen and sends you the film. Here the Mac window shows the very memory Linux drew into.</span></div>
+  <div class="card"><b>Your Mac's GPU</b><span>The desktop and its apps draw on real graphics hardware, sharp on a Retina screen.</span></div>
+  <div class="card"><b>Nothing else to install</b><span>One 40 MB app with everything in it that runs Linux. It fetches Fedora and sets it up for you.</span></div>
 </div>
-
-<div class="tablewrap">
+<div class="tablewrap" style="margin-top:28px">
 <table>
-<tr><th></th><th>Remote desktop (RDP, VNC)</th><th>VM app without GPU</th><th>VM app with GPU (UTM with the option on, Parallels, Underlay)</th><th>Gnomac</th></tr>
-<tr><td>Picture</td><td>Compressed video</td><td>Drawn by the CPU</td><td>Drawn by the Mac's GPU</td><td>Drawn by the Mac's GPU, through Vulkan</td></tr>
-<tr><td>Setup</td><td>A second machine</td><td>Usually an ISO to install</td><td>From one click to an ISO to install</td><td>One click</td></tr>
-<tr><td>Resize, full screen</td><td>Depends on the client</td><td>Guest tools</td><td>Varies</td><td>The desktop follows the Mac window</td></tr>
-<tr><td>Camera, mic, sound</td><td>Re-encoded</td><td>Basic</td><td>Varies</td><td>Yes; camera and microphone only while a Linux program uses them</td></tr>
-<tr><td>Mac integration</td><td>Depends on the client</td><td>Basic</td><td>Varies</td><td>Clipboard, phone passkeys, Chrome import, a shared folder</td></tr>
-<tr><td>Start</td><td>Connect</td><td>Boot a VM</td><td>Boot a VM</td><td>Boots Linux: KDE is there in about 11 seconds (M1 Max)</td></tr>
+<tr><th></th><th>Remote desktop</th><th>Most VM apps</th><th>Gnomac</th></tr>
+<tr><td>Picture</td><td>Sent as video</td><td>Depends on the app</td><td>Straight from the GPU</td></tr>
+<tr><td>Setup</td><td>A second computer</td><td>Often by hand</td><td>One click</td></tr>
+<tr><td>Fits your Mac</td><td>Depends on the app</td><td>Often extra steps</td><td>Built in</td></tr>
 </table>
 </div>
-
 </section>
+
 <section id="features">
 <span class="eyebrow">Features</span>
-<h2>A desktop you can actually live in</h2>
+<h2>Feels at home on your Mac</h2>
 <div class="grid">
-  <div class="card"><u>⚡</u><b>GPU-accelerated</b><span>The desktop and its apps on real hardware acceleration. Text as sharp as any Mac app.</span></div>
-  <div class="card"><u>⛶</u><b>Real macOS full screen</b><span>The desktop in its own Space, at Retina resolution. Cmd is Linux's Super key.</span></div>
-  <div class="card"><u>📁</u><b>One shared folder</b><span>~/Gnomac is on both sides, at the same path. Linux sees no other files of the Mac.</span></div>
-  <div class="card"><u>✨</u><b>One click to set up</b><span>Gnomac downloads Fedora 45 from Fedora, installs the desktop and sets it up.</span></div>
-  <div class="card"><u>🖥️</u><b>KDE Plasma too</b><span>Pick GNOME or KDE Plasma in the app. Each has a machine of its own, so you can keep both and switch.</span></div>
-  <div class="card"><u>🎥</u><b>Camera, mic and sound</b><span>Off until you turn them on, and then the camera and the microphone run only while a Linux program uses them.</span></div>
-  <div class="card"><u>🪶</u><b>Small and native</b><span>A 40 MB app, engine included. Snapshots, updates and resources from one window or the CLI.</span></div>
+  <div class="card"><u>🖥️</u><b>GNOME or KDE Plasma</b><span>Have one, or both side by side. Omarchy is there as an experiment.</span></div>
+  <div class="card"><u>⛶</u><b>Real full screen</b><span>A Space of its own, and Cmd is Linux's Super key.</span></div>
+  <div class="card"><u>📋</u><b>Copy here, paste there</b><span>Text and pictures, both ways.</span></div>
+  <div class="card"><u>📁</u><b>One shared folder</b><span>Linux sees ~/Gnomac and no other file of your Mac.</span></div>
+  <div class="card"><u>🎥</u><b>Sound, camera, microphone</b><span>Camera and microphone are off until you allow them.</span></div>
+  <div class="card"><u>🔑</u><b>Bring your Chrome along</b><span>Bookmarks, passwords and most sign-ins, imported in one go.</span></div>
 </div>
-
 </section>
+
 <section id="how">
 <span class="eyebrow">How it works</span>
-<h2>How it's put together</h2>
-<p>Linux is a virtual machine of its own, on <a href="https://github.com/libkrun/libkrun">libkrun</a>, and everything that runs it is inside the app.
-What Linux draws is run on the Mac's GPU, and one Mac window shows it. The app sets Linux up, keeps it up to date and ties it into the Mac:
-clipboard, sound, camera, a shared folder, and Linux's servers on the Mac's localhost.</p>
-<p><img class="shot" src="architecture.svg" alt="Gnomac architecture: the app sets Linux up over ssh, its engine runs Linux and shows its screen in a Mac window" width="800" height="340" loading="lazy"></p>
-<p><img class="shot" src="screenshots/settings-home.png" alt="Gnomac settings window" loading="lazy"></p>
-<p>Requirements: Apple Silicon, macOS 27 or newer, 10 GB of free disk for the setup.
-Limits are listed in the <a href="https://github.com/sscarduzio/gnomac#known-limits">README</a>;
-the full design is in <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">ARCHITECTURE.md</a>.</p>
+<h2>One app, no hidden parts</h2>
+<p>Linux runs in a virtual machine of its own. What it draws goes to the Mac's GPU, and one Mac window shows the result.</p>
+<p><img class="shot" src="architecture.svg" alt="The app sets Linux up; its engine runs Linux and shows its screen in a Mac window" width="800" height="340" loading="lazy"></p>
+<p>You need a Mac with Apple Silicon, macOS 27 and 10 GB of free disk. More in the
+<a href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">guide</a>, the <a href="https://github.com/sscarduzio/gnomac#known-limits">known limits</a>
+and the <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">design</a>.</p>
+</section>
 
-</section>
-<section id="credits">
-<span class="eyebrow">Credits</span>
-<h2>Built on open source</h2>
-<p>Gnomac is glue. The real work is in these projects:</p>
-<div class="grid">
-  <a class="card" href="https://www.gnome.org" style="text-decoration:none"><b style="color:var(--fg)">GNOME</b><span>One of the two desktops.</span></a>
-  <a class="card" href="https://www.mesa3d.org" style="text-decoration:none"><b style="color:var(--fg)">Mesa</b><span>OpenGL on Vulkan (Zink), and Vulkan from Linux (Venus) to the Mac's Metal (KosmicKrisp).</span></a>
-  <a class="card" href="https://fedoraproject.org" style="text-decoration:none"><b style="color:var(--fg)">Fedora</b><span>The Linux distribution in the machine.</span></a>
-  <a class="card" href="https://pipewire.org" style="text-decoration:none"><b style="color:var(--fg)">PipeWire</b><span>Sound.</span></a>
-  <a class="card" href="https://kde.org/plasma-desktop/" style="text-decoration:none"><b style="color:var(--fg)">KDE Plasma</b><span>The other.</span></a>
-  <a class="card" href="https://github.com/libkrun/libkrun" style="text-decoration:none"><b style="color:var(--fg)">libkrun</b><span>Runs Linux on the Mac.</span></a>
-  <a class="card" href="https://gitlab.freedesktop.org/virgl/virglrenderer" style="text-decoration:none"><b style="color:var(--fg)">virglrenderer</b><span>Takes Linux's drawing to the Mac's GPU.</span></a>
-  <a class="card" href="https://github.com/containers/gvisor-tap-vsock" style="text-decoration:none"><b style="color:var(--fg)">gvproxy</b><span>Linux's network.</span></a>
-  <a class="card" href="https://flathub.org" style="text-decoration:none"><b style="color:var(--fg)">Flatpak and Flathub</b><span>Apps.</span></a>
-  <a class="card" href="https://github.com/madsmtm/objc2" style="text-decoration:none"><b style="color:var(--fg)">objc2</b><span>Rust bindings to AppKit for the Mac app.</span></a>
-</div>
-<p style="margin-top:1.4em">The idea of a small Mac app that sets up and opens a whole Linux desktop in one click comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>, which does it for Omarchy in a QEMU VM. Up to version 0.3 Gnomac ran on <a href="https://orbstack.dev">OrbStack</a>.</p>
-</section>
-<div class="final"><h2>Try GNOME without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac">Star on GitHub</a></div></div>
-<footer>Gnomac is free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or KDE.</footer>
+<div class="final"><h2>Try Linux without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Read the guide</a></div></div>
+<footer>
+<p>Built on <a href="https://github.com/libkrun/libkrun">libkrun</a>, <a href="https://gitlab.freedesktop.org/virgl/virglrenderer">virglrenderer</a>, <a href="https://www.mesa3d.org">Mesa</a>,
+<a href="https://github.com/containers/gvisor-tap-vsock">gvproxy</a>, <a href="https://fedoraproject.org">Fedora</a>, <a href="https://www.gnome.org">GNOME</a>, <a href="https://kde.org/plasma-desktop/">KDE Plasma</a>,
+<a href="https://pipewire.org">PipeWire</a>, <a href="https://flathub.org">Flathub</a> and <a href="https://github.com/madsmtm/objc2">objc2</a>. The one-click idea comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>.</p>
+<p>Free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or KDE.</p>
+</footer>
 </main>
 </body>
 </html>
