@@ -223,7 +223,9 @@ fn engine_end(code: Option<i32>) -> String {
         Some(0) => "Linux shut down".into(),
         Some(11) => "Linux is already running".into(),
         Some(12) => "Linux's disk or its key is missing".into(),
-        Some(13) => "Linux was not started: macOS did not close it off from your files, or it got no network. win.log and gv.log in the machine's folder say why".into(),
+        Some(13) => {
+            "Linux was not started: macOS did not close it off from your files, or it got no network. win.log and gv.log in the machine's folder say why".into()
+        }
         c => format!(
             "Linux ended unexpectedly ({}): win.log in the machine's folder says why",
             c.filter(|c| *c != KILLED).map_or("killed".into(), |c| c.to_string())
@@ -502,14 +504,46 @@ impl Vm {
     /// Run Linux until it is off, and start it again whenever it asks for a restart. How it ended; None: killed.
     pub fn watch(&self, machine: &str, full: bool) -> Result<Option<i32>, String> {
         let dir = self.dir(machine)?;
+        let mut short = 0;
         loop {
-            match self.spawn(&dir, full)?.wait().map_err(|e| e.to_string())?.code() {
-                Some(10) => {}
+            let start = Instant::now();
+            let mut engine = self.spawn(&dir, full)?;
+            let code = engine.wait().map_err(|e| e.to_string())?.code();
+            if code != Some(11) {
+                self.end_leftovers(machine, &dir, engine.id()); // at 11 the lock is another window's
+            }
+            short = if start.elapsed() < Duration::from_secs(10) { short + 1 } else { 0 };
+            match code {
+                Some(10) if short < 5 => {} // nobody restarts a Linux five times within seconds: it goes round in circles
                 code => {
                     crate::app::log(&format!("'{machine}': {}", engine_end(code)));
                     return Ok(code);
                 }
             }
+        }
+    }
+
+    /// The window is gone. What it started holds the lock too and ends with it; if a program in Linux took the engine over, perhaps not.
+    fn end_leftovers(&self, machine: &str, dir: &Path, old: u32) {
+        let ours = || std::fs::read_to_string(dir.join("pid")).is_ok_and(|p| p == old.to_string());
+        for n in 0..30 {
+            if !self.running(machine).unwrap_or(false) {
+                return;
+            }
+            if n > 5 {
+                let held = Command::new("/usr/sbin/lsof")
+                    .args(["-t", "-a", "-c", if cfg!(test) { "sleep" } else { "/^(win|virgl_rend|ssh)/" }])
+                    .arg(dir.join("lock"))
+                    .output();
+                // someone may have started Linux meanwhile: that one's pid is written before it can have the lock
+                if !ours() {
+                    return;
+                }
+                for p in held.iter().flat_map(|o| std::str::from_utf8(&o.stdout).unwrap_or("").lines()).filter_map(|p| p.parse().ok()) {
+                    unsafe { libc::kill(p, libc::SIGKILL) };
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
         }
     }
 
@@ -1191,6 +1225,35 @@ mod tests {
         vm.stop("m").unwrap();
         assert!(!vm.running("m").unwrap());
         vm.stop("m").unwrap(); // nothing to do
+        gone(&vm);
+    }
+
+    #[test]
+    fn nothing_outlives_the_window() {
+        let vm = fake_vm("left", "stopped", "");
+        let dir = vm.root.join("m");
+        let engine = |body: &str| std::fs::write(&vm.engine, format!("#!/bin/bash\ncd \"$1\"; echo >>runs; {body}\n")).unwrap();
+        // one holds this machine's lock, one another file
+        engine("exec 8>>lock; lockf -s -t 0 8 || exit 11; sleep 60 & echo $! >left; exec 8>>other; sleep 60 & echo $! >not; exit 3");
+        assert_eq!(vm.watch("m", false), Ok(Some(3)));
+        let alive = |f: &str| unsafe { libc::kill(std::fs::read_to_string(dir.join(f)).unwrap().trim().parse().unwrap(), 0) } == 0;
+        std::thread::sleep(Duration::from_millis(200));
+        assert!(!alive("left") && alive("not") && !vm.running("m").unwrap());
+        // another start's: left alone
+        engine("exec 8>>lock; lockf -s -t 0 8 || exit 11; sleep 60 & echo $! >next; sleep 0.2; echo 1 >pid; exit 3");
+        assert_eq!(vm.watch("m", false), Ok(Some(3)));
+        assert!(alive("next"));
+        engine("exit 11"); // the lock is held by that one
+        assert_eq!(vm.watch("m", false), Ok(Some(11)));
+        assert!(alive("next") && vm.running("m").unwrap());
+        for f in ["not", "next"] {
+            unsafe { libc::kill(std::fs::read_to_string(dir.join(f)).unwrap().trim().parse().unwrap(), libc::SIGKILL) };
+        }
+        // asks for a restart again and again
+        std::fs::remove_file(dir.join("runs")).unwrap();
+        engine("exit 10");
+        assert_eq!(vm.watch("m", false), Ok(Some(10)));
+        assert_eq!(std::fs::read_to_string(dir.join("runs")).unwrap().len(), 5);
         gone(&vm);
     }
 
