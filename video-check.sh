@@ -7,7 +7,7 @@ import http.server, json, os, re, shutil, subprocess, sys, tempfile, threading
 b, c = sys.argv[1:]; fox = 'firefox' in b; film = '/tmp/video-check.' + {'VP9': 'webm', 'H.264': 'mp4'}[c]; want = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (128, 128, 128), (224, 160, 128)]
 if not os.path.exists(film):  # five boxes to read, over a picture that moves
     boxes = ''.join(',drawbox=x=%d:y=160:w=160:h=160:t=fill:color=0x%02x%02x%02x' % (i * 160, *w) for i, w in enumerate(want))
-    codec = ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1'] if c == 'VP9' else ['-c:v', 'libopenh264', '-profile:v', 'high']
+    codec = ['-c:v', 'libvpx-vp9', '-deadline', 'realtime', '-cpu-used', '8', '-row-mt', '1'] if c == 'VP9' else ['-c:v', 'libx264' if 'libx264' in subprocess.run(['ffmpeg', '-v', 'quiet', '-encoders'], capture_output=True, text=True).stdout else 'libopenh264', '-profile:v', 'high']  # Arch has no libopenh264
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc2=s=1920x1080:r=60', '-t', '6', '-vf', 'format=gbrp' + boxes + ',scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=range=tv:colorspace=bt709:color_primaries=bt709:color_trc=bt709', *codec, '-b:v', '8M', '-g', '120', '-f', film[-4:].strip('.'), film + '.new'], check=True, stderr=subprocess.DEVNULL)
     os.rename(film + '.new', film)
 page = b'''<title>video-check</title><body style="margin:0;background:#000"><video id=v muted style="width:100vw"></video><script>
