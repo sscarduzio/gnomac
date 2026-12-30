@@ -1,0 +1,108 @@
+== 2026-12-30 08:41:02 coding agents: kde on 'k-e2e'
+commit 54a1d08, Gnomac 0.3.2, binary 24967785aa696946, macOS 27.0.1
+== 1. a copy the user put there
+PASS is not installed over
+PASS nor removed
+== 2. no network
+PASS claude can't be installed, and nothing of it stays
+PASS codex can't be installed, and nothing of it stays
+PASS opencode can't be installed, and nothing of it stays
+PASS omp can't be installed, and nothing of it stays
+PASS agy can't be installed, and nothing of it stays
+PASS codexapp can't be installed, and nothing of it stays
+PASS opencodeapp can't be installed, and nothing of it stays
+PASS agyapp can't be installed, and nothing of it stays
+== 3. installed
+PASS all are there
+PASS claude runs in a new login shell
+PASS and with the desktop's own PATH
+PASS codex runs in a new login shell
+PASS and with the desktop's own PATH
+PASS opencode runs in a new login shell
+PASS and with the desktop's own PATH
+PASS omp runs in a new login shell
+PASS and with the desktop's own PATH
+PASS agy runs in a new login shell
+PASS and with the desktop's own PATH
+PASS the user's shell files are as they were
+== 4. in the desktop
+PASS claude runs in the desktop's terminal (2.1.352 (Claude Code))
+PASS codex runs in the desktop's terminal (codex-cli 0.180.0)
+PASS opencode runs in the desktop's terminal (opencode v2.7.0)
+PASS omp runs in the desktop's terminal (omp/19.9.0)
+PASS agy runs in the desktop's terminal (1.6.6)
+PASS ChatGPT starts from its launcher, shows its window and stays
+PASS OpenCode starts from its launcher, shows its window and stays
+PASS Antigravity starts from its launcher, shows its window and stays
+PASS T3 Code finds claude 2.1.352
+PASS T3 Code finds codex 0.180.0
+PASS links still open where they did
+== 5. setup again, and Update System
+PASS setup runs again
+PASS and leaves them
+PASS Update System
+PASS and all are still there
+PASS claude still runs
+PASS codex still runs
+PASS opencode still runs
+PASS omp still runs
+PASS agy still runs
+== 6. removed
+PASS none is left
+PASS claude is gone
+PASS codex is gone
+PASS opencode is gone
+PASS omp is gone
+PASS agy is gone
+PASS settings and sign-ins stay
+PASS no launcher or package stays
+== 7. installed again, then removed inside Linux
+PASS all are back
+PASS claude runs again
+PASS codex runs again
+PASS opencode runs again
+PASS omp runs again
+PASS agy runs again
+PASS with their settings
+PASS Gnomac sees it
+PASS and setup doesn't bring them back
+PASS claude stays away
+PASS codex stays away
+PASS opencode stays away
+PASS omp stays away
+PASS agy stays away
+== 8. the Apps page (its own boxes and buttons, without a window): install and remove with one click, one failing in the middle
+PASS the button says what it does, and is off when that is nothing
+PASS WhatsApp's box ticks Chrome's
+PASS Undo goes back to what is installed
+PASS a cancelled question changes nothing, and keeps the marks
+PASS the others are installed
+PASS and the one to remove is gone
+PASS while it runs: one is at work, others wait
+PASS one line sums it up
+PASS the failed one stays marked, and says why
+PASS a second click tries only that one
+PASS codex runs
+PASS what is marked but not clicked is not installed by a setup
+== 9. several in a terminal
+PASS remove
+PASS install: an exit code, and one line that sums it up
+PASS claude runs
+PASS omp runs
+PASS an unknown name installs nothing
+== 10. an agent's command and its desktop app, each by itself
+PASS the question names each part, and what stays
+PASS only the desktop apps are gone
+PASS codex still runs without its desktop app
+PASS opencode still runs without its desktop app
+PASS agy still runs without its desktop app
+PASS the other way round, with one click
+PASS codex is gone
+PASS opencode is gone
+PASS agy is gone
+PASS ChatGPT starts from its launcher, shows its window and stays
+PASS OpenCode starts from its launcher, shows its window and stays
+PASS Antigravity starts from its launcher, shows its window and stays
+PASS both with one click
+== summary: 94 passed, 0 failed, 0 skipped (log: target/e2e/k-e2e-agents.txt)
+exit 0

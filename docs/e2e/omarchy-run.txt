@@ -1,0 +1,267 @@
+== 2026-12-30 09:18:51 Gnomac e2e: Omarchy on 'o-e2e'
+commit f29cbb8, Gnomac 0.3.2, binary 446e236e7c8379ef, macOS 27.0.1
+== 0. delete old 'o-e2e'
+  -> exit 0 in 1 s
+== 1. setup
+Making Linux's keys
+Omarchy's installer is a small Fedora: it runs only for this and is deleted afterwards
+Downloading the installer (569.1 MiB)
+Downloading the installer: 5%
+Downloading the installer: 10%
+Downloading the installer: 15%
+Downloading the installer: 20%
+Downloading the installer: 25%
+Downloading the installer: 30%
+Downloading the installer: 35%
+Downloading the installer: 40%
+Downloading the installer: 45%
+Downloading the installer: 50%
+Downloading the installer: 55%
+Downloading the installer: 60%
+Downloading the installer: 65%
+Downloading the installer: 70%
+Downloading the installer: 75%
+Downloading the installer: 80%
+Downloading the installer: 85%
+Downloading the installer: 90%
+Downloading the installer: 95%
+Downloading the installer: 100%
+Unpacking the installer
+Installing Omarchy: starting the installer
+Installing Omarchy from its servers (3 GB)
+Installing Omarchy: 5%
+Installing Omarchy: 6%
+Installing Omarchy: 7%
+Installing Omarchy: 8%
+Installing Omarchy: 9%
+Installing Omarchy: 10%
+Installing Omarchy: 11%
+Installing Omarchy: 12%
+Installing Omarchy: 13%
+Installing Omarchy: 14%
+Installing Omarchy: 15%
+Installing Omarchy: 16%
+Installing Omarchy: 17%
+Installing Omarchy: 18%
+Installing Omarchy: 19%
+Installing Omarchy: 20%
+Installing Omarchy: 21%
+Installing Omarchy: 22%
+Installing Omarchy: 23%
+Installing Omarchy: 24%
+Installing Omarchy: 25%
+Installing Omarchy: 26%
+Installing Omarchy: 27%
+Installing Omarchy: 28%
+Installing Omarchy: 29%
+Installing Omarchy: 30%
+Installing Omarchy: 31%
+Installing Omarchy: 32%
+Installing Omarchy: 33%
+Installing Omarchy: 34%
+Installing Omarchy: 35%
+Installing Omarchy: 36%
+Installing Omarchy: 37%
+Installing Omarchy: 38%
+Installing Omarchy: 39%
+Installing Omarchy: 45%
+Installing Omarchy: 85%
+Installing Omarchy: 90%
+Installing Omarchy: 97%
+Starting Linux for the first time
+Self-check: release omarchy 4.6.3, sudo ok, network ok, disk ok
+[ 632s] 1/10 Copying setup files into the machine
+[ 633s] 2/10 Installing drivers: the Mac's GPU, sound
+[ 633s] 3/10 Connecting Linux to the Mac's network: its names, its VPN
+[ 633s] 4/10 Installing the driver for the Mac's video chip
+[ 634s] 5/10 Connecting the Mac's camera
+[ 634s] 6/10 Trusting the Mac user: no Linux password prompts
+[ 635s] 7/10 Omarchy settings: never locks
+[ 635s] 8/10 Audio: volume at 100%, no gaps
+[ 635s] 9/10 Files: the folder shared with the Mac
+[ 635s] 10/10 Installing the Omarchy session
+[ 635s] setup complete
+  -> exit 0 in 635 s
+== 2. setup again
+[   0s] 1/10 Copying setup files into the machine (done)
+[   0s] 2/10 Installing drivers: the Mac's GPU, sound (done)
+[   0s] 3/10 Connecting Linux to the Mac's network: its names, its VPN (done)
+[   0s] 4/10 Installing the driver for the Mac's video chip (done)
+[   0s] 5/10 Connecting the Mac's camera (done)
+[   0s] 6/10 Trusting the Mac user: no Linux password prompts (done)
+[   0s] 7/10 Omarchy settings: never locks (done)
+[   0s] 8/10 Audio: volume at 100%, no gaps (done)
+[   0s] 9/10 Files: the folder shared with the Mac (done)
+[   0s] 10/10 Installing the Omarchy session (done)
+[   0s] setup complete
+PASS second setup: every step already done
+== 3. open, close, open
+  -> exit 0 in 0 s
+PASS window open
+PASS with the desktop
+PASS a picture of it: target/e2e/shots/o-e2e-desktop.png
+  -> exit 0 in 1 s
+PASS window gone, Linux off
+  -> exit 0 in 3 s
+PASS window back
+PASS with the desktop
+== 4. checks inside the machine
+PASS Omarchy, its stable channel: omarchy 4.6.3-1 7.3.8-26-omarchy
+PASS every package is signed: DatabaseOptional DatabaseTrustedOnly PackageRequired PackageTrustedOnly
+PASS Omarchy's own packages are untouched: omarchy-settings /etc/limine-entry-tool.d/omarchy-defaults.conf omarchy-settings /etc/limine-entry-tool.d/omarchy-uki.conf
+PASS the disk as Omarchy lays it out: btrfs, snapshots, its boot entries: /dev/vda2[/@] rw,noatime,compress=zstd:1,discard=async,space_cache=v2,subvolid=256,subvol=
+PASS an enlarged disk is used: 98G
+PASS nobody has a password: root and t are locked
+PASS firewall: on, the Mac may come in: 7 rules
+PASS session: Hyprland runs under desk, with Omarchy's shell: active on wayland-1
+PASS session: no error in Hyprland's settings: 
+PASS screen: drawn by the Mac's GPU, the shell's too:  Renderer: zink Vulkan 1.4(Virtio-GPU Venus (Apple M1 Max) (MESA_KOSMICKRISP))
+PASS screen: the window's size, Retina scale 2: 2880x1800@60 scale 2
+PASS video: the Mac's chip decodes VP9 and H.264: VP9 same H.264 same
+PASS sound: a real sound card, volume 100%: alsa_output.platform-a00b000.virtio_mmio.stereo-fallback, Volume: 1.00
+PASS microphone: off when nobody records, Superwhisper or not: closed
+PASS no lock: it is refused, and there is no screensaver: missing-pam
+PASS trust: polkit allows admin actions: pkcheck yes
+PASS secrets: a keyring that asks for no password: Default_keyring
+PASS software: apps see the network as online: GNetworkMonitorNM 4 (4 = full), NetworkManager active
+PASS network: the Mac's names, and big packets out: default via 192.168.127.1 proto dhcp src 192.168.127.2 metric 100 
+default via 192.168.127.1 proto dhcp src 192.168.127.2 metric 20100 advmss 65480 
+PASS files: the Mac's folder, in the file manager too, can be written: /tmp/e2e/share
+PASS files: every common type has its own app, not the browser: image/jpeg=omaview.desktop image/png=omaview.desktop image/webp=omaview.desktop application/pdf=org.gnome.Papers.desktop video/mp4=omaview.desktop text/plain=omarchy-launch-editor.desktop inode/directory=folio.desktop 
+PASS clipboard: Gnomac's service runs, copy and paste inside Omarchy: round trip
+PASS closing: the engine finds gnomac-quit: /opt/gnomac/omarchy/quit.sh
+PASS menu: Option-Space opens it, as Cmd-Space is the Mac's: ALT + SPACE
+PASS a terminal opens and closes: 0, 1, 0 windows
+PASS apps: a small one, as Omarchy installs and removes it: sl through omarchy-pkg-add, no password
+PASS updates: Omarchy has nothing to migrate: omarchy-migrate
+PASS no service has failed: none
+PASS no program has crashed: none
+e2e-verify-omarchy: 0 check(s) failed
+  -> exit 0 (checks)
+  after 806 ms
+PASS a file the Mac makes just after Linux looked for it is there in a second
+== 5. the window's size
+PASS Omarchy follows the window: 1000 650 points
+PASS Omarchy follows the window: 1203 751 points
+PASS Omarchy follows the window: 700 420 points
+PASS Omarchy follows the window: 1440 900 points
+PASS a picture of it: target/e2e/shots/o-e2e-resized.png
+== 6. keyboard, pointer, scrolling, through the window
+PASS a terminal opens
+PASS typed on the Mac, read in Linux
+PASS a picture of it: target/e2e/shots/o-e2e-less.png
+PASS a picture of it: target/e2e/shots/o-e2e-scrolled.png
+PASS two fingers scroll
+PASS two fingers sideways go back and forward in google-chrome-stable
+PASS 600 points of trackpad in google-chrome-stable: 600 pixels
+PASS Cmd shortcuts let go of their keys: K, K, plain K, Ctrl-T
+PASS Cmd-Return twice: two terminals
+PASS a picture of it: target/e2e/shots/o-e2e-chords.png
+PASS Cmd-W twice: both closed
+== 7. closing with unsaved work
+PASS a program with unsaved text is open
+PASS the window's red button: it asks
+PASS a picture of it: target/e2e/shots/o-e2e-unsaved.png
+PASS Linux waits for the answer
+PASS Cancel
+PASS everything stays as it was, and it is not asked again
+PASS and Linux runs
+PASS nothing unsaved: Linux goes off
+  -> exit 0 in 3 s
+== 8. clipboard, both ways
+PASS clipboard: on, Linux starts
+PASS clipboard: its service runs
+PASS clipboard: Mac -> Linux, Unicode and line breaks
+PASS clipboard: Linux -> Mac, Unicode
+PASS clipboard: Mac -> Linux, 2 MB of text
+PASS clipboard: Linux -> Mac, 2 MB of text
+PASS clipboard: Mac -> Linux, an image (TIFF arrives as PNG, same size)
+PASS clipboard: Linux -> Mac, a PNG
+PASS clipboard: an ordinary copy crosses
+PASS clipboard: a copy marked org.nspasteboard.ConcealedType stays on the Mac
+PASS clipboard: a copy marked org.nspasteboard.TransientType stays on the Mac
+PASS clipboard: and the next ordinary copy crosses again
+PASS clipboard: a copy marked secret in Linux stays in Linux
+PASS clipboard: the same text copied on the Mac again replaces that secret
+PASS clipboard: Linux -> Mac still works
+PASS clipboard: the same text copied in Linux again replaces the Mac's secret
+PASS clipboard: one more copy
+PASS clipboard: no echo: the Mac's clipboard is left alone afterwards
+PASS clipboard: and the bridge is still alive
+PASS clipboard: switched off, nothing crosses
+PASS clipboard: nothing copied shows up in the logs
+== 9. the Mac's camera and microphone in Chrome
+ls: cannot access '/dev/video*': No such file or directory
+PASS off: there is no camera in Linux
+ls: cannot access '/dev/video*': No such file or directory
+PASS off: Linux can't plug it in by itself
+PASS off: Chrome finds no camera and hears silence
+PASS off: the Mac's camera was not asked for
+/dev/video0
+PASS on, while Linux runs: there is a camera
+PASS but it is not filming
+PASS nor is anybody listening
+PASS on: Chrome sees and hears it
+PASS and the Mac's camera is on
+PASS microphone off while Chrome records: silence
+PASS camera off while Chrome films: it is gone
+PASS and the Mac's camera is off
+ls: cannot access '/dev/video*': No such file or directory
+PASS and unplugged from Linux
+PASS microphone on again: Chrome hears it, the camera stays away
+/dev/video0
+PASS what is on is on after a restart
+ls: cannot access '/dev/video*': No such file or directory
+PASS and off again
+== 10. Omarchy's own menu: Restart, Log Out, Shut Down
+PASS Log Out: a new Omarchy
+PASS Log Out: with its shell
+PASS Log Out: the same Linux
+PASS Restart: Linux comes back by itself
+PASS Restart: with the desktop
+PASS Shut Down: machine stopped
+PASS Shut Down: still stopped 10 s later
+== 11. update: a snapshot, then Omarchy's own
+9/10 Files: the folder shared with the Mac (done)
+10/10 Installing the Omarchy session (done)
+Updated.
+  -> exit 0 in 10 s
+PASS the new snapshot and one older one are kept
+  -> exit 0 in 1 s
+  -> exit 0 in 3 s
+PASS the updated desktop opens
+PASS the update brought no lock screen back
+PASS nor greetd
+PASS a picture of it: target/e2e/shots/o-e2e-updated.png
+== 12. what is changed inside Linux stays
+PASS a theme and a font of the user's own
+  -> exit 0 in 2 s
+PASS closed
+  -> exit 0 in 3 s
+PASS they survive closing and opening
+PASS a picture of it: target/e2e/shots/o-e2e-nord.png
+  -> exit 0 in 1 s
+PASS Repair leaves them alone
+== 13. a stopped machine is left alone, and the desktop starts with Linux
+  -> exit 0 in 1 s
+PASS stopped
+  -> exit 0 in 0 s
+PASS status says stopped, no window
+PASS close, set and status didn't start it
+PASS renamed: commands find it by the new name
+  -> exit 0 in 3 s
+PASS the desktop starts by itself
+== 14. what it is not for
+PASS GNOME's setup refuses this machine
+PASS Gnomac's apps are refused
+== last. status
+machine: o-e2e running (archlinux , Omarchy), 6.0 GiB on disk
+name: E2E o-e2e
+camera: off, microphone: off
+setup: 10/10 steps current
+apps: 
+snapshot: pre-update-20200102-000000 (2026-12-30 08:33 UTC)
+snapshot: pre-update-20261230-093359 (2026-12-30 08:33 UTC)
+  -> exit 0 in 1 s
+== summary: 122 passed, 0 failed, 0 skipped (log: target/e2e/o-e2e-run.txt)
+exit 0

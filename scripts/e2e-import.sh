@@ -38,7 +38,7 @@ rm -rf "$MAC"; mkdir -p "$MAC"; python3 scripts/e2e-mac-profile.py "$MAC" || exi
 tar --no-xattrs -c scripts guest -C "$MAC" c k linux-cookie | in_linux "rm -rf $T; mkdir $T; tar -x -C $T"
 omarchy || for a in chrome whatsapp t3code; do "$BIN" install $a >/dev/null || echo "FAIL install $a"; done
 preload stop
-guest "[ ! -e /tmp/t3.real ] || mv /tmp/t3.real $APPIMAGE"   # a run that was stopped left its stand-in
+guest "[ ! -e ~/t3.real ] || mv ~/t3.real $APPIMAGE"   # a run that was stopped left its stand-in (kept in the home folder: /tmp is empty after a restart)
 guest 'pkill -fx "sleep 600"'
 guest 'rm -rf ~/.config/google-chrome ~/.t3 ~/.config/T3* ~/.config/t3* ~/.ssh/{config,id_e2e,id_e2e.pub}* ~/.config/gh; mkdir -p ~/.config/google-chrome; touch ~/.config/google-chrome/First\ Run'  # no first-start questions
 echo "== 1. the apps, before any import"
@@ -76,14 +76,14 @@ is "T3 Code has them after a new start" "$READ" "$(inside t3 | tail -1)"
 says "a second import" "2 stored" 90 t3-import
 is "and has them still" "$READ" "$(inside t3 | tail -1)"
 starts "T3 Code with the import" $T3 t3code; quit t3code
-guest "mv $APPIMAGE /tmp/t3.real; printf '#!/bin/sh\nexit 1\n' > $APPIMAGE; chmod +x $APPIMAGE"
+guest "mv $APPIMAGE ~/t3.real; printf '#!/bin/sh\nexit 1\n' > $APPIMAGE; chmod +x $APPIMAGE"
 says "T3 Code dying at once" "closed right after it started" 20 t3-import
 guest "printf '#!/bin/sh\nexec sleep 600\n' > $APPIMAGE"; says "T3 Code starting but never answering" "did not start within" 125 t3-import
 ok "and nothing of it is left running" guest '! pgrep -fx "sleep 600"'
 guest "rm $APPIMAGE"
 fi
 says "T3 Code not installed" "isn't installed in Linux" 20 t3-import
-omarchy || guest "mv /tmp/t3.real $APPIMAGE"
+omarchy || guest "mv ~/t3.real $APPIMAGE"
 echo "== 4. SSH and GitHub"
 guest 'mkdir -m 700 -p ~/.ssh; echo linux-only > ~/.ssh/config'
 says "SSH" "imported 3 SSH files" 20 ssh-import

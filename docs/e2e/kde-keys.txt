@@ -1,0 +1,44 @@
+== 2026-12-30 09:11:36 Gnomac keyboard layouts: kde on 'k-e2e'
+commit 54a1d08, Gnomac 0.3.2, binary 24967785aa696946, macOS 27.0.1
+PASS without /etc/xkb: the desktop has its own layout
+PASS the first open leaves it alone
+PASS after a restart it is the Mac's
+Ctrl+A works: True
+219 of 219 the same
+PASS British: every key as on the Mac
+PASS British: Ctrl+A
+Ctrl+A works: True
+224 of 224 the same
+PASS German: every key as on the Mac
+PASS German: Ctrl+A
+Ctrl+A works: True
+214 of 214 the same
+PASS French: every key as on the Mac
+PASS French: Ctrl+A
+Ctrl+A works: True
+219 of 219 the same
+PASS US: every key as on the Mac
+PASS US: Ctrl+A
+Ctrl+A works: True
+211 of 211 the same
+PASS PolishPro: every key as on the Mac
+PASS PolishPro: Ctrl+A
+Ctrl+A works: True
+196 of 196 the same
+PASS Russian: every key as on the Mac
+PASS Russian: Ctrl+A
+Ctrl+A works: True
+219 of 219 the same
+PASS Finnish: every key as on the Mac
+PASS Finnish: Ctrl+A
+PASS French is set
+PASS the Mac says its layout changed: Linux follows (Finnish)
+xkbcommon: ERROR: [XKB-769] mac_a:1:1: syntax error, unexpected key
+xkbcommon: ERROR: [XKB-661] Couldn't process include statement for 'mac_a'
+xkbcommon: ERROR: [XKB-769] Abandoning symbols file "(unnamed map)"
+xkbcommon: ERROR: Failed to compile xkb_symbols
+xkbcommon: ERROR: [XKB-822] Failed to compile keymap
+keyboard_match: not applied
+PASS a file that xkb refuses is not taken
+== summary: 20 passed, 0 failed, 0 skipped (log: target/e2e/k-e2e-keys.txt)
+exit 0
