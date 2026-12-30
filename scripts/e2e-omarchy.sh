@@ -37,7 +37,7 @@ for s in "1000 650" "1203 751" "700 420" "1440 900"; do
   # shellcheck disable=SC2086
   set -- $s; tell size "$s"; W="$(($1 * 2 / 8 * 8))x$(($2 * 2)) scale 2"; within 10 sized "$W"; is "Omarchy follows the window: $s points" "$W" "$(size)"
 done; sleep 2; picture resized
-echo "== 6. keyboard, pointer, scrolling, through the window"
+echo "== 6. keyboard, pointer, scrolling, through the window"; pointers
 guest 'seq 1 400 > /tmp/e2e-lines; systemd-run --user -q --collect --unit e2e-foot foot -a e2e-foot bash -c "read -r l; echo \"\$l\" > /tmp/e2e-typed; less /tmp/e2e-lines"'
 ok "a terminal opens" within 10 shown e2e-foot; sleep 1; tell move 720 450
 for k in 4 14 37 37 31 36; do tell key $k; done; sleep 2; is "typed on the Mac, read in Linux" hello "$(guest 'cat /tmp/e2e-typed')"

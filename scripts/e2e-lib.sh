@@ -117,6 +117,13 @@ S
 }
 tell() { [ -p "$DATA/$M/ctl" ] && echo "$*" > "$DATA/$M/ctl"; }  # to the machine's window
 hypr() { guest "hyprctl -i 0 $1"; }
+# The Mac's pointer has Linux's own picture, another one over a terminal's text than over the bar at the top
+pointer() { tell move "$1" "$2"; sleep 0.5; tell move "$1" "$(($2 + 1))"; sleep 1; tell pointer; sleep 0.5; grep -a "^pointer: " "$DATA/$M/win.log" | tail -1; }
+pointers() {
+  local a b; guest 'systemd-run --user -q --collect --unit e2e-pointer $(command -v foot konsole ptyxis | head -1)'; sleep 6
+  a=$(pointer 720 450); b=$(pointer 720 5); guest 'systemctl --user stop e2e-pointer'
+  ok "the Mac's pointer is Linux's: over text (${a#*: }) and over the bar (${b#*: })" eval '[[ $a == *Linux* && $b == *Linux* && $a != "$b" ]]'
+}
 # Cmd-K twice, a plain K and Ctrl-Cmd-T on the Mac, as Linux's keyboard gives them: "125+ 37+ ..." (evdev's code, + down, - up)
 keys() {
   local f cmd=1048576 l; f=$(mktemp)
