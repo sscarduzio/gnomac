@@ -76,6 +76,5 @@ with open(os.path.join(home, 'linux-cookie'), 'wb') as f:
     f.write(b'v10' + aes(hashlib.sha256(b'.google.com').digest() + b'google-in-linux', hashlib.pbkdf2_hmac('sha1', b'peanuts', b'saltysalt', 1, 16)))
 subprocess.run(['openssl', 'req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-keyout', os.path.join(home, 'k'), '-out', os.path.join(home, 'c'), '-days', '2',
                 '-subj', '/CN=e2e-github', '-addext', 'subjectAltName=DNS:api.github.com'], check=True, capture_output=True)
-os.symlink(os.path.expanduser('~/.orbstack'), os.path.join(home, '.orbstack'))
 for t in 'Login Data', 'Login Data For Account':
     c = sqlite3.connect(os.path.join(prof, t)); print(t, c.execute('SELECT signon_realm, username_value, length(password_value) FROM logins').fetchall()); c.close()

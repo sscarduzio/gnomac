@@ -591,7 +591,7 @@ app_image() { # folder in ~/Applications, name, window class, link type, its ico
 has_image() { [ -x ~/Applications/"$1/$1".AppImage ]; }
 drop_image() { rm -rf ~/Applications/"$1" ~/.local/share/applications/gnomac-"$1".desktop; }
 
-# 2.6.7 on OrbStack drew with the GPU in a way that made Mesa's Venus driver abort, and the app with it. On our engine it didn't, in one try, but didn't use the GPU either.
+# 2.6.7 once drew with the GPU in a way that made Mesa's Venus driver abort, and the app with it (seen with Gnomac 0.3). On our engine it didn't, in one try, but didn't use the GPU either.
 # Without a Vulkan driver it draws by itself, on the CPU
 has_opencodeapp() { has_image opencode; }
 check_opencodeapp() { has_opencodeapp && [ -f ~/.local/share/applications/gnomac-opencode.desktop ]; }

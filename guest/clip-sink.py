@@ -100,7 +100,7 @@ class Clipboard:
                 self.conn = None
 
 def listening(run=f'/run/user/{os.getuid()}'):
-    """Does a compositor answer on a socket of its own (wayland-0 is GNOME, or OrbStack's)? Asked every second while Plasma is closed, so
+    """Does a compositor answer on a socket of its own (wayland-0 is GNOME's)? Asked every second while Plasma is closed, so
     without starting a process. The file alone says nothing: a killed KWin leaves it behind."""
     for path in glob.glob(f'{run}/wayland-[{0 if sinkauth.desktop() == "gnome" else 1}-9]*'):
         with socket.socket(socket.AF_UNIX) as s:

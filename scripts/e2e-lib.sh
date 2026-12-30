@@ -45,6 +45,14 @@ camera() { # machine
   "$BIN" set camera on; "$BIN" stop; "$BIN" start; ok "what is on is on after a restart" within 20 guest 'ls /dev/video0'
   "$BIN" set camera off; "$BIN" set mic off; ok "and off again" within 3 guest '! ls /dev/video*'; rm "$f"
 }
+# A file the Mac makes just after Linux looked for it in vain: Linux remembers for up to a second that it isn't there
+seen_soon() {
+  local f=${GNOMAC_SHARE:-$HOME/Gnomac}/.e2e-late a l; rm -f "$f"
+  guest "f=\$(sed -n 's/^file:\/\/\(.*\) Gnomac on the Mac\$/\1/p' ~/.config/gtk-3.0/bookmarks)/.e2e-late; for i in \$(seq 200); do if [ -e \"\$f\" ]; then cat \"\$f\"; exit; fi; [ \$i != 3 ] || echo looked; sleep 0.05; done" </dev/null |
+    { read -r l; [ "$l" = looked ] || exit 1; a=$(ms); echo made > "$f.new"; mv "$f.new" "$f"; read -r l; [ "$l" = made ] && a=$(($(ms) - a)) && echo "  after $a ms" && [ $a -le 1500 ]; }
+  a=$?; rm -f "$f"; return $a
+}
+ms() { perl -MTime::HiRes=time -e 'printf "%d", time * 1000'; }
 skip() { echo "SKIP $2 [$1 checks]"; }
 ok() { local what=$1; shift; if "$@"; then echo "PASS $what"; else echo "FAIL $what"; fi; }
 is() { if [ "$2" = "$3" ]; then echo "PASS $1"; else echo "FAIL $1 (want ${2:0:300}, got ${3:0:300})"; fi; }

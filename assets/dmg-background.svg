@@ -6,7 +6,7 @@
   </defs>
   <rect width="660" height="400" fill="url(#g)"/>
   <text x="330" y="62" text-anchor="middle" fill="#0D1F61" font-family="-apple-system, Helvetica, sans-serif" font-size="22" font-weight="700">Drag Gnomac to Applications</text>
-  <text x="330" y="90" text-anchor="middle" fill="#4A5A8A" font-family="-apple-system, Helvetica, sans-serif" font-size="13">Needs OrbStack 2.3 or newer (free for personal use) · orbstack.dev</text>
+  <text x="330" y="90" text-anchor="middle" fill="#4A5A8A" font-family="-apple-system, Helvetica, sans-serif" font-size="13">Needs an Apple Silicon Mac with macOS 27 or newer</text>
   <path d="M265 205h112" stroke="#2B6BEA" stroke-width="8" stroke-linecap="round"/>
   <path d="M370 185l28 20-28 20z" fill="#2B6BEA"/>
 </svg>
