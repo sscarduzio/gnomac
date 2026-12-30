@@ -11,7 +11,7 @@ mod vm;
 
 use app::Config;
 
-const USAGE: &str = "gnomac: a GNOME (or KDE Plasma, or as an experiment Omarchy) desktop on your Mac.
+const USAGE: &str = "gnomac: a GNOME, KDE Plasma or Omarchy desktop on your Mac.
 
 With no arguments it opens the app (window + menu-bar item). Commands, for scripts and tests:
   version                   Gnomac's version

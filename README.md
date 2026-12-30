@@ -5,13 +5,15 @@
 [![CI](https://github.com/sscarduzio/gnomac/actions/workflows/ci.yml/badge.svg)](https://github.com/sscarduzio/gnomac/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/sscarduzio/gnomac)](https://github.com/sscarduzio/gnomac/releases/latest)
 
-**Linux on your Mac, without the remote desktop in between.** A full GNOME or KDE Plasma desktop in one Mac window, drawn by your Mac's own GPU.
+**Linux on your Mac, without the remote desktop in between.** A full GNOME, KDE Plasma or Omarchy desktop in one Mac window, drawn by your Mac's own GPU.
 
 - **No video stream.** The Mac window shows the very memory Linux drew into. Nothing is compressed or sent over a network.
-- **One click.** Gnomac downloads Fedora 45 from Fedora, sets it up and opens the desktop. Nothing else has to be installed.
+- **One click.** Gnomac downloads Linux from its makers (Fedora 45, or Omarchy), sets it up and opens the desktop. Nothing else has to be installed.
 - **Part of your Mac.** Clipboard, sound, camera, microphone, a shared folder, and Linux's servers on the Mac's `localhost`.
 
-![GNOME on the Mac](docs/screenshots/gnome-desktop.png)
+| GNOME | KDE Plasma | Omarchy |
+|---|---|---|
+| ![GNOME](docs/screenshots/gnome-desktop.png) | ![KDE Plasma](docs/screenshots/kde-desktop.png) | ![Omarchy](docs/screenshots/omarchy-desktop.png) |
 
 | | Remote desktop | Most VM apps | **Gnomac** |
 |---|---|---|---|
@@ -67,7 +69,7 @@ More: [ARCHITECTURE.md](ARCHITECTURE.md), [docs/e2e.md](docs/e2e.md).
 
 ## Credits
 Gnomac is glue around these open-source projects:
-- [GNOME](https://www.gnome.org) and [KDE Plasma](https://kde.org/plasma-desktop/): the desktops themselves
+- [GNOME](https://www.gnome.org), [KDE Plasma](https://kde.org/plasma-desktop/) and [Omarchy](https://omarchy.org): the desktops themselves
 - [libkrun](https://github.com/libkrun/libkrun): runs Linux on the Mac; [gvproxy](https://github.com/containers/gvisor-tap-vsock): its network. Both changed for Gnomac
 - [virglrenderer](https://gitlab.freedesktop.org/virgl/virglrenderer) and [Mesa](https://www.mesa3d.org): from Linux's OpenGL and Vulkan (zink, Venus) to the Mac's Metal (KosmicKrisp)
 - [Fedora](https://fedoraproject.org): the Linux distribution in the machine

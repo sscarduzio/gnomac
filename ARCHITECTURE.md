@@ -108,7 +108,7 @@ machine records its own in `~/.config/gnomac/desktop`; whatever else differs in 
 | Clipboard | `clip-sink.py` too, through our Shell extension (`gnome/clip.py` stands in for wl-copy and wl-paste): mutter lets no program watch the clipboard | `clip-sink.py`, with `wl-copy` and `wl-paste` |
 | Passwords | gnome-keyring, passwordless login keyring | the same; KWallet is off |
 
-**Omarchy** (`guest/omarchy/`) is an experiment. There is no image of it that starts without questions, so Fedora's image starts once as a helper, with a second empty disk,
+**Omarchy** (`guest/omarchy/`): there is no image of it that starts without questions, so Fedora's image starts once as a helper, with a second empty disk,
 and `make.sh` installs Omarchy on that with pacman, in the order of Omarchy's own installer; the helper is then deleted (`src/first.rs`). Omarchy itself is unchanged. Gnomac adds a unit
 that starts its session (`desk.service`), and one file Omarchy reads for such additions (`gnomac.lua`): the size and scale of the Mac's window.
 

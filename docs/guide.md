@@ -61,7 +61,7 @@ Open or show Linux, and the settings you change most:
 - **Dark Style**, **Resources** (processor cores, memory, size of the disk; applied when Linux starts next). Automatic is all cores but one, and half of the
   Mac's memory, 16 GiB at most. These are limits: Linux takes memory as it needs it and gives unused memory back.
 
-See [Several machines](#several-machines) for having GNOME and KDE Plasma side by side, and [Omarchy](#omarchy) for that experiment.
+See [Several machines](#several-machines) for having GNOME and KDE Plasma side by side, and [Omarchy](#omarchy) for what is different there.
 
 ![KDE Plasma in its Mac window](screenshots/kde-desktop.png)
 
@@ -234,7 +234,10 @@ Links open Gnomac's pages from the Mac: `gnomac://machines`, `gnomac://settings`
 *Gnomac Settings* inside Linux (in the launcher; in Omarchy also in its menu, under Setup) and the gear in the title bar of its window open the settings of that Linux.
 
 ## Omarchy
-**New…** also lists [Omarchy](https://omarchy.org), an experiment. Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
+
+![Omarchy in its Mac window](screenshots/omarchy-desktop.png)
+
+**New…** also lists [Omarchy](https://omarchy.org). Gnomac installs it unchanged from Omarchy's own servers (its stable channel, some 3 GB), with the steps
 of Omarchy's own installer, in a machine of its own. Two things differ from that installer: the disk isn't encrypted (the Mac's is, with FileVault), and there is no lock
 screen (the Mac has one). Cmd is Omarchy's Super key; as Cmd-Space is Spotlight's in a window, Omarchy's menu also opens with Option-Space. Apps come from Omarchy's own menu, and *Update System* runs its own update.
 

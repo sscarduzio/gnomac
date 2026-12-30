@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Gnomac: Linux on your Mac, without the remote desktop in between</title>
-<meta name="description" content="A full GNOME or KDE Plasma desktop in one Mac window, drawn by your Mac's GPU. One click to set up, free and open source.">
+<meta name="description" content="A full GNOME, KDE Plasma or Omarchy desktop in one Mac window, drawn by your Mac's GPU. One click to set up, free and open source.">
 <meta property="og:title" content="Linux on your Mac, without the remote desktop in between">
-<meta property="og:description" content="A full GNOME or KDE Plasma desktop in one Mac window, drawn by your Mac's GPU.">
+<meta property="og:description" content="A full GNOME, KDE Plasma or Omarchy desktop in one Mac window, drawn by your Mac's GPU.">
 <meta property="og:image" content="https://sscarduzio.github.io/gnomac/screenshots/gnome-desktop.png">
 <link rel="icon" id="icon" href="logo.svg">
 <style>
@@ -57,6 +57,9 @@ pre{background:#04060f;border:1px solid var(--line);border-radius:10px;padding:1
 .tag{position:absolute;background:#0b1026e6;border:1px solid #ffffff26;border-radius:10px;padding:7px 12px;font-size:.84rem;font-weight:600;box-shadow:0 10px 30px #0008;white-space:nowrap;backdrop-filter:blur(8px)}
 .tag::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:8px;box-shadow:0 0 10px var(--good)}
 .tag.a{left:-18px;top:22%}.tag.b{right:-18px;top:44%}.tag.c{left:6%;bottom:9%}
+.pick{display:flex;justify-content:center;gap:8px;margin-top:34px;flex-wrap:wrap}
+.pick button{font:inherit;font-weight:600;color:var(--dim);background:#ffffff08;border:1px solid var(--line);border-radius:99px;padding:8px 20px;cursor:pointer}
+.pick button[aria-pressed=true]{color:#fff;background:#3f76f0;border-color:#7fa9ff}
 /* sections */
 .eyebrow{display:block;color:var(--blue);font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:5.2em 0 .5em}
 h2{font-size:clamp(1.7rem,3.6vw,2.5rem);letter-spacing:-.025em;line-height:1.12;margin:0 0 .6em;text-wrap:balance;max-width:20em}
@@ -100,13 +103,20 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 <main>
 <header class="hero">
   <h1>Linux on your Mac, <em>without the remote desktop in between.</em></h1>
-  <p class="lead">A full GNOME or KDE Plasma desktop in one Mac window, drawn by <b>your Mac's own GPU</b>. One click sets it up.</p>
+  <p class="lead">A full GNOME, KDE Plasma or Omarchy desktop in one Mac window, drawn by <b>your Mac's own GPU</b>. One click sets it up.</p>
   <div class="cta">
     <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
     <a class="btn" href="https://github.com/sscarduzio/gnomac">See it on GitHub</a>
   </div>
   <div class="brew"><span><i>$</i> brew install --cask sscarduzio/tap/gnomac</span><button onclick="navigator.clipboard.writeText('brew install --cask sscarduzio/tap/gnomac');this.textContent='Copied'">Copy</button></div>
-  <div class="stage"><img class="shot" src="screenshots/gnome-desktop.png" alt="GNOME in a window on macOS" width="1400" height="878"></div>
+  <div class="stage"><img class="shot" id="shot" src="screenshots/gnome-desktop.png" alt="GNOME in a window on macOS" width="1400" height="878"></div>
+  <div class="pick"><button aria-pressed="true" data-d="gnome">GNOME</button><button aria-pressed="false" data-d="kde">KDE Plasma</button><button aria-pressed="false" data-d="omarchy">Omarchy</button></div>
+  <script>
+    document.querySelectorAll(".pick button").forEach((b, _, all) => b.onclick = () => {
+      shot.src = `screenshots/${b.dataset.d}-desktop.png`; shot.alt = b.textContent + " in a window on macOS";
+      all.forEach(o => o.setAttribute("aria-pressed", o === b));
+    });
+  </script>
 </header>
 
 <section id="why">
@@ -115,7 +125,7 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 <div class="grid big">
   <div class="card"><b>No video stream</b><span>A remote desktop films the screen and sends you the film. Here the Mac window shows the very memory Linux drew into.</span></div>
   <div class="card"><b>Your Mac's GPU</b><span>The desktop and its apps draw on real graphics hardware, sharp on a Retina screen.</span></div>
-  <div class="card"><b>Nothing else to install</b><span>One 40 MB app with everything in it that runs Linux. It fetches Fedora and sets it up for you.</span></div>
+  <div class="card"><b>Nothing else to install</b><span>One 40 MB app with everything in it that runs Linux. It fetches Linux and sets it up for you.</span></div>
 </div>
 <div class="tablewrap" style="margin-top:28px">
 <table>
@@ -131,7 +141,7 @@ footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
 <span class="eyebrow">Features</span>
 <h2>Feels at home on your Mac</h2>
 <div class="grid">
-  <div class="card"><u>🖥️</u><b>GNOME or KDE Plasma</b><span>Have one, or both side by side. Omarchy is there as an experiment.</span></div>
+  <div class="card"><u>🖥️</u><b>Pick your desktop</b><span>GNOME, KDE Plasma or Omarchy. Have one, or all of them side by side.</span></div>
   <div class="card"><u>⛶</u><b>Real full screen</b><span>A Space of its own, and Cmd is Linux's Super key.</span></div>
   <div class="card"><u>📋</u><b>Copy here, paste there</b><span>Text and pictures, both ways.</span></div>
   <div class="card"><u>📁</u><b>One shared folder</b><span>Linux sees ~/Gnomac and no other file of your Mac.</span></div>
@@ -153,9 +163,9 @@ and the <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md"
 <div class="final"><h2>Try Linux without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Read the guide</a></div></div>
 <footer>
 <p>Built on <a href="https://github.com/libkrun/libkrun">libkrun</a>, <a href="https://gitlab.freedesktop.org/virgl/virglrenderer">virglrenderer</a>, <a href="https://www.mesa3d.org">Mesa</a>,
-<a href="https://github.com/containers/gvisor-tap-vsock">gvproxy</a>, <a href="https://fedoraproject.org">Fedora</a>, <a href="https://www.gnome.org">GNOME</a>, <a href="https://kde.org/plasma-desktop/">KDE Plasma</a>,
+<a href="https://github.com/containers/gvisor-tap-vsock">gvproxy</a>, <a href="https://fedoraproject.org">Fedora</a>, <a href="https://www.gnome.org">GNOME</a>, <a href="https://kde.org/plasma-desktop/">KDE Plasma</a>, <a href="https://omarchy.org">Omarchy</a>,
 <a href="https://pipewire.org">PipeWire</a>, <a href="https://flathub.org">Flathub</a> and <a href="https://github.com/madsmtm/objc2">objc2</a>. The one-click idea comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>.</p>
-<p>Free software, GPL-2.0-or-later. Not affiliated with the GNOME Project or KDE.</p>
+<p>Free software, GPL-2.0-or-later. Not affiliated with the GNOME Project, KDE or Omarchy.</p>
 </footer>
 </main>
 </body>

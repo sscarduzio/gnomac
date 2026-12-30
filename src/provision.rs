@@ -89,7 +89,7 @@ const APP_SIDE: &[&str] =
     &["steps.sh", "chrome.sh", "pref.sh", "prefs.sh", "kde/prefs.sh", "omarchy/prefs.sh", "omarchy/omarchy.asc", "omarchy/alarm.asc", "omarchy/make.sh"];
 
 /// The Linux desktops Gnomac sets up: a machine has one of them. What differs lives in guest/ (GNOME: the files at the top
-/// level; KDE Plasma: kde/; Omarchy, an experiment: omarchy/) and in the steps marked with the desktop below.
+/// level; KDE Plasma: kde/; Omarchy: omarchy/) and in the steps marked with the desktop below.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Desktop {
     #[default]
@@ -131,10 +131,6 @@ impl Desktop {
             Desktop::Kde => "gnomac-kde",
             Desktop::Omarchy => "gnomac-omarchy",
         }
-    }
-    /// Its name in the app's list of desktops.
-    pub fn listed(self) -> &'static str {
-        if self == Desktop::Omarchy { "Omarchy (experimental)" } else { self.name() }
     }
     pub fn on_fedora(self) -> bool {
         FEDORA.contains(&self)

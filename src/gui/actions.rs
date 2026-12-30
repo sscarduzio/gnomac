@@ -394,7 +394,7 @@ impl Controller {
             .iter()
             .enumerate()
             .map(|(i, d)| {
-                let b = unsafe { NSButton::radioButtonWithTitle_target_action(&ns(d.listed()), Some(target), Some(sel!(desktopPicked:)), mtm) };
+                let b = unsafe { NSButton::radioButtonWithTitle_target_action(&ns(d.name()), Some(target), Some(sel!(desktopPicked:)), mtm) };
                 b.setTag(i as isize);
                 b.setFont(Some(&NSFont::systemFontOfSize(13.0)));
                 b.setState(state(i == first));

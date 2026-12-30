@@ -109,11 +109,8 @@ pub fn status_text(st: &Status, d: Desktop, name: &str) -> String {
         return format!("Can't read the machine: {}", brief(st.error.as_deref().unwrap_or_default()));
     }
     if st.machine.is_none() {
-        let what = if d.on_fedora() {
-            "about 5–10 minutes, 600\u{a0}MB to download first"
-        } else {
-            "about 15 minutes, 4 GB to download; an experiment, its disk isn't encrypted"
-        };
+        let what =
+            if d.on_fedora() { "about 5–10 minutes, 600\u{a0}MB to download first" } else { "about 15 minutes, 4 GB to download; its disk isn't encrypted" };
         return format!("Not set up yet: one click installs {} ({what})", d.name());
     }
     if st.locked {
