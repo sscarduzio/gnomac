@@ -59,11 +59,21 @@ within 60 desktop_up; sleep 5; B=$(boot_id); P=$(guest 'pgrep -xo Hyprland'); om
 new() { local p; p=$(guest 'pgrep -xo Hyprland') && [ "$p" != "$P" ]; }; ok "Log Out: a new Omarchy" within 60 new; ok "Log Out: with its shell" within 60 desktop_up; is "Log Out: the same Linux" "$B" "$(boot_id)"; sleep 8
 oma "omarchy-system reboot"; ok "Restart: Linux comes back by itself" within 90 rebooted_since "$B"; ok "Restart: with the desktop" within 60 desktop_up; sleep 8
 oma "omarchy-system shutdown"; ok "Shut Down: machine stopped" within 60 in_state stopped; sleep 10; ok "Shut Down: still stopped 10 s later" in_state stopped
-echo "== 11. update: a snapshot, then Omarchy's own"; t "$BIN" update | tail -4; t "$BIN" close; t "$BIN" open; ok "the updated desktop opens" within 60 desktop_up
+echo "== 11. update: a snapshot, then Omarchy's own"; for n in 20200101-000000 20200102-000000; do "$BIN" snapshot "pre-update-$n" >/dev/null; done; t "$BIN" update | tail -4
+is "the new snapshot and one older one are kept" "pre-update-20200102-000000 1" "$("$BIN" snapshots | awk '/^pre-update-2020/{o=o $1} /^pre-update-20[3-9]|^pre-update-202[1-9]/{n++} END{print o, n+0}')"
+t "$BIN" close; t "$BIN" open; ok "the updated desktop opens" within 60 desktop_up
 ok "the update brought no lock screen back" guest '[ ! -e /etc/pam.d/omarchy-lock-password ]'; ok "nor greetd" guest '! systemctl is-active -q greetd'; sleep 8; picture updated
-echo "== 12. what it is not for"
+echo "== 12. what is changed inside Linux stays"
+looks() { oma 'echo $(omarchy-theme-current), $(omarchy-font-current)'; }; oma 'omarchy-theme-set Nord; omarchy-font-set "Liberation Mono"' >/dev/null; is "a theme and a font of the user's own" "Nord, Liberation Mono" "$(looks)"
+t "$BIN" close; ok "closed" within 30 closed; t "$BIN" open; within 60 desktop_up; sleep 8; is "they survive closing and opening" "Nord, Liberation Mono" "$(looks)"; picture nord
+t "$BIN" setup | tail -1; is "Repair leaves them alone" "Nord, Liberation Mono" "$(looks)"
+echo "== 13. a stopped machine is left alone, and the desktop starts with Linux"; t "$BIN" stop; ok "stopped" within 30 in_state stopped
+t "$BIN" close; "$BIN" set immersive off; ok "status says stopped, no window" closed; sleep 3; ok "close, set and status didn't start it" in_state stopped
+"$BIN" rename "E2E  $M"; is "renamed: commands find it by the new name" "machine: $M stopped" "$("$BIN" --machine "e2E $M" status | sed -n 's/^\(machine: [^ ]* [a-z]*\).*/\1/p')"
+t "$BIN" start; ok "the desktop starts by itself" within 60 desktop_up
+echo "== 14. what it is not for"
 O=$(GNOMAC_DESKTOP=gnome "$BIN" setup 2>&1); ok "GNOME's setup refuses this machine" grep -q 'not Fedora' <<<"$O"
 O=$("$BIN" install telegram 2>&1); ok "Gnomac's apps are refused" grep -q 'installer of its own' <<<"$O"
 echo "== last. status"; "$BIN" status; t "$BIN" stop
 } 2>&1 | clean | tee $OUT/"$M"-run.txt
-finish "$OUT/$M-run.txt" $((93 + CAMERA_CHECKS))
+finish "$OUT/$M-run.txt" $((106 + CAMERA_CHECKS))

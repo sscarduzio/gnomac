@@ -28,9 +28,13 @@ GL=$(grep -hoE ' Renderer: .*' "$BUS/hypr/$HYPRLAND_INSTANCE_SIGNATURE/hyprland.
 r "screen: drawn by the Mac's GPU, the shell's too" "grep -q Venus <<<\"\$GL\" && grep -q renderD128 <(ls -l /proc/$Q/fd)" "$GL"
 M=$(hyprctl monitors -j | jq -r '.[0] | "\(.width)x\(.height)@\(.refreshRate | round) scale \(.scale)"')
 r "screen: the window's size, Retina scale 2" "[ \"\${M%%@*}\" = \"\$(cat /sys/class/drm/card*-Virtual-1/modes | head -1)\" ] && grep -q 'scale 2$' <<<'$M'" "$M"
-V=$(LIBVA_DRIVERS_PATH=$(sed -n 's/^LIBVA_DRIVERS_PATH=//p' /etc/environment) vainfo --display drm 2>&1)
-if command -v vainfo >/dev/null; then r "video: the Mac's chip is offered for VP9 and H.264" "grep -q VP9Profile0 <<<\"\$V\" && grep -q H264High <<<\"\$V\"" "$(sed -n 's/.*Driver version: //p' <<<"$V")"
-else r "video: the driver for the Mac's chip is there and programs are told of it" "[ -s /usr/local/lib/dri/virtio_gpu_drv_video.so ] && tr '\0' '\n' </proc/$H/environ | grep -q LIBVA_DRIVERS_PATH" "no vainfo in Omarchy"; fi
+# Omarchy has no vainfo: a second of video, decoded by the chip and by ffmpeg itself, must be the same pictures
+chip() { # codec, encoder, file
+  local f=/tmp/e2e-$3; ffmpeg -v error -y -f lavfi -i testsrc=s=640x360:r=30:d=1 -pix_fmt yuv420p -c:v "$2" "$f" || return
+  echo "$1 $([ "$(tr '\0' '\n' <"/proc/$H/environ" | grep ^LIBVA | xargs -I{} env {} ffmpeg -v error -hwaccel vaapi -hwaccel_device /dev/dri/renderD128 -hwaccel_output_format vaapi -i "$f" -vf hwdownload,format=nv12 -f md5 -)" = "$(ffmpeg -v error -i "$f" -vf format=nv12 -f md5 -)" ] && echo same || echo wrong)"; rm "$f"
+}
+V=$({ chip VP9 libvpx-vp9 v.webm; chip H.264 libx264 v.mp4; } 2>&1 </dev/null | xargs)
+r "video: the Mac's chip decodes VP9 and H.264" "[ '$V' = 'VP9 same H.264 same' ]" "$V"
 SINK=$(timeout 5 pactl get-default-sink); VOL=$(timeout 5 wpctl get-volume @DEFAULT_AUDIO_SINK@)
 r "sound: a real sound card, volume 100%" "[[ '$SINK' == alsa_output* && '$VOL' == 'Volume: 1.00' ]]" "$SINK, $VOL"
 r "microphone: off when nobody records, Superwhisper or not" "grep -qx closed /proc/asound/card*/pcm*c/sub0/status" "$(head -1 /proc/asound/card*/pcm*c/sub0/status)"
@@ -43,12 +47,15 @@ r "software: apps see the network as online" "grep -q ' 4$' <<<'$NET'" "$NET (4 
 r "network: the Mac's names, and big packets out" "resolvectl dns | grep -q 192.168.127.1 && ! grep -q '^hosts:.*mdns' /etc/nsswitch.conf && ip route show dev eth0 default | grep -q 'advmss 65480'" "$(ip route show dev eth0 default)"
 S=$(sed -n 's/^file:\/\/\(.*\) Gnomac on the Mac$/\1/p' ~/.config/gtk-3.0/bookmarks)
 r "files: the Mac's folder, in the file manager too, can be written" "mountpoint -q '$S' && touch '$S/.e2e' && rm '$S/.e2e'" "$S"
+MT=$(for m in image/jpeg image/png image/webp application/pdf video/mp4 text/plain inode/directory; do printf '%s=%s ' $m "$(xdg-mime query default $m)"; done)
+r "files: every common type has its own app, not the browser" "! grep -qE '= |chrom|firefox' <<<\"\$MT\"" "$MT"
 r "clipboard: Gnomac's service runs, copy and paste inside Omarchy" "systemctl --user is-active -q mac-clip && wl-copy gnomac-clip >/dev/null 2>&1 && [ \"\$(timeout 5 wl-paste -n)\" = gnomac-clip ]" "round trip"
 r "closing: the engine finds gnomac-quit" "command -v gnomac-quit" "$(readlink /usr/local/bin/gnomac-quit)"
 r "menu: Option-Space opens it, as Cmd-Space is the Mac's" "hyprctl binds -j | jq -e '[.[] | select(.modmask == 8 and (.key | ascii_downcase) == \"space\").description] == [\"Omarchy menu\"]'" "ALT + SPACE"
 N=$(hyprctl clients -j | jq length); setsid foot -a e2e-foot >/dev/null 2>&1 & sleep 3; N2=$(hyprctl clients -j | jq length)
 hyprctl -q dispatch 'hl.dsp.window.close({ window = "class:e2e-foot" })'; sleep 1; N3=$(hyprctl clients -j | jq length)
 r "a terminal opens and closes" "[ '$N2' = $((N + 1)) ] && [ '$N3' = '$N' ]" "$N, $N2, $N3 windows"
+r "apps: a small one, as Omarchy installs and removes it" "omarchy-pkg-add sl && pacman -Q sl && omarchy-pkg-drop sl && ! pacman -Q sl" "sl through omarchy-pkg-add, no password"
 r "updates: Omarchy has nothing to migrate" "[ -z \"\$(omarchy-migrate --pending 2>/dev/null)\" ]" "omarchy-migrate"
 FAILED=$({ systemctl --failed --plain --no-legend; systemctl --user --failed --plain --no-legend; } | awk '{print $1}' | xargs)
 r "no service has failed" "[ -z '$FAILED' ]" "${FAILED:-none}"
