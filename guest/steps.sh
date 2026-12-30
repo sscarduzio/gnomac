@@ -424,9 +424,9 @@ OMA_UNITS="$D/omarchy/mac-clip.service $D/omarchy/gnomac-screen.service $D/units
 OMAMIC=${WPC%/*}/zz-gnomac-mic.conf
 OMAHYPR=~/.local/state/omarchy/toggles/hypr/gnomac.lua  # Omarchy reads what is there late, and never writes over it
 OMAPTR=/usr/lib/libgnomac-pointer.so  # the Mac's pointer in Linux's shapes (pointer.c), else Hyprland draws its own, behind the hand
-OMAWM=/etc/systemd/user/wayland-wm@hyprland.desktop.service.d/20-gnomac.conf
+OMAWM='/etc/systemd/user/wayland-wm@hyprland.desktop.service.d/20-gnomac.conf /etc/systemd/user/omarchy-hyprland.service.d/20-gnomac.conf'  # uwsm's unit, and that of newer Omarchys
 check_omasession() {
-  [ $OMAPTR -nt $D/omarchy/pointer.c ] && same $D/omarchy/hyprland.conf $OMAWM && same_units $OMA_UNITS && systemctl --user is-enabled -q mac-clip gnomac-screen && desk $D/omarchy/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/omarchy/quit.sh ] &&
+  [ $OMAPTR -nt $D/omarchy/pointer.c ] && for f in $OMAWM; do same $D/omarchy/hyprland.conf $f || return 1; done && same_units $OMA_UNITS && systemctl --user is-enabled -q mac-clip gnomac-screen && desk $D/omarchy/desk.service | cmp -s - $DESK && [ "$(readlink $QUIT)" = $D/omarchy/quit.sh ] &&
   same $D/omarchy/gnomac.lua $OMAHYPR && same $D/omarchy/gnomac-mic.conf $OMAMIC
 }
 apply_omasession() {
@@ -434,7 +434,7 @@ apply_omasession() {
   install -D -m 644 $D/omarchy/gnomac.lua $OMAHYPR
   cc -O2 -Wall -fPIC -shared -o /tmp/gnomac-pointer.so $D/omarchy/pointer.c
   sudo -n install -m 755 /tmp/gnomac-pointer.so $OMAPTR; rm /tmp/gnomac-pointer.so
-  sudo -n install -D -m 644 $D/omarchy/hyprland.conf $OMAWM
+  for f in $OMAWM; do sudo -n install -D -m 644 $D/omarchy/hyprland.conf $f; done
   install -D -m 644 $D/omarchy/gnomac-mic.conf $OMAMIC; systemctl --user try-restart wireplumber
   install_units $OMA_UNITS
   systemctl --user enable -q mac-clip gnomac-screen; systemctl --user restart mac-clip; systemctl --user try-restart gnomac-screen
