@@ -2,7 +2,7 @@
 # Is a KDE machine what setup promises? Its desktop must be open. Prints "PASS|FAIL <what>: <evidence>" lines.
 #   scripts/e2e-verify-kde.sh <machine folder>     (runs itself in Linux, over ssh)
 if [ $# = 1 ]; then
-  F=$(cd "$(dirname "$0")" && pwd)/${0##*/}; cd "$1" && exec ssh -q -F /dev/null -i key -p "$(cat port)" -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts t@127.0.0.1 bash -s <"$F"
+  F=$(cd "$(dirname "$0")" && pwd)/${0##*/}; cd "$1" || exit 1; exec ssh -q -F /dev/null -i key -p "$(cat port)" -o IdentityAgent=none -o StrictHostKeyChecking=yes -o UserKnownHostsFile=known_hosts t@127.0.0.1 bash -s <"$F"
 fi
 BUS=/run/user/$(id -u); export XDG_RUNTIME_DIR=$BUS DBUS_SESSION_BUS_ADDRESS=unix:path=$BUS/bus GIO_USE_VFS=local
 FAILS=0
