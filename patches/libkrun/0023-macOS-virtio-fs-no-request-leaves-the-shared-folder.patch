@@ -1,4 +1,4 @@
-From 44fd3b2ccd69136f2bdfa6e184cb04b10d8e47d9 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Simone Scarduzio <scarduzio@gmail.com>
 Date: Wed, 30 Dec 2026 11:25:37 +0100
 Subject: [PATCH] macOS virtio-fs: no request leaves the shared folder
@@ -21,7 +21,7 @@ A changed kernel had more ways:
 - bind(), which makes sockets, follows a symlink, even one to nowhere. The
   socket now gets a random name first and is then moved into place.
 
-Assisted-by: Claude Code: claude-opus-5-6
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
 ---
  .../src/virtio/fs/macos/passthrough.rs        | 556 +++++++++++++++++-
  src/devices/src/virtio/fs/mod.rs              |   2 +
@@ -887,6 +887,3 @@ index bdf272b..9a8c26b 100644
  fn bytes_to_cstr(buf: &[u8]) -> Result<&CStr> {
      // Convert to a `CStr` first so that we can drop the '\0' byte at the end
      // and make sure there are no interior '\0' bytes.
--- 
-2.56.0
-
