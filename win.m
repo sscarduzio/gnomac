@@ -2,6 +2,7 @@
 // Starts a Linux machine with libkrun and shows its whole screen in one Mac window. Linux's pictures are never copied on the way:
 // the memory Linux's GPU work drew into is the texture that is put on the window.
 // win DISK SEED NET-SOCKET WIDTH HEIGHT
+#include <dlfcn.h>
 #import <Carbon/Carbon.h>
 #import <AppKit/AppKit.h>
 #import <Metal/Metal.h>
@@ -114,6 +115,37 @@ static void cur(void *u, uint32_t s, uint32_t cw, uint32_t ch, uint32_t x, uint3
         [view_.window invalidateCursorRectsForView:view_]; }); }
 static KrunDisplayContextVtable ctx_v = KRUN_VTABLE(KrunDisplayContextVtable, .display_info = info, .configure_scanout_frame = conf, .disable_scanout = off, .alloc_frame = al, .frame_buffer = fb,
     .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd, .set_cursor = cur);
+// Linux's icon in the Dock and in ⌘Tab: a sign for its desktop on a dark tile over the machine's name, so that it isn't taken for the app, nor one Linux for another.
+// Our own are the gnome for GNOME and a green O of pixels, after Omarchy's, for Omarchy. KDE's is its logo, a registered trademark of KDE e.V., and stands for nothing but KDE
+static NSBezierPath *path(const char *d) { // of an SVG's: M (and lines from there), C, Z, all absolute
+    NSBezierPath *p = [NSBezierPath bezierPath]; int n; double v[6]; for (char c; (c = *d); d += n) { d++; n = 0;
+        if (c == 'M') for (BOOL on = NO; sscanf(d, "%lf%*[ ,]%lf%n", v, v + 1, &n) == 2; on = YES, d += n, n = 0) { NSPoint q = NSMakePoint(v[0], v[1]); if (on) [p lineToPoint:q]; else [p moveToPoint:q]; }
+        else if (c == 'C') while (sscanf(d, "%lf %lf %lf %lf %lf %lf%n", v, v + 1, v + 2, v + 3, v + 4, v + 5, &n) == 6) { [p curveToPoint:NSMakePoint(v[4], v[5]) controlPoint1:NSMakePoint(v[0], v[1]) controlPoint2:NSMakePoint(v[2], v[3])]; d += n; n = 0; }
+        else if (c == 'Z') [p closePath]; }
+    return p; }
+static void fill(NSBezierPath *p, uint32_t top, uint32_t bottom) { NSColor *(^c)(uint32_t) = ^(uint32_t x) { return [NSColor colorWithSRGBRed:(x >> 16) / 255. green:(x >> 8 & 255) / 255. blue:(x & 255) / 255. alpha:1]; };
+    [[[NSGradient alloc] initWithStartingColor:c(top) endingColor:c(bottom)] drawInBezierPath:p angle:90]; } // y grows downwards here
+static void sign(const char *desktop) { // in the logo's own 1024 units
+    if (!strcmp(desktop, "omarchy")) { static const char o[15][10] = {"..22211..", ".2222111.", "332...111", "333...211", "333...221", "333...222", "433...222", "443...322", "444...332", "444...333", "544...333", "554...433", "555...443", ".5555444.", "..55544.."};
+        const uint32_t c[] = {0xE3F2CC, 0xBFE098, 0x93CB58, 0x5C8440, 0x274A34}; NSGraphicsContext.currentContext.shouldAntialias = NO; for (int y = 0; y < 15; y++) for (int x = 0; x < 9; x++) if (o[y][x] != '.') fill([NSBezierPath bezierPathWithRect:NSMakeRect(512 + (x - 4.5) * 42, 500 + (y - 7.5) * 42, 42.5, 42.5)], c[o[y][x] - '1'], c[o[y][x] - '1']); return; }
+    if (!strcmp(desktop, "kde")) { fill([NSBezierPath bezierPathWithRoundedRect:NSMakeRect(212, 200, 600, 600) xRadius:130 yRadius:130], 0x1D99F3, 0x1D99F3); NSBezierPath *p = path("M117.5,200 116,200.5 100,200 99,198 94.5,176 94,175.5 88,173.5 81,170 59,183 57.5,182 46.5,171 46,170 46.5,169 58.5,151 59.5,149 59.5,148 56.5,142 54,134.5 30,128 29.5,127 29.5,111 31,109.5 52,105.5 55,104 57.5,97 60.5,92 47,70 48,68.5 59,57.5 60,57 63,58.5 82,71.5 87,69 90,68 90.5,79 83,83.5 79,86.5 74,92 69.5,98 67.5,102 64.5,111 63.5,117 63.5,124 64.5,131 65.5,135 67.5,140 70,144 71.5,147 77,153 85,159.5 90,162 96,164.5 100,165.5 107,166.5 112,166 118,165.5 122,164.5 128,162 136,157.5 140,154 144,149.5 147.5,145 149,142 150,142 161,158 164,157.5 164.5,158 171,169 172,171 171.5,172 160,183.5 158,183 138,170 137,169.5 130,173.5 124,175.5 123.5,176 118.5,198ZM165.5,149 162,150 125,95.5 124.5,96 124.5,97 124.5,144 121,145 100,148.5 96,148.5 95.5,148 95.5,32 96,31.5 98,31 120,28.5 124,28.5 124.5,29 124.5,78 125,79 162,29.5 189,35.5 192,37 153.5,87 153.5,88 191.5,140 191,141Z");
+        NSAffineTransform *t = [NSAffineTransform transform]; [t translateXBy:212 yBy:200]; [t scaleBy:600 / 225.]; [p transformUsingAffineTransform:t]; fill(p, 0xFFFFFF, 0xFFFFFF); return; }
+    fill(path("M297 440C290 440 734 440 727 440C741 580 693 678 615.2 720C567.9 744.5 537.8 755 512 790C486.2 755 456.1 744.5 408.8 720C331 678 283 580 297 440Z"), 0xFFFFFF, 0xCBD6EA); // docs/logo.svg's gnome
+    [[NSColor colorWithSRGBRed:1 green:0.70 blue:0.36 alpha:1] set]; [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(454, 442, 116, 100)] fill];
+    fill(path("M304 450C349 325 419 220 534 180C629 148 716 185 742 270C694 242 654 260 659 310C664 355 694 392 720 450Z"), 0x5BE584, 0x1FA344); fill([NSBezierPath bezierPathWithRoundedRect:NSMakeRect(262, 394, 500, 76) xRadius:38 yRadius:38], 0x2CC257, 0x15803A); }
+static NSImage *icon_of(NSString *name, const char *desktop) {
+    return [NSImage imageWithSize:NSMakeSize(512, 512) flipped:NO drawingHandler:^(NSRect r) {
+        NSBezierPath *tile = [NSBezierPath bezierPathWithRoundedRect:NSMakeRect(50, 50, 412, 412) xRadius:93 yRadius:93];
+        [[[NSGradient alloc] initWithStartingColor:[NSColor colorWithSRGBRed:0.23 green:0.25 blue:0.32 alpha:1] endingColor:[NSColor colorWithSRGBRed:0.06 green:0.07 blue:0.10 alpha:1]] drawInBezierPath:tile angle:-90];
+        [NSGraphicsContext saveGraphicsState]; NSAffineTransform *t = [NSAffineTransform transform]; [t translateXBy:256 - 512 * 0.4 yBy:308 + 500 * 0.4]; [t scaleXBy:0.4 yBy:-0.4]; [t concat]; sign(desktop); [NSGraphicsContext restoreGraphicsState];
+        NSMutableParagraphStyle *p = [NSMutableParagraphStyle new]; p.alignment = NSTextAlignmentCenter; p.lineBreakMode = NSLineBreakByTruncatingTail; NSDictionary *a; CGFloat size = 92;
+        do a = @{NSFontAttributeName: [NSFont systemFontOfSize:size weight:NSFontWeightBold], NSForegroundColorAttributeName: NSColor.whiteColor, NSParagraphStyleAttributeName: p}; while ([name sizeWithAttributes:a].width > 372 && (size -= 4) > 52);
+        CGFloat h = [name sizeWithAttributes:a].height; [name drawInRect:NSMakeRect(70, 122 - h / 2, 372, h) withAttributes:a]; return YES; }]; }
+
+// The name under it. macOS has no public call for that; without this one, or should it fail, the app's name stays
+static void call_it(NSString *name) { CFTypeRef (*asn)(void) = dlsym(RTLD_DEFAULT, "_LSGetCurrentApplicationASN"); OSStatus (*set)(int, CFTypeRef, CFStringRef, CFStringRef, void *) = dlsym(RTLD_DEFAULT, "_LSSetApplicationInformationItem");
+    CFStringRef *key = dlsym(RTLD_DEFAULT, "_kLSDisplayNameKey"); CFTypeRef me = asn ? asn() : NULL; if (me && set && key) set(-2, me, *key, (__bridge CFStringRef)name, NULL); }
+
 static uint32_t one(void *u) { return 1; }
 static uint64_t feat(void *u) { return 3; }
 static KrunDisplayContext mk(void *u, KrunError *e) { return krun_vtable_handle_new(KRUN_DISPLAY_CONTEXT_TYPE_TAG, &ctx_v, NULL); }
@@ -317,7 +349,7 @@ int main(int ac, char **av) { @autoreleasepool {
     NSApplication *app = NSApplication.sharedApplication; app.activationPolicy = NSApplicationActivationPolicyRegular;
     CGFloat k = NSScreen.mainScreen.backingScaleFactor; Dpi = (int)(96 * k); Hz = (int)NSScreen.mainScreen.maximumFramesPerSecond ?: 60; NSRect rc = NSMakeRect(0, 0, W / k, H / k);
     NSWindow *w = [[NSWindow alloc] initWithContentRect:rc styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable | NSWindowStyleMaskResizable backing:NSBackingStoreBuffered defer:NO];
-    w.title = getenv("TITLE") ? @(getenv("TITLE")) : [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Gnomac"; w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
+    w.title = getenv("TITLE") ? @(getenv("TITLE")) : [NSBundle.mainBundle objectForInfoDictionaryKey:@"CFBundleName"] ?: @"Gnomac"; if (getenv("TITLE")) { NSString *n = w.title; app.applicationIconImage = icon_of(n, getenv("DESKTOP") ?: ""); dispatch_async(dispatch_get_main_queue(), ^{ call_it(n); }); } w.contentMinSize = NSMakeSize(400, 300); static Sizer *sizer; w.delegate = sizer = [Sizer new]; w.collectionBehavior = NSWindowCollectionBehaviorFullScreenPrimary; [w center];
     View *view = [[View alloc] initWithFrame:rc]; view_ = view; layer = [CAMetalLayer layer]; layer.device = gpu; layer.pixelFormat = MTLPixelFormatBGRA8Unorm; layer.drawableSize = CGSizeMake(W, H); layer.opaque = YES;
     view.layer = layer; view.wantsLayer = YES;
     direct = [CALayer layer]; direct.hidden = YES; direct.opaque = YES; direct.contentsGravity = kCAGravityResize; direct.frame = layer.bounds; direct.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable; [layer addSublayer:direct]; w.contentView = view; [w makeFirstResponder:view]; [w makeKeyAndOrderFront:nil]; splash_menu(); splash_button(w); splash_show("Getting ready"); if (getenv("FULL")) { [app activateIgnoringOtherApps:YES]; [w toggleFullScreen:nil]; }
