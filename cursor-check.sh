@@ -18,5 +18,5 @@ int main(void) { @autoreleasepool { [NSApplication sharedApplication]; view_ = [
     int ok = boot == -2 && !up && on > 0 && !off_ && on2 > 0 && bad == -2 && bye == -2;
     printf("%s: starting %d, desktop %d, a picture %d, hidden %d, a picture %d, unreadable %d, closing %d (visible pixels; -2 the Mac's own, -1 no picture in it)\n", ok ? "ok" : "WRONG", boot, up, on, off_, on2, bad, bye); return !ok; } }
 M
-clang -fobjc-arc -Wno-everything -I. -I$D/include -o "$T/c" "$T/c.m" clip.m camera.m splash.m capture.m -L$D/target/release -lkrun -Wl,-headerpad_max_install_names -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo &&
+clang -fobjc-arc -Wno-everything -I. -I$D/include -o "$T/c" "$T/c.m" clip.m camera.m splash.m capture.m wall.c -L$D/target/release -lkrun -Wl,-headerpad_max_install_names -framework AppKit -framework Carbon -framework Metal -framework QuartzCore -framework IOSurface -framework AVFoundation -framework CoreMedia -framework CoreVideo &&
     install_name_tool -change libkrun.2.dylib "$PWD/$D/target/release/libkrun.dylib" "$T/c" && codesign -f -s - "$T/c" 2>/dev/null && "$T/c"
