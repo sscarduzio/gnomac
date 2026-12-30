@@ -1,0 +1,64 @@
+From 50bee25dc38856b11c865b72d52acff703251da7 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 02:44:05 +0100
+Subject: [PATCH 1/2] macOS virtio-fs: no FLUSH request at every close
+
+Closing a copy of the descriptor does nothing on macOS, and it cost a round
+trip per closed file: 56,834 of the 422,490 requests of an `npm ci`. The
+default answer, ENOSYS, makes Linux stop sending them; its close still writes
+the data back and reports write errors first.
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 35 ++-----------------
+ 1 file changed, 3 insertions(+), 32 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 28f1c41..0f287be 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -2551,38 +2551,9 @@ impl FileSystem for PassthroughFs {
+         Ok(buf)
+     }
+ 
+-    fn flush(
+-        &self,
+-        _ctx: Context,
+-        inode: Inode,
+-        handle: Handle,
+-        _lock_owner: u64,
+-    ) -> io::Result<()> {
+-        let data = self
+-            .handles
+-            .read()
+-            .unwrap()
+-            .get(&handle)
+-            .filter(|hd| hd.inode == inode)
+-            .cloned()
+-            .ok_or_else(ebadf)?;
+-
+-        // Since this method is called whenever an fd is closed in the client, we can emulate that
+-        // behavior by doing the same thing (dup-ing the fd and then immediately closing it). Safe
+-        // because this doesn't modify any memory and we check the return values.
+-        unsafe {
+-            let newfd = libc::dup(data.file.write().unwrap().as_raw_fd());
+-            if newfd < 0 {
+-                return Err(linux_error(io::Error::last_os_error()));
+-            }
+-
+-            if libc::close(newfd) < 0 {
+-                Err(linux_error(io::Error::last_os_error()))
+-            } else {
+-                Ok(())
+-            }
+-        }
+-    }
++    // No `flush`: the default, ENOSYS, makes Linux stop asking at every close. Closing a copy of the
++    // descriptor, as the Linux side does, never reaches the file system on macOS, and Linux has
++    // written the data back and reported its errors before it would ask.
+ 
+     fn fsync(
+         &self,
+-- 
+2.56.0
+
