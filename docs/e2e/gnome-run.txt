@@ -1,0 +1,259 @@
+== 2026-12-30 09:51:24 Gnomac e2e: gnome on 'g-e2e'
+commit f29cbb8 + uncommitted changes, Gnomac 0.3.2, binary 24967785aa696946, macOS 27.0.1
+== 0. delete old 'g-e2e'
+  -> exit 0 in 1 s
+== 1. setup from zero
+Making Linux's keys
+Downloading Fedora 45 (569.1 MiB)
+Downloading Fedora 45: 5%
+Downloading Fedora 45: 10%
+Downloading Fedora 45: 15%
+Downloading Fedora 45: 20%
+Downloading Fedora 45: 25%
+Downloading Fedora 45: 30%
+Downloading Fedora 45: 35%
+Downloading Fedora 45: 40%
+Downloading Fedora 45: 45%
+Downloading Fedora 45: 50%
+Downloading Fedora 45: 55%
+Downloading Fedora 45: 60%
+Downloading Fedora 45: 65%
+Downloading Fedora 45: 70%
+Downloading Fedora 45: 75%
+Downloading Fedora 45: 80%
+Downloading Fedora 45: 85%
+Downloading Fedora 45: 90%
+Downloading Fedora 45: 95%
+Downloading Fedora 45: 100%
+Unpacking Linux's disk
+Starting Linux for the first time
+Self-check: release fedora 45, sudo ok, network ok, disk ok
+[ 178s] 1/17 Installing GNOME desktop packages
+[ 321s] 2/17 Copying setup files into the machine
+[ 321s] 3/17 Installing fonts for every language
+[ 341s] 4/17 Installing drivers: the Mac's GPU, sound
+[ 377s] 5/17 Connecting Linux to the Mac's network: its names, its VPN
+[ 377s] 6/17 Installing Firefox, with the Mac's video chip
+[ 427s] 7/17 Connecting the Mac's camera
+[ 436s] 8/17 Trusting the Mac user: no Linux password prompts
+[ 436s] 9/17 Removing what nobody uses from Fedora's image
+[ 436s] 10/17 Setting up Flathub: GPU drivers, your Mac's languages
+[ 437s] 11/17 GNOME settings: extension, never locks or sleeps
+[ 438s] 12/17 Gnomac's wallpaper, unless you chose one
+[ 438s] 13/17 Audio: volume at 100%, no gaps
+[ 438s] 14/17 Files: the folder shared with the Mac
+[ 438s] 15/17 Installing Google Chrome
+[ 469s] 16/17 Installing T3 Code
+[ 501s] 17/17 Installing the GNOME session
+Google Chrome: installed
+T3 Code: installed
+2 installed.
+[ 502s] setup complete
+  -> exit 0 in 503 s
+== 2. setup again
+[   0s] 1/17 Installing GNOME desktop packages (done)
+[   0s] 2/17 Copying setup files into the machine (done)
+[   0s] 3/17 Installing fonts for every language (done)
+[   0s] 4/17 Installing drivers: the Mac's GPU, sound (done)
+[   0s] 5/17 Connecting Linux to the Mac's network: its names, its VPN (done)
+[   0s] 6/17 Installing Firefox, with the Mac's video chip (done)
+[   1s] 7/17 Connecting the Mac's camera (done)
+[   1s] 8/17 Trusting the Mac user: no Linux password prompts (done)
+[   1s] 9/17 Removing what nobody uses from Fedora's image (done)
+[   1s] 10/17 Setting up Flathub: GPU drivers, your Mac's languages (done)
+[   1s] 11/17 GNOME settings: extension, never locks or sleeps (done)
+[   1s] 12/17 Gnomac's wallpaper, unless you chose one (done)
+[   1s] 13/17 Audio: volume at 100%, no gaps (done)
+[   2s] 14/17 Files: the folder shared with the Mac (done)
+[   2s] 15/17 Installing Google Chrome (done)
+[   2s] 16/17 Installing T3 Code (done)
+[   2s] 17/17 Installing the GNOME session (done)
+Google Chrome: installed
+T3 Code: installed
+2 installed.
+[   2s] setup complete
+PASS second setup: every step already done
+== 3. open the desktop
+  -> exit 0 in 1 s
+PASS window open
+== 3b. close + reopen (session must really stop)
+  -> exit 0 in 4 s
+PASS window gone
+  -> exit 0 in 9 s
+PASS window back
+PASS with the desktop
+== 3c. GNOME crashes
+PASS it comes back by itself
+PASS the light wallpaper is on screen (target/e2e/shots/g-e2e-light.png)
+== 3d. Cmd shortcuts let go of their keys
+PASS K, K, plain K, Ctrl-T: every key goes down and up in Linux
+== 3e. the trackpad
+PASS two fingers sideways go back and forward in firefox
+PASS 600 points of trackpad in firefox: 492 pixels
+PASS two fingers sideways go back and forward in google-chrome-stable
+PASS 600 points of trackpad in google-chrome-stable: 596 pixels
+PASS 600 points of trackpad in gtk: 463 pixels
+== 4. checks inside the machine
+PASS session: GNOME runs under desk, on the machine's screen: active, gnome-shell-51.2-1.fc45.aarch64 mutter-51.2-1.fc45.aarch64
+PASS session: settings daemons and AT-SPI registry run (custom shortcuts, media keys): gsd-media-keys, at-spi2-registryd
+PASS session: the Shell's own Power Off works: CanShutdown u 3
+PASS screen: drawn by the Mac's GPU: zink on Venus: libvulkan_virtio
+PASS screen: picture timing is in GNOME (hold.c) and in nothing it starts: mutter-51.2-1.fc45.aarch64, started by it:  
+PASS screen: Retina scale 2: scale 2.0
+PASS session: Gnomac's extension is on: ACTIVE
+PASS settings: launcher and Quick Settings button for Gnomac's settings: gnomac-settings.desktop, open.py
+PASS quiet first start: no welcome tour, no lock notice: welcome-dialog-last-shown-version, lock-warning-shown
+PASS fonts: every language shows as text, those of last resort only fill gaps: every script has a font
+PASS video: the Mac's chip is offered for VP9 and H.264: Gnomac: the Mac's video chip
+PASS sound: a real sound card, volume 100%: alsa_output.platform-a00b000.virtio_mmio.stereo-fallback, Volume: 1.00
+PASS security: SELinux enforces: Enforcing
+PASS security: SELinux had nothing to refuse: none
+PASS no lock, dim, blank or sleep, whatever the user's settings say: false/false false/false true/false uint32 0/false false/false nothing/false
+PASS no lock: even an app asking for it gets none: Call failed: The name is not activatable
+PASS secrets: a passwordless keyring answers: aoo 1 "/org/freedesktop/secrets/collection/login" "/", gnome-keyring-d
+PASS trust: polkit allows admin actions, dnf's too: pkcheck yes
+PASS software: apps see the network as online: GNetworkMonitorNM 4 (4 = full), NetworkManager active
+PASS network: the Mac's names, and big packets out: default via 192.168.127.1 proto dhcp src 192.168.127.2 metric 100 advmss 65480 
+PASS software: Flathub, with the Mac's GPU for its apps: en;it;fi
+PASS updates: GNOME Software has no offline updates or upgrade banner: false/false false/false
+PASS wallpaper: Gnomac's by default, light and dark, and the user can change it: file:///usr/share/backgrounds/gnomac/gnomac-light.svg true file:///usr/share/backgrounds/gnomac/gnomac-dark.svg true
+PASS files: every common type has its own app, not the browser: image/jpeg=org.gnome.Loupe.desktop image/png=org.gnome.Loupe.desktop image/webp=org.gnome.Loupe.desktop application/pdf=org.gnome.Papers.desktop video/mp4=org.gnome.Showtime.desktop text/plain=org.gnome.TextEditor.desktop inode/directory=org.gnome.Nautilus.desktop 
+PASS files: the Mac's folder, in the sidebar too, can be written: /tmp/e2e/share
+PASS clipboard: Gnomac's service runs, copy and paste inside GNOME: round trip
+PASS closing: the engine finds gnomac-quit: /opt/gnomac/gnome/quit.sh
+PASS apps: a small one from Fedora, as GNOME Software installs it: sl through dnf5daemon as t, no sudo
+PASS no service has failed: none
+PASS no program has crashed: none
+e2e-verify: 0 check(s) failed
+  -> exit 0 (checks)
+  after 814 ms
+PASS a file the Mac makes just after Linux looked for it is there in a second
+== 4b. clipboard, both ways
+PASS clipboard: on, Linux starts
+PASS clipboard: its service runs
+PASS clipboard: Mac -> Linux, Unicode and line breaks
+PASS clipboard: Linux -> Mac, Unicode
+PASS clipboard: Mac -> Linux, 2 MB of text
+PASS clipboard: Linux -> Mac, 2 MB of text
+PASS clipboard: Mac -> Linux, an image (TIFF arrives as PNG, same size)
+PASS clipboard: Linux -> Mac, a PNG
+PASS clipboard: an ordinary copy crosses
+PASS clipboard: a copy marked org.nspasteboard.ConcealedType stays on the Mac
+PASS clipboard: a copy marked org.nspasteboard.TransientType stays on the Mac
+PASS clipboard: and the next ordinary copy crosses again
+SKIP clipboard: a copy marked secret in Linux (our wl-copy for GNOME cannot mark one) [2 checks]
+PASS clipboard: Linux -> Mac still works
+PASS clipboard: the same text copied in Linux again replaces the Mac's secret
+PASS clipboard: one more copy
+PASS clipboard: no echo: the Mac's clipboard is left alone afterwards
+PASS clipboard: and the bridge is still alive
+PASS clipboard: switched off, nothing crosses
+PASS clipboard: nothing copied shows up in the logs
+== 4c. the Apps page's installs and removals
+Telegram: installed
+1 installed.
+  -> exit 0 in 87 s
+PASS Telegram is installed
+Google Chrome: installed
+WhatsApp: installed
+1 installed.
+  -> exit 0 in 1 s
+PASS WhatsApp has a launcher and its icon
+PASS both start in the desktop
+== 4d. the Mac's camera and microphone in Chrome
+ls: cannot access '/dev/video*': No such file or directory
+PASS off: there is no camera in Linux
+ls: cannot access '/dev/video*': No such file or directory
+PASS off: Linux can't plug it in by itself
+PASS off: Chrome finds no camera and hears silence
+PASS off: the Mac's camera was not asked for
+/dev/video0
+PASS on, while Linux runs: there is a camera
+PASS but it is not filming
+PASS nor is anybody listening
+PASS on: Chrome sees and hears it
+PASS and the Mac's camera is on
+PASS microphone off while Chrome records: silence
+PASS camera off while Chrome films: it is gone
+PASS and the Mac's camera is off
+ls: cannot access '/dev/video*': No such file or directory
+PASS and unplugged from Linux
+PASS microphone on again: Chrome hears it, the camera stays away
+/dev/video0
+PASS what is on is on after a restart
+ls: cannot access '/dev/video*': No such file or directory
+PASS and off again
+WhatsApp: removed
+Google Chrome: removed
+2 removed.
+  -> exit 0 in 2 s
+PASS removing Chrome takes WhatsApp along, not Telegram
+Telegram: removed
+1 removed.
+  -> exit 0 in 1 s
+PASS Telegram is gone, its data stays
+PASS an app removed inside Linux is not shown as installed
+  -> exit 0 in 2 s
+PASS Repair doesn't bring it back, and clears its launcher
+== 5. off and on: the desktop starts with Linux
+  -> exit 0 in 4 s
+  -> exit 0 in 8 s
+PASS Linux really restarted
+PASS the desktop is back by itself
+PASS Restart in Linux: it comes back, though no Gnomac is open
+PASS with the desktop
+== 6. update: a snapshot, then Fedora, Flatpak and setup
+14/15 Files: the folder shared with the Mac (done)
+15/15 Installing the GNOME session (done)
+Updated.
+  -> exit 0 in 154 s
+PASS the new snapshot and one older one are kept
+  -> exit 0 in 3 s
+  -> exit 0 in 9 s
+PASS the updated desktop opens
+== 6b. what is changed inside Linux stays
+dbus-daemon[1287]: [session uid=1000 pid=1287 pidfd=5] Activating service name='ca.desrt.dconf' requested by ':1.0' (uid=1000 pid=1295 comm="gsettings set org.gnome.desktop.interface text-sca" label="unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023")
+dbus-daemon[1287]: [session uid=1000 pid=1287 pidfd=5] Successfully activated service 'ca.desrt.dconf'
+PASS the dark wallpaper is on screen (target/e2e/shots/g-e2e-dark.png)
+PASS a wallpaper of the user's own
+  -> exit 0 in 3 s
+PASS closed
+  -> exit 0 in 9 s
+PASS a text size set in Linux survives closing and opening
+PASS and the wallpaper
+PASS the own wallpaper is on screen (target/e2e/shots/g-e2e-own.png)
+  -> exit 0 in 1 s
+PASS Repair leaves the wallpaper alone
+== 7. a stopped machine is left alone
+  -> exit 0 in 3 s
+PASS stopped
+  -> exit 0 in 0 s
+PASS status says stopped, no window
+PASS close, set and status didn't start it
+PASS renamed: commands find it by the new name
+error: Please type a name.
+PASS an empty name is refused
+== 7b. a preference changed while it was stopped, and the desktop starts with the machine
+  -> exit 0 in 7 s
+PASS the desktop starts by itself
+  -> exit 0 in 0 s
+PASS opens
+PASS dark is applied, the text size left alone
+PASS and back, live
+  -> exit 0 in 4 s
+PASS stopped again
+  -> exit 0 in 8 s
+PASS open starts it
+== 8. the other desktop's setup is refused
+PASS setup refuses this machine for the other desktop
+== last. status
+machine: g-e2e running (fedora 45, GNOME), 6.6 GiB on disk
+name: E2E g-e2e
+camera: off, microphone: off
+setup: 15/15 steps current
+apps: 
+snapshot: pre-update-20200102-000000 (2026-12-30 09:06 UTC)
+snapshot: pre-update-20261230-100617 (2026-12-30 09:06 UTC)
+== summary: 111 passed, 0 failed, 1 skipped (log: target/e2e/g-e2e-run.txt)
+SKIP clipboard: a copy marked secret in Linux (our wl-copy for GNOME cannot mark one) [2 checks]
+exit 0

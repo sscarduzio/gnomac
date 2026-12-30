@@ -1,0 +1,27 @@
+ok   off: nobody stands in for BlueZ
+ok   off: Chrome doesn't offer a phone
+ok   on: the service stands in for BlueZ
+ok   to all but Chrome there is no Bluetooth (want '{}', got '{}')
+tail: /var/folders/rn/lcs1t585145508z07x3kv9rw0000gn/T/tmp.IYR7I2a9wW/state: No such file or directory
+ok   Gnomac connects, and isn't asked to listen
+ok   Chrome finds the adapter
+ok   while Chrome asks, the Mac listens
+ok   Chrome shows a QR code for a phone (want 'FIDO:/', got 'FIDO:/')
+ok   another phone's message is not taken
+ok   and Chrome still waits
+ok   the right phone's message matches the QR code
+ok   and Chrome connects to that phone
+ok   Chrome gone: the Mac stops listening
+ok   nothing listens on a port for it, in Linux (want '', got '')
+ok   nor on the Mac (want '', got '')
+ok   another user in Linux is refused (want 'PermissionError: [Errno 13] Permission denied', got 'PermissionError: [Errno 13] Permission denied')
+ok   and asked for nothing else than a passkey message (want '1', got '1')
+ok   Gnomac is back after that
+Connection to 127.0.0.1 closed by remote host.
+ok   ssh cut: it connects again
+ok   Linux restarted: it connects again
+ok   and Chrome finds the adapter
+ok   and the Mac listens
+ok   off again
+all good
+exit 0
