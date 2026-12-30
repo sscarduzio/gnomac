@@ -35,6 +35,7 @@ void wall(const char *disk, const char *net) {
     if (!render) no("RENDER_SERVER_EXEC_PATH", "not set");
     CFURLRef u = CFBundleCopyResourceURL(me, CFSTR("wall"), CFSTR("sb"), NULL); char *sb = text(u); f = fopen(sb, "r"); size_t n = f ? fread(rules, 1, sizeof rules - 1, f) : 0; if (!n || !feof(f)) no(sb, "cannot be read"); rules[n] = 0; fclose(f);
     char *cache = in(caches, *id ? id : "com.apple.metal"); mkdir(cache, 0755); // behind the wall nobody can make or replace it
+    if (lstat(cache, &s) || !S_ISDIR(s.st_mode)) no(cache, "not a folder"); // a link would open whatever it leads to
     snprintf(pid, sizeof pid, "%d", getpid());
     const char *p[] = {"ROLE", "win", "MACHINE", machine, "APP", app, "TMP", folder(_CS_DARWIN_USER_TEMP_DIR), "USER0", folder(_CS_DARWIN_USER_DIR), "CACHE", real(cache), "HOME", home(), "ID", *id ? id : "win",
         "SHARE", share ? share : "/dev/null", "DISK", real(disk), "DISK2", disk2 ? real(disk2) : "/dev/null", "RENDER", real(render), "NET", in(real(dirname(strdup(net))), basename(strdup(net))), /* a socket cannot be opened */ "PORT", port, "PID", pid, NULL};

@@ -7,7 +7,7 @@
 #define MAX_CLIP (10u << 20) // as in clip-sink.py
 // ssh.sh's own command: no shell may start behind the wall (wall.sb)
 NSTask *in_linux(NSString *cmd) { NSTask *t = [NSTask new]; t.executableURL = [NSURL fileURLWithPath:@"/usr/bin/ssh"]; NSString *port = [[NSString stringWithContentsOfFile:@"vm/port" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:NSCharacterSet.newlineCharacterSet];
-    bool known = [NSData dataWithContentsOfFile:@"vm/known_hosts"].length; t.arguments = @[@"-q", @"-F", @"/dev/null", @"-o", @"IdentityAgent=none", @"-i", @"vm/key", @"-p", port ?: @"2244", @"-o", known ? @"StrictHostKeyChecking=yes" : @"StrictHostKeyChecking=no", @"-o", known ? @"UserKnownHostsFile=vm/known_hosts" : @"UserKnownHostsFile=/dev/null", @"-o", @"ConnectTimeout=3", @"t@127.0.0.1", cmd]; return t; }
+    bool known = [NSData dataWithContentsOfFile:@"vm/known_hosts"].length; t.arguments = @[@"-q", @"-F", @"/dev/null", @"-o", @"IdentityAgent=none", @"-o", @"IdentitiesOnly=yes", @"-i", @"vm/key", @"-p", port ?: @"2244", @"-o", known ? @"StrictHostKeyChecking=yes" : @"StrictHostKeyChecking=no", @"-o", known ? @"UserKnownHostsFile=vm/known_hosts" : @"UserKnownHostsFile=/dev/null", @"-o", @"ConnectTimeout=3", @"t@127.0.0.1", cmd]; return t; }
 static NSPasteboard *board; static bool private_; static NSFileHandle *out; static dispatch_queue_t sending;
 static NSInteger now = -1, done = -1; static NSDate *at; // the pasteboard's change count, the one Linux needs nothing of, when `now` was noticed (nil: before we looked)
 

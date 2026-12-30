@@ -15,16 +15,41 @@
 (deny signal) (allow signal (target self) (target children))
 (deny process-info*) (allow process-info* (target self) (target children)) (allow process-info-codesignature)
 (deny sysctl-read (sysctl-name-prefix "kern.procargs"))
-; macOS's services, by name: none that keeps passwords, searches files, mounts disks or fetches from the web. One that is missing costs what needs it, not Linux's start.
+; macOS's services, by name: none that keeps passwords, searches files or mounts disks; trustd may go to the web, about certificates.
+; One that is missing costs what needs it. Without the window server's or Metal's, that is Linux's start.
 ; After a macOS update: app-check.sh lists what was refused; add it here if something stopped working and /System/Library/Sandbox/Profiles/application.sb gives it to every app
 (deny mach-lookup)
-(allow mach-lookup (global-name "com.apple.logd" "com.apple.logd.events" "com.apple.diagnosticd" "com.apple.analyticsd" "com.apple.analyticsd.messagetracer" "com.apple.system.logger" "com.apple.system.notification_center" "com.apple.cfprefsd.agent" "com.apple.cfprefsd.daemon" "com.apple.bsd.dirhelper" "com.apple.tccd" "com.apple.tccd.system" "com.apple.trustd" "com.apple.trustd.agent" "com.apple.runningboard" "com.apple.SystemConfiguration.configd" "com.apple.SystemConfiguration.DNSConfiguration" "com.apple.dnssd.service")
-    (global-name-prefix "com.apple.distributed_notifications") (global-name-prefix "com.apple.system.opendirectoryd."))
+(allow mach-lookup
+    (global-name
+        "com.apple.logd"
+        "com.apple.logd.events"
+        "com.apple.diagnosticd"
+        "com.apple.analyticsd"
+        "com.apple.analyticsd.messagetracer"
+        "com.apple.system.logger"
+        "com.apple.system.notification_center"
+        "com.apple.cfprefsd.agent"
+        "com.apple.cfprefsd.daemon"
+        "com.apple.bsd.dirhelper"
+        "com.apple.tccd"
+        "com.apple.tccd.system"
+        "com.apple.trustd"
+        "com.apple.trustd.agent"
+        "com.apple.runningboard"
+        "com.apple.SystemConfiguration.configd"
+        "com.apple.SystemConfiguration.DNSConfiguration"
+        "com.apple.dnssd.service")
+    (global-name-prefix "com.apple.distributed_notifications")
+    (global-name
+        "com.apple.system.opendirectoryd.api"
+        "com.apple.system.opendirectoryd.libinfo"
+        "com.apple.system.opendirectoryd.membership"))
 ; memory that programs share by name: only virglrenderer's own
 (deny ipc-posix-shm*) (allow ipc-posix-shm-read-data ipc-posix-shm-read-metadata (ipc-posix-name "apple.shm.notification_center") (ipc-posix-name-prefix "apple.cfprefs."))
 (deny user-preference*) (allow user-preference-read (preference-domain "kCFPreferencesAnyApplication") (preference-domain-prefix "com.apple."))
 
 (deny network*)
+; ponytail: IOKit stays open, all of it. Later: iokit-open-user-client by class, as application.sb has it (GPU, surfaces, sound, Hypervisor)
 
 (if (equal? (param "ROLE") "net") (begin
     (allow process-exec* (literal (param "RENDER")))
@@ -33,9 +58,65 @@
     (allow file-read* file-write* network-bind network-inbound (literal (string-append (param "MACHINE") "/net.sock")) (literal (string-append (param "MACHINE") "/gv.pid")))
     (allow file-read* file-write* network-outbound (regex (string-append "^" (regex-quote (param "TMP")) "/krun-net-[0-9]+-[0-9]+\\.sock$")))
 ) (begin
-    (allow mach-lookup (global-name "com.apple.windowserver.active" "com.apple.CARenderServer" "com.apple.CoreDisplay.Notification" "com.apple.CoreDisplay.master" "com.apple.windowmanager.server" "com.apple.windowmanager.dragserver" "com.apple.window_proxies" "com.apple.dock.server" "com.apple.dock.fullscreen" "com.apple.touchbarserver.mig" "com.apple.uiintelligencesupport.agent" "com.apple.MenuBarAgent.systemservices" "com.apple.UNCUserNotification" "com.apple.CoreServices.coreservicesd" "com.apple.coreservices.launchservicesd" "com.apple.coreservices.appleevents" "com.apple.lsd.mapdb" "com.apple.iconservices" "com.apple.iconservices.store" "com.apple.fonts" "com.apple.FontObjectsServer" "com.apple.colorsync.useragent" "com.apple.colorsyncd" "com.apple.pasteboard.1" "com.apple.tsm.uiserver" "com.apple.inputmethodkit.getxpcendpoint" "com.apple.inputmethodkit.launchagent" "com.apple.inputmethodkit.launcher" "com.apple.inputmethodkit.setxpcendpoint" "com.apple.iohideventsystem" "com.apple.VoiceOver.running" "com.apple.PowerManagement.control" "com.apple.iokit.powerdxpc") ; the window
-        (global-name "com.apple.cvmsServ" "com.apple.gpumemd.source" "com.apple.gamepolicyd.app") (xpc-service-name "com.apple.MTLCompilerService" "com.apple.coremedia.videodecoder") ; the GPU, the video chip
-        (global-name "com.apple.audio.audiohald" "com.apple.audio.coreaudiod" "com.apple.audio.AudioComponentPrefs" "com.apple.audio.AudioComponentRegistrar" "com.apple.audio.AudioSession" "com.apple.audio.isolated.micactivityd" "com.apple.audioanalyticsd" "com.apple.applecamerad" "com.apple.appleh13camerad" "com.apple.cmio.registerassistantservice" "com.apple.cmio.registerassistantservice.system-extensions" "com.apple.mediaexperience.endpoint.xpc" "com.apple.rtcreportingd")) ; sound, microphone, camera
+    (allow mach-lookup
+        ; the window
+        (global-name
+            "com.apple.windowserver.active"
+            "com.apple.CARenderServer"
+            "com.apple.CoreDisplay.Notification"
+            "com.apple.CoreDisplay.master"
+            "com.apple.windowmanager.server"
+            "com.apple.windowmanager.dragserver"
+            "com.apple.window_proxies"
+            "com.apple.dock.server"
+            "com.apple.dock.fullscreen"
+            "com.apple.touchbarserver.mig"
+            "com.apple.uiintelligencesupport.agent"
+            "com.apple.MenuBarAgent.systemservices"
+            "com.apple.UNCUserNotification" ; camera.m's notice when macOS does not allow the camera (wall.c's own comes before the wall)
+            "com.apple.CoreServices.coreservicesd"
+            "com.apple.coreservices.launchservicesd"
+            "com.apple.coreservices.appleevents"
+            "com.apple.lsd.mapdb"
+            "com.apple.iconservices"
+            "com.apple.iconservices.store"
+            "com.apple.fonts"
+            "com.apple.FontObjectsServer"
+            "com.apple.colorsync.useragent"
+            "com.apple.colorsyncd"
+            "com.apple.pasteboard.1"
+            "com.apple.tsm.uiserver"
+            "com.apple.inputmethodkit.getxpcendpoint"
+            "com.apple.inputmethodkit.launchagent"
+            "com.apple.inputmethodkit.launcher"
+            "com.apple.inputmethodkit.setxpcendpoint"
+            "com.apple.iohideventsystem"
+            "com.apple.VoiceOver.running"
+            "com.apple.PowerManagement.control"
+            "com.apple.iokit.powerdxpc")
+        ; the GPU, the video chip
+        (global-name
+            "com.apple.cvmsServ"
+            "com.apple.gpumemd.source"
+            "com.apple.gamepolicyd.app")
+        (xpc-service-name
+            "com.apple.MTLCompilerService"
+            "com.apple.coremedia.videodecoder")
+        ; sound, microphone, camera
+        (global-name
+            "com.apple.audio.audiohald"
+            "com.apple.audio.coreaudiod"
+            "com.apple.audio.AudioComponentPrefs"
+            "com.apple.audio.AudioComponentRegistrar"
+            "com.apple.audio.AudioSession"
+            "com.apple.audio.isolated.micactivityd"
+            "com.apple.audioanalyticsd"
+            "com.apple.applecamerad"
+            "com.apple.appleh13camerad"
+            "com.apple.cmio.registerassistantservice"
+            "com.apple.cmio.registerassistantservice.system-extensions"
+            "com.apple.mediaexperience.endpoint.xpc"
+            "com.apple.rtcreportingd"))
     (allow ipc-posix-shm* (ipc-posix-name-prefix "/vkr-") (ipc-posix-name-prefix "/proxy-"))
     ; the machine: not the files that start.sh or the app write or believe (port, pid, machine.json, logs): a link put there would have them write elsewhere
     (allow file-read* file-test-existence (subpath (param "MACHINE")))
@@ -55,7 +136,7 @@
     (allow file* (subpath (param "CACHE")))
     (deny file-write-create file-write-unlink (literal (param "CACHE")))
     (allow file-read* (regex (string-append "^" (regex-quote (param "USER0")) "/com\\.apple\\.LaunchServices")))
-    (allow user-preference-read user-preference-write (preference-domain (param "ID"))) (allow file-read-metadata (literal (param "HOME"))) ; without the second, macOS keeps them only until we end
+    (allow user-preference-read user-preference-write (preference-domain (param "ID"))) (allow file-read-metadata (literal (param "HOME"))) ; without the second, macOS keeps them only until we end. The app has the same ID: its code must believe nothing in there, and reads none of it today
     (allow process-exec* (literal (param "RENDER")) (literal "/usr/bin/ssh"))
     (allow file* network-bind network-inbound network-outbound (regex (string-append "^" (regex-quote (param "TMP")) "/krun-net-" (param "PID") "-[0-9]+\\.sock$")))
     (allow network-bind network-inbound network-outbound (literal (string-append (param "MACHINE") "/camera.sock")))

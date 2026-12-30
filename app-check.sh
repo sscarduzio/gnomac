@@ -13,6 +13,23 @@ p=$w; for i in 1 2 3; do p=$(echo $p $(pgrep -P "$(echo $p | tr ' ' ,)") | tr ' 
 echo "open files outside macOS:"; lsof -Fn -p "$(echo $p | tr ' ' ,)" 2>/dev/null | sed -n 's|^n/|/|p' | grep -vE '^/(System|usr/lib|usr/share|dev|bin|private/var/db|Library/Preferences)(/|$)|^/(vkr|proxy)-|/com.apple.' | sort -u | tee "$T/open"
 ! grep -qE "^(/opt/homebrew|/usr/local|$(pwd -P)|$HOME/src)" "$T/open"; is "none from Homebrew or here" $?
 echo close > "$V/ctl"; for i in $(seq 80); do kill -0 $w 2>/dev/null || break; sleep 1; done; sleep 2; ps -o pid=,comm= -p "$(echo $p | tr ' ' ,)"; [ $? = 1 ] && ! pgrep -f "$T" >/dev/null; is "nothing left" $?
-# wall.sb: what macOS asks for in passing and nobody misses. Anything else is new, with this macOS or with what we changed: see there
-known='mach-lookup com\.apple\.(spotlight\.IndexAgent|SetStoreUpdateService|hiservices-xpcservice|coreservices\.quarantine-resolver|powerlog\.plxpclogger\.xpc|audio\.SandboxHelper|lsd\.modifydb|inputanalyticsd|pbs\.fetch_services|naturallanguaged)|mach-lookup .*_OpenStep$|/TemporaryItems$|user-preference-read pbs|/Library/Spelling$|file-read-data (/Users|.*/com\.apple\.iconservices/.*|.*/\.ssh/id_.*)$|/vulkan/explicit_layer\.d$'
+# What we know that macOS refuses, and why it may. Anything else is new, with this macOS or with what we changed: see wall.sb
+#ok mach-lookup com\.apple\.spotlight\.IndexAgent  search: it would lead to the user's files
+#ok mach-lookup com\.apple\.SetStoreUpdateService  search too, by its place in Apple's appsandbox-common.sb
+#ok mach-lookup com\.apple\.lsd\.modifydb  changes which app opens what
+#ok mach-lookup com\.apple\.coreservices\.quarantine-resolver  asked for with the About panel, seen once
+#ok mach-lookup com\.apple\.hiservices-xpcservice  what for is unknown; asked for at every start, and no test misses it
+#ok mach-lookup com\.apple\.powerlog\.plxpclogger\.xpc  statistics
+#ok mach-lookup com\.apple\.inputanalyticsd  statistics
+#ok mach-lookup com\.apple\.audio\.SandboxHelper  asked for with sound, which plays without it
+#ok mach-lookup com\.apple\.pbs\.fetch_services  the Services menu: other programs' offers
+#ok user-preference-read pbs  the same
+#ok mach-lookup com\.apple\.naturallanguaged  languages of a text, and we have none to edit
+#ok mach-lookup .*_OpenStep$  a spell checker: the same
+#ok /Library/Spelling$  the user's own words for it
+#ok /TemporaryItems$  a folder for temporary files, seen once
+#ok file-read-data /Users$  wall.c itself, to see that the wall stands
+#ok file-read-data .*/com\.apple\.iconservices/  icons that all the user's programs share
+#ok /vulkan/explicit_layer\.d$  the Vulkan loader looks for layers in Homebrew
+known=$(sed -n 's/^#ok //p' "${0##*/}" | sed 's/  .*//' | paste -sd '|' -)
 kill $l; grep -q "Sandbox: " "$T/refused" && ! sed -nE 's/^.*Sandbox: (win|virgl_render_server|gvproxy|ssh)\([0-9]+\) deny\([0-9]+\) /\1 refused: /p' "$T/refused" | grep -vE "$known" | sort | uniq -c | grep .; is "macOS refused nothing new" $?; exit $bad
