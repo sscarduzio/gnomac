@@ -392,6 +392,11 @@ pub fn step_version(s: &Step, desktop: Desktop) -> String {
     format!("{}.{h:016x}", s.version)
 }
 
+/// This Gnomac's setup in one word: its version and a hash of all steps, as two builds may have the same version.
+fn stamp(desktop: Desktop) -> String {
+    format!("{}.{:016x}", env!("CARGO_PKG_VERSION"), fnv(STEPS.iter().flat_map(|s| step_version(s, desktop).into_bytes()), FNV))
+}
+
 pub fn selected<'a>(desktop: Desktop, extras: &[String]) -> Vec<&'a Step> {
     STEPS.iter().filter(|s| s.desktops.contains(&desktop) && (!s.extra || extras.iter().any(|e| e == s.id || needs(e, s.id)))).collect()
 }
@@ -721,8 +726,8 @@ grep -qE '^(kde|oma)?session ' {STATE_FILE} 2>/dev/null || touch ~/.local/state/
         vm.ask(machine, &record_script(s.id, &want))?;
         done.reopen |= !s.extra && !QUIET.contains(&s.id);
     }
-    // which Gnomac last set the machine up: the app offers a setup upgrade only when this differs from itself
-    vm.ask(machine, &record_script("gnomac", env!("CARGO_PKG_VERSION")))?;
+    // which Gnomac last set the machine up: see `Recorded::by_another`
+    vm.ask(machine, &record_script("gnomac", &stamp(desktop)))?;
     Ok(done)
 }
 
@@ -739,13 +744,19 @@ pub struct Recorded {
     pub extras: Vec<&'static str>,
     /// the machine is another desktop's
     pub other: Option<Desktop>,
-    /// the Gnomac version whose setup last finished on the machine (None: before 0.1.7, or never)
+    /// the `stamp` of the Gnomac whose setup last finished on the machine (a bare version: 0.3.2 or older; None: before 0.1.7, or never)
     pub by: Option<String>,
 }
 
 impl Recorded {
     pub fn complete(&self) -> bool {
         self.done == self.total
+    }
+
+    /// Steps are out of date because another Gnomac set the machine up, not because this one's setup had a problem:
+    /// the app asks whether to run them.
+    pub fn by_another(&self, desktop: Desktop) -> bool {
+        self.installed && !self.complete() && self.other.is_none() && self.by.as_deref() != Some(&stamp(desktop))
     }
 }
 
@@ -1037,6 +1048,15 @@ mod tests {
         let r = parse_recorded(gnome_016, Desktop::Gnome, &[]);
         assert!(r.installed && !r.complete() && r.other.is_none() && r.by.is_none());
         assert_eq!(parse_recorded(gnome_016, Desktop::Kde, &[]).other, Some(Desktop::Gnome));
+    }
+
+    #[test]
+    fn a_changed_gnomac_asks_even_with_the_same_version() {
+        let by = |last: &str| parse_recorded(&format!("DESKTOP=kde\nkdesession 1.old\ngnomac {last}\n"), Desktop::Kde, &[]);
+        assert!(by(env!("CARGO_PKG_VERSION")).by_another(Desktop::Kde) && by("0.1.0").by_another(Desktop::Kde));
+        assert!(!by(&stamp(Desktop::Kde)).by_another(Desktop::Kde), "this Gnomac's own setup had a problem: not at every launch");
+        let all = selected(Desktop::Kde, &[]).iter().map(|s| format!("{} {}\n", s.id, step_version(s, Desktop::Kde))).collect::<String>();
+        assert!(!parse_recorded(&format!("{all}gnomac 0.1.0\n"), Desktop::Kde, &[]).by_another(Desktop::Kde), "nothing to do");
     }
 
     #[test]

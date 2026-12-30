@@ -684,10 +684,9 @@ fn row(m: &Machine, today: i64) -> (Shows, String, f64) {
 pub(super) fn older_setup() -> Option<(Config, provision::Recorded)> {
     all().iter().filter(|m| m.running()).find_map(|m| {
         let (st, busy) = side(&m.name, |s| (s.status.clone(), s.busy.is_some()));
-        // only after an app update: drift on the same version (a mutter update) shows in the status instead
         let st = st.filter(|st| st.running() && !busy && !st.locked && !UPGRADE_ASKED.lock().unwrap().contains(&m.name))?;
-        let r = st.setup.filter(|r| r.installed && !r.complete() && r.other.is_none() && r.by.as_deref() != Some(env!("CARGO_PKG_VERSION")))?;
-        Some((Config::of(&m.name), r))
+        let c = Config::of(&m.name);
+        st.setup.filter(|r| r.by_another(c.desktop)).map(|r| (c, r))
     })
 }
 
