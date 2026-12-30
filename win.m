@@ -59,8 +59,14 @@ static void put(id<MTLTexture> t) { // the newest picture wins; one waits at mos
 static CALayer *direct; static __unsafe_unretained id shown_now; static NSMutableDictionary<NSNumber *, id> *surfaces; static id on_surface; static _Atomic int same, busy; static _Atomic bool had; // had: there was a desktop
 // The last page of a picture's memory says "macOS still shows this"; virglrenderer waits for it (at most 40 ms) before Linux's GPU work writes to the picture
 static char held_key; static void hold_it(id surf, uint32_t yes) { id<MTLBuffer> b = objc_getAssociatedObject(surf, &held_key); if (b) atomic_store((_Atomic uint32_t *)((char *)b.contents + b.length - getpagesize()), yes); }
+static char stuck_key; // on a surface that macOS had not let go of in time
 static void let_go(id old, int ms) { // macOS doesn't tell, so look; now and then it never lets go of one (or only much later), so not longer than two pictures
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ if (old == shown_now) return; if (ms < 34 && IOSurfaceIsInUse((__bridge IOSurfaceRef)old)) let_go(old, ms + 3); else hold_it(old, 0); }); }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_MSEC), dispatch_get_global_queue(QOS_CLASS_USER_INTERACTIVE, 0), ^{ if (old == shown_now) return; if (ms < 34 && IOSurfaceIsInUse((__bridge IOSurfaceRef)old)) let_go(old, ms + 3); else { if (ms >= 34) objc_setAssociatedObject(old, &stuck_key, @YES, OBJC_ASSOCIATION_RETAIN); hold_it(old, 0); } }); }
+// IOSurfaceAddress is a private key: a surface over memory that exists already
+static id surface(id<MTLBuffer> b, size_t w, size_t h, size_t row, uint32_t format) {
+    id s = CFBridgingRelease(IOSurfaceCreate((__bridge CFDictionaryRef)@{@"IOSurfaceWidth": @(w), @"IOSurfaceHeight": @(h), @"IOSurfaceBytesPerRow": @(row), @"IOSurfaceBytesPerElement": @4,
+        @"IOSurfacePixelFormat": @(format), @"IOSurfaceAllocSize": @(b.length), @"IOSurfaceAddress": @((uint64_t)b.contents)}));
+    if (s) objc_setAssociatedObject(s, &held_key, b, OBJC_ASSOCIATION_RETAIN); return s; }
 static void show(id surf) {
     static id last; flips++;
     if (splash_up()) { IOSurfaceRef f = (__bridge IOSurfaceRef)surf; if (splash_desktop(IOSurfaceGetBaseAddress(f), IOSurfaceGetBytesPerRow(f), (int)IOSurfaceGetWidth(f), (int)IOSurfaceGetHeight(f))) { had = true; splash_lift(); } }
@@ -93,15 +99,15 @@ static KrunResult imp(void *u, const int fd[4], KrunDmabufInfo i, uint32_t *r, K
     fprintf(stderr, "picture %u: %ux%u %.4s row %u, %zu bytes, texture %s\n", next_id, i.width, i.height, (char *)&i.fourcc, i.planes[0].stride, n, t ? "ok" : "FAILED");
     if (!t) return KRUN_ERROR_DISPLAY_BACKEND_UNSPECIFIED_ERROR;
     *r = next_id++; shared[@(*r)] = t; splash_say("Loading your desktop");
-    // IOSurfaceAddress is a private key: a surface over memory that exists already
-    if (!getenv("REDRAW") && !getenv("TEAR") && !i.planes[0].offset) surfaces[@(*r)] = CFBridgingRelease(IOSurfaceCreate((__bridge CFDictionaryRef)@{@"IOSurfaceWidth": @(i.width), @"IOSurfaceHeight": @(i.height),
-        @"IOSurfaceBytesPerRow": @(i.planes[0].stride), @"IOSurfaceBytesPerElement": @4, @"IOSurfacePixelFormat": @(t.pixelFormat == MTLPixelFormatRGBA8Unorm ? 'RGBA' : 'BGRA'), @"IOSurfaceAllocSize": @(n), @"IOSurfaceAddress": @((uint64_t)p)}));
-    if (surfaces[@(*r)]) objc_setAssociatedObject(surfaces[@(*r)], &held_key, b, OBJC_ASSOCIATION_RETAIN);
+    if (!getenv("REDRAW") && !getenv("TEAR") && !i.planes[0].offset) surfaces[@(*r)] = surface(b, i.width, i.height, i.planes[0].stride, t.pixelFormat == MTLPixelFormatRGBA8Unorm ? 'RGBA' : 'BGRA');
     return 0; }
 static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectForKey:@(i)]; [surfaces removeObjectForKey:@(i)]; return 0; } // ponytail: macOS may show a freed picture for one refresh; keep the last one if that is ever seen
 static id<MTLTexture> on;
-static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; on_surface = surfaces[@(i)]; return 0; }
-static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { if (on_surface) show(on_surface); else put(on); return 0; }
+static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { @autoreleasepool { on = shared[@(i)]; // libkrun's thread empties no pool of its own
+    id o = surfaces[@(i)]; IOSurfaceRef f = (__bridge IOSurfaceRef)o; // One that stays in use without being shown would cost Linux 36 ms each time it comes round, every fourth picture: a new one over the same memory starts at 0
+    if (o != shown_now && objc_getAssociatedObject(o, &stuck_key)) surfaces[@(i)] = surface(objc_getAssociatedObject(o, &held_key), IOSurfaceGetWidth(f), IOSurfaceGetHeight(f), IOSurfaceGetBytesPerRow(f), IOSurfaceGetPixelFormat(f)) ?: o;
+    on_surface = surfaces[@(i)]; } return 0; }
+static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { @autoreleasepool { if (on_surface) show(on_surface); else put(on); } return 0; }
 static NSCursor *arrow; static NSView *view_; static uint32_t picture; // Linux's own pointer picture on the Mac's pointer, so it never lags. None: Linux draws its own into the desktop, and the Mac's is clear
 static NSImage *clear(void) { NSImage *n = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; // with no picture in it macOS shows its arrow
     NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:16 pixelsHigh:16 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
