@@ -33,11 +33,11 @@ void splash_show(const char *s) {
     if (atomic_exchange(&up, true)) return;
     NSString *t = @(s); on_main(^{
         NSView *v = NSApp.mainWindow.contentView ?: NSApp.windows.firstObject.contentView; int n = ++asked;
-        over = [[Splash alloc] initWithFrame:v.bounds]; over.hidden = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; [over say:t]; [v addSubview:over];
+        over = [[Splash alloc] initWithFrame:v.bounds]; over.hidden = [NSUserDefaults.standardUserDefaults boolForKey:PREF]; [over say:t]; [v addSubview:over]; [v.window invalidateCursorRectsForView:v]; // whose pointer it is
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 40 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (up && n == asked) say(@"This is taking longer than usual. View > Show Boot Messages shows what Linux is doing"); }); }); }
 void splash_lift(void) {
     if (!atomic_exchange(&up, false)) return;
-    dispatch_async(dispatch_get_main_queue(), ^{ Splash *o = over; over = nil; // gone afterwards: a layer above would cost power
+    dispatch_async(dispatch_get_main_queue(), ^{ Splash *o = over; over = nil; [o.window invalidateCursorRectsForView:o.superview]; // gone afterwards: a layer above would cost power
         [NSAnimationContext runAnimationGroup:^(NSAnimationContext *c) { c.duration = 0.35; o.animator.alphaValue = 0; } completionHandler:^{ [o removeFromSuperview]; }]; }); }
 // A text screen is black nearly everywhere, a desktop is not. 64 points of the picture.
 bool splash_desktop(const void *p, size_t row, int w, int h) { int lit = 0;

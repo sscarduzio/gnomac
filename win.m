@@ -101,11 +101,14 @@ static KrunResult rel(void *u, uint32_t i, KrunError *e) { [shared removeObjectF
 static id<MTLTexture> on;
 static KrunResult cs(void *u, uint32_t s, uint32_t i, const KrunRect *r, KrunError *e) { on = shared[@(i)]; on_surface = surfaces[@(i)]; return 0; }
 static KrunResult pd(void *u, uint32_t s, const KrunRect *r, KrunError *e) { if (on_surface) show(on_surface); else put(on); return 0; }
-static NSCursor *arrow; static NSView *view_; // Linux's own pointer picture on the Mac's pointer, so it never lags. None (no picture sent yet): the Mac's arrow
+static NSCursor *arrow; static NSView *view_; // Linux's own pointer picture on the Mac's pointer, so it never lags. None: Linux draws its own into the desktop, and the Mac's is clear
+static NSImage *clear(void) { NSImage *n = [[NSImage alloc] initWithSize:NSMakeSize(16, 16)]; // with no picture in it macOS shows its arrow
+    NSBitmapImageRep *b = [[NSBitmapImageRep alloc] initWithBitmapDataPlanes:NULL pixelsWide:16 pixelsHigh:16 bitsPerSample:8 samplesPerPixel:4 hasAlpha:YES isPlanar:NO colorSpaceName:NSDeviceRGBColorSpace bytesPerRow:0 bitsPerPixel:0];
+    memset(b.bitmapData, 0, b.bytesPerRow * 16); [n addRepresentation:b]; return n; }
 static void cur(void *u, uint32_t s, uint32_t cw, uint32_t ch, uint32_t x, uint32_t y, KrunBytes px) {
     NSImage *m; if (px.len) { CGDataProviderRef d = CGDataProviderCreateWithCFData((__bridge CFDataRef)[NSData dataWithBytes:px.data length:px.len]); CGColorSpaceRef c = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
         CGImageRef i = CGImageCreate(cw, ch, 8, 32, cw * 4, c, kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst, d, NULL, false, kCGRenderingIntentDefault); m = [[NSImage alloc] initWithCGImage:i size:NSZeroSize]; CGImageRelease(i); CGColorSpaceRelease(c); CGDataProviderRelease(d); }
-    dispatch_async(dispatch_get_main_queue(), ^{ double k = view_.bounds.size.width / W; NSImage *n = m ?: [[NSImage alloc] initWithSize:NSMakeSize(1, 1)]; if (m) n.size = NSMakeSize(cw * k, ch * k);
+    dispatch_async(dispatch_get_main_queue(), ^{ double k = view_.bounds.size.width / W; NSImage *n = m ?: clear(); if (m) n.size = NSMakeSize(cw * k, ch * k);
         arrow = [[NSCursor alloc] initWithImage:n hotSpot:NSMakePoint(MIN(x, cw) * k, MIN(y, ch) * k)]; [view_.window invalidateCursorRectsForView:view_]; }); }
 static KrunDisplayContextVtable ctx_v = KRUN_VTABLE(KrunDisplayContextVtable, .display_info = info, .configure_scanout_frame = conf, .disable_scanout = off, .alloc_frame = al, .frame_buffer = fb,
     .present_frame = pf, .import_dmabuf = imp, .release_dmabuf = rel, .configure_scanout_dmabuf = cs, .present_dmabuf = pd, .set_cursor = cur);
@@ -148,7 +151,8 @@ static const uint8_t keys[128] = { // Mac key code -> Linux key code
 @interface View : NSView @end
 @implementation View
 - (BOOL)acceptsFirstResponder { return YES; }
-- (void)resetCursorRects { if (arrow) [self addCursorRect:self.bounds cursor:arrow]; }
+- (void)resetCursorRects { if (splash_up()) return; // no desktop yet: the Mac's arrow
+    [self addCursorRect:self.bounds cursor:arrow ?: (arrow = [[NSCursor alloc] initWithImage:clear() hotSpot:NSZeroPoint])]; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { return YES; }
 static bool held[256], option; // option: left ⌥ is Super and ⌘ is Alt; right ⌥ stays for symbols
 static int linux_code(int c) { return option && c == 58 ? 125 : option && (c == 54 || c == 55) ? 56 : keys[c]; }
