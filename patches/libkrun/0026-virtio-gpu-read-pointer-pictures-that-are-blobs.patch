@@ -1,0 +1,162 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 16:07:12 +0100
+Subject: [PATCH] virtio-gpu: read pointer pictures that are blobs
+
+Linux's driver backs a compositor's pointer with a blob, whose resource has no size here, so it was refused and the pointer kept its old shape. The command names no size either: Linux's driver only makes 64x64 ones, without gaps. The length of the memory itself is checked before it is read. For a picture that can't be read the display gets a size without pixels, as Linux draws no pointer itself then.
+
+Assisted-by: Claude Code: claude-opus-5-6
+---
+ src/devices/src/virtio/gpu/virtio_gpu.rs | 98 +++++++++++++++++++++---
+ 1 file changed, 86 insertions(+), 12 deletions(-)
+
+diff --git a/src/devices/src/virtio/gpu/virtio_gpu.rs b/src/devices/src/virtio/gpu/virtio_gpu.rs
+index b5c2045..4a4e5b0 100644
+--- a/src/devices/src/virtio/gpu/virtio_gpu.rs
++++ b/src/devices/src/virtio/gpu/virtio_gpu.rs
+@@ -268,6 +268,8 @@ impl AssociatedScanouts {
+ 
+ /// The largest pointer Linux makes for this device, in pixels.
+ const MAX_CURSOR: u32 = 512;
++/// The cursor command carries no size. Linux's driver has only pictures of this one, rows without gaps.
++const BLOB_CURSOR: u32 = 64;
+ 
+ #[derive(Copy, Clone)]
+ struct VirtioGpuResource {
+@@ -785,13 +787,71 @@ impl<B: DisplayContext> VirtioGpu<B> {
+         Ok(OkNoData)
+     }
+ 
+-    /// Hands the display the picture of the mouse pointer; resource 0 hides the pointer.
++    /// Copies the start of a blob; fails if the blob is shorter than `output`.
++    fn read_blob(
++        &mut self,
++        resource_id: u32,
++        output: &mut [u8],
++    ) -> std::result::Result<(), GpuResponse> {
++        let export = self.rutabaga.export_blob(resource_id)?;
++        let handle = export.as_mesa_handle().ok_or(ErrUnspec)?;
++        #[cfg(target_os = "macos")]
++        let fd = match &handle.os_handle {
++            RutabagaDescriptor::Fd(fd) => fd.as_fd(),
++            _ => return Err(ErrUnspec),
++        };
++        #[cfg(not(target_os = "macos"))]
++        let fd = handle.os_handle.as_fd();
++        // The memory itself, not what the guest said: a read past its end would kill the process.
++        let len = fstat(fd).map_err(|_| ErrUnspec)?.st_size;
++        if u64::try_from(len).map_err(|_| ErrUnspec)? < output.len() as u64 {
++            return Err(ErrInvalidParameter);
++        }
++        let addr = unsafe {
++            libc::mmap(
++                std::ptr::null_mut(),
++                output.len(),
++                libc::PROT_READ,
++                libc::MAP_SHARED,
++                fd.as_raw_fd(),
++                0,
++            )
++        };
++        if addr == libc::MAP_FAILED {
++            return Err(ErrUnspec);
++        }
++        // SAFETY: mapped above for output.len() bytes. The guest may write to them meanwhile, so
++        // no reference to them is made; pixels can be anything.
++        unsafe {
++            std::ptr::copy_nonoverlapping(addr as *const u8, output.as_mut_ptr(), output.len());
++            libc::munmap(addr, output.len());
++        }
++        Ok(())
++    }
++
++    /// Hands the display the picture of the mouse pointer; resource 0 hides the pointer. For a picture
++    /// that can't be read it gets a size without pixels: Linux draws none itself, so some pointer must show.
+     pub fn update_cursor(
+         &mut self,
+         scanout_id: u32,
+         resource_id: u32,
+         hot_x: u32,
+         hot_y: u32,
++    ) -> VirtioGpuResult {
++        let done = self.show_cursor(scanout_id, resource_id, hot_x, hot_y);
++        if done.is_err() {
++            self.display_context
++                .set_cursor(scanout_id, BLOB_CURSOR, BLOB_CURSOR, 0, 0, &[]);
++        }
++        done
++    }
++
++    fn show_cursor(
++        &mut self,
++        scanout_id: u32,
++        resource_id: u32,
++        hot_x: u32,
++        hot_y: u32,
+     ) -> VirtioGpuResult {
+         if resource_id == 0 {
+             self.display_context.set_cursor(scanout_id, 0, 0, 0, 0, &[]);
+@@ -801,7 +861,12 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             .resources
+             .get(&resource_id)
+             .ok_or(ErrInvalidResourceId)?;
+-        let (width, height) = (resource.width, resource.height);
++        let blob = resource.width == 0 && resource.size > 0;
++        let (width, height) = if blob {
++            (BLOB_CURSOR, BLOB_CURSOR)
++        } else {
++            (resource.width, resource.height)
++        };
+         if width == 0 || width > MAX_CURSOR || height == 0 || height > MAX_CURSOR {
+             debug!(
+                 "cursor {resource_id} of {width}x{height}, {} bytes",
+@@ -809,15 +874,19 @@ impl<B: DisplayContext> VirtioGpu<B> {
+             );
+             return Err(ErrInvalidParameter);
+         }
+-        let whole = VirtioGpuScanout {
+-            blob: false,
+-            resource_id,
+-            width,
+-            height,
+-        };
+         let mut pixels = vec![0; (width * height) as usize * ResourceFormat::BYTES_PER_PIXEL];
+-        Self::read_2d_resource(&mut self.rutabaga, resource, &whole, &mut pixels)
+-            .map_err(ErrRutabaga)?;
++        if blob {
++            self.read_blob(resource_id, &mut pixels)?;
++        } else {
++            let whole = VirtioGpuScanout {
++                blob: false,
++                resource_id,
++                width,
++                height,
++            };
++            Self::read_2d_resource(&mut self.rutabaga, resource, &whole, &mut pixels)
++                .map_err(ErrRutabaga)?;
++        }
+         self.display_context
+             .set_cursor(scanout_id, width, height, hot_x, hot_y, &pixels);
+         Ok(OkNoData)
+@@ -1383,14 +1452,19 @@ mod test {
+         assert!(gpu.resources[&1].shmem_offset.is_none());
+         worker.join().unwrap();
+ 
+-        // The guest picks the pointer's picture: none, one that is not there, one without a size.
++        // The guest picks the pointer's picture: none, one that is not there, a blob, which must be long enough.
+         assert!(matches!(gpu.update_cursor(0, 0, 0, 0), Ok(OkNoData)));
+         assert!(matches!(
+             gpu.update_cursor(0, 99, 0, 0),
+             Err(ErrInvalidResourceId)
+         ));
++        assert_eq!(
++            gpu.update_cursor(0, 1, 0, 0).is_ok(),
++            page_size >= 64 * 64 * 4
++        );
++        assert!(gpu.read_blob(1, &mut vec![0; page_size]).is_ok());
+         assert!(matches!(
+-            gpu.update_cursor(0, 1, 0, 0),
++            gpu.read_blob(1, &mut vec![0; page_size + 1]),
+             Err(ErrInvalidParameter)
+         ));
+     }
