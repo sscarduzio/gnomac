@@ -1,0 +1,141 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 11:40:13 +0100
+Subject: [PATCH] macOS virtio-fs: a file can be written after one of its names
+ is gone
+
+When a hard link was removed or replaced, the inode kept a read-only
+descriptor and answered everything from it. Opening the file by one of its
+other names then gave that descriptor, and every write failed with EBADF.
+
+The path goes on working after an unlink, so nothing replaces it. After a
+rename onto one of the names, APFS finds the path again only once somebody
+has looked for another name; for that time the descriptor is for writing too.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 83 ++++++++++++++++---
+ 1 file changed, 70 insertions(+), 13 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index e608476..8663672 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -962,16 +962,29 @@ impl PassthroughFs {
+             flags &= !libc::O_APPEND;
+         }
+ 
+-        let ihandle = self.inode_to_handle(inode, true)?;
+-        let fd = match ihandle {
+-            InodeHandle::Path(c_path) => unsafe {
+-                libc::open(
+-                    c_path.as_ptr(),
+-                    (flags | libc::O_CLOEXEC | libc::O_NOFOLLOW) & (!libc::O_EXLOCK),
+-                )
+-            },
++        let open = |path: &CStr| unsafe {
++            libc::open(
++                path.as_ptr(),
++                (flags | libc::O_CLOEXEC | libc::O_NOFOLLOW) & (!libc::O_EXLOCK),
++            )
++        };
++        let fd = match self.inode_to_handle(inode, true)? {
++            InodeHandle::Path(c_path) => open(&c_path),
+             // Check if we have recently unlinked the inode and kept open a file descriptor to it.
+-            InodeHandle::Fd(fd, _) => unsafe { libc::dup(fd) },
++            InodeHandle::Fd(fd, _data) => {
++                // If the file still has another name, its path may work again, and takes all flags.
++                let mut opened = -1;
++                let ctx = Context { uid: 0, gid: 0, pid: 0 };
++                if fstat(&ctx, self.cfg.ownership(), fd, true)?.st_nlink > 0
++                    && let InodeHandle::Path(c_path) = self.inode_to_handle(inode, false)?
++                {
++                    opened = open(&c_path);
++                }
++                if opened < 0 {
++                    opened = unsafe { libc::dup(fd) };
++                }
++                opened
++            }
+         };
+         if fd < 0 {
+             return Err(stale_if_gone(linux_error(io::Error::last_os_error())));
+@@ -1374,8 +1387,19 @@ impl PassthroughFs {
+             return Err(io::Error::last_os_error());
+         }
+         // Safe because we just opened this fd.
+-        let file = unsafe { File::from_raw_fd(fd) };
++        let mut file = unsafe { File::from_raw_fd(fd) };
+         let st = file.metadata()?;
++        if st.is_file() && st.nlink() > 1 {
++            // The file lives on under its other names, and may be written.
++            let fd = unsafe { libc::openat(parent_fd, name.as_ptr(), flags | libc::O_RDWR) };
++            if fd >= 0 {
++                // Safe because we just opened this fd.
++                let writable = unsafe { File::from_raw_fd(fd) };
++                if writable.metadata().is_ok_and(|new| new.ino() == st.ino()) {
++                    file = writable;
++                }
++            }
++        }
+         let altkey = InodeAltKey {
+             ino: st.ino(),
+             dev: st.dev() as i32,
+@@ -1384,8 +1408,9 @@ impl PassthroughFs {
+         Ok(data.map(|data| (data, file.into())))
+     }
+ 
+-    /// Removes a file that `about_to_remove` returned. If the inode already has a descriptor (e.g. another hard link was unlinked/overwritten earlier), that one stays: it is
+-    /// the same file. Closed with the inode.
++    /// Removes a file that `about_to_remove` returned. The inode keeps the descriptor, unless the file has another name and its
++    /// path goes on working. On APFS it does after an unlink, but not after a rename onto one of the names: then not before
++    /// somebody has looked for another one.
+     fn remove(
+         file: Option<(Arc<InodeData>, OwnedFd)>,
+         remove: impl FnOnce() -> libc::c_int,
+@@ -1399,7 +1424,11 @@ impl PassthroughFs {
+         };
+         let _removing = data.removing.lock().unwrap();
+         result(remove())?;
+-        let _ = data.unlinked_fd.set(fd);
++        let file = File::from(fd);
++        let path = format!("/.vol/{}/{}", data.dev, data.ino);
++        if file.metadata()?.nlink() == 0 || Path::new(&path).symlink_metadata().is_err() {
++            let _ = data.unlinked_fd.set(file.into());
++        }
+         Ok(())
+     }
+ 
+@@ -4337,4 +4366,32 @@ mod tests {
+         answer.recv_timeout(Duration::from_secs(5)).expect("waits for a writer").unwrap();
+         assert_eq!(std::os::unix::fs::MetadataExt::mtime(&path.metadata().unwrap()), 1000);
+     }
++
++    #[test]
++    fn a_file_can_be_written_after_one_of_its_names_is_gone() {
++        for replace in [false, true] {
++            let share = Share::with_file("links");
++            let (fs, root) = (&share.fs, fuse::ROOT_ID);
++            let file = share.inode("links");
++            fs.link(CTX, file, root, c"second").unwrap();
++            fs.link(CTX, file, root, c"third").unwrap();
++            if replace {
++                fs::write(share.dir.join("new"), b"new").unwrap();
++                fs.rename(CTX, root, c"new", root, c"links", 0).unwrap();
++            } else {
++                fs.unlink(CTX, root, c"links").unwrap();
++            }
++            let handle = share.open(file, libc::O_RDWR);
++            let written = unsafe { libc::pwrite(share.fd(handle), b"C".as_ptr().cast(), 1, 0) };
++            assert_eq!(written, 1, "{}", io::Error::last_os_error());
++            let mut attr = unsafe { MaybeUninit::<bindings::stat64>::zeroed().assume_init() };
++            attr.st_size = 4;
++            fs.setattr(CTX, file, attr, None, SetattrValid::SIZE).unwrap();
++            assert_eq!(fs::read(share.dir.join("second")).unwrap(), b"Cont");
++            // Without any name, what is open still answers.
++            fs.unlink(CTX, root, c"second").unwrap();
++            fs.unlink(CTX, root, c"third").unwrap();
++            assert_eq!(fs.getattr(CTX, file, None).unwrap().0.st_size, 4);
++        }
++    }
+ }

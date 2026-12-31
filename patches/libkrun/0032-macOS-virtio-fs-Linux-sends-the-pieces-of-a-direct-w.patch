@@ -1,0 +1,57 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 10:21:26 +0100
+Subject: [PATCH] macOS virtio-fs: Linux sends the pieces of a direct write one
+ after the other
+
+With ASYNC_DIO they are in flight together, and since vCPUs carry out requests themselves, the pieces of a large append
+could land in any order.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/fs/device_tests.rs | 17 +++++++++++++++++
+ src/devices/src/virtio/fs/server.rs       |  6 ++++++
+ 2 files changed, 23 insertions(+)
+
+diff --git a/src/devices/src/virtio/fs/device_tests.rs b/src/devices/src/virtio/fs/device_tests.rs
+index 125837b..b9af810 100644
+--- a/src/devices/src/virtio/fs/device_tests.rs
++++ b/src/devices/src/virtio/fs/device_tests.rs
+@@ -606,3 +606,20 @@ fn requests_of_several_vcpus_complete_once_each_and_a_reset_waits_for_them() {
+     assert_eq!(device.used_index(1), used);
+     std::fs::remove_dir_all(dir).unwrap();
+ }
++
++#[test]
++#[cfg(target_os = "macos")]
++fn linux_sends_the_pieces_of_a_direct_write_one_after_the_other() {
++    let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x20000)]).unwrap();
++    let (mut device, dir) = shared_folder(&mem, "dio");
++    const ASYNC_READ: u32 = 1;
++    const ASYNC_DIO: u32 = 1 << 15;
++    let init = [7u32, 36, 0, ASYNC_READ | ASYNC_DIO].map(u32::to_le_bytes);
++    let (expected, _) = device.publish(1, Opcode::Init, &init.concat(), 0);
++    device.notify(1);
++    device.wait_for_worker(1, expected);
++    // After the header: major, minor, read-ahead, flags
++    let flags: u32 = mem.read_obj(GuestAddress(0x11400 + 16 + 12)).unwrap();
++    assert_eq!(flags & (ASYNC_READ | ASYNC_DIO), ASYNC_READ);
++    std::fs::remove_dir_all(dir).unwrap();
++}
+diff --git a/src/devices/src/virtio/fs/server.rs b/src/devices/src/virtio/fs/server.rs
+index cf362e4..cd0c439 100644
+--- a/src/devices/src/virtio/fs/server.rs
++++ b/src/devices/src/virtio/fs/server.rs
+@@ -918,6 +918,12 @@ impl<F: FileSystem + Sync> Server<F> {
+             supported |= FsOptions::SECURITY_CTX;
+         }
+ 
++        // Linux would send the pieces of one large direct write all at once. Where several threads carry them out, the
++        // pieces of an append could land in any order.
++        if cfg!(target_os = "macos") {
++            supported.remove(FsOptions::ASYNC_DIO);
++        }
++
+         let flags_64 = ((flags2 as u64) << 32) | (flags as u64);
+         let capable = FsOptions::from_bits_truncate(flags_64);
+ 

@@ -1,0 +1,260 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 09:25:25 +0100
+Subject: [PATCH] macOS virtio-fs: requests of several threads at once
+
+One worker thread carried out everything so far. With more, a lookup could return an inode that a forget removed in the
+same moment (EBADF from then on), a second lookup of a new file threw out the first one's entry, and forget_one panicked
+when a count changed under it. Files are also closed after their map is unlocked, so nobody waits for macOS there.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 160 ++++++++++++------
+ 1 file changed, 106 insertions(+), 54 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 1a618df..28f2cbc 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -1152,38 +1152,35 @@ impl PassthroughFs {
+             ino: st.st_ino,
+             dev: st.st_dev,
+         };
+-        let data = self.inodes.read().unwrap().get_alt(&altkey).cloned();
+-
+-        let inode = if let Some(data) = data {
+-            // Matches with the release store in `forget`.
++        // Counted while the map is locked: a `forget` of the last reference must not come in between.
++        let count = |data: &Arc<InodeData>| {
+             data.refcount.fetch_add(1, Ordering::Acquire);
+             data.is_symlink.fetch_or(is_symlink, Ordering::Relaxed);
+             data.inode
+-        } else {
+-            // There is a possible race here where 2 threads end up adding the same file
+-            // into the inode list.  However, since each of those will get a unique Inode
+-            // value and unique file descriptors this shouldn't be that much of a problem.
+-            let inode = self.inode_alloc.next();
+-            self.inodes.write().unwrap().insert(
+-                inode,
+-                InodeAltKey {
+-                    ino: st.st_ino,
+-                    dev: st.st_dev,
+-                },
+-                Arc::new(InodeData {
+-                    inode,
+-                    ino: st.st_ino,
+-                    dev: st.st_dev,
+-                    refcount: AtomicU64::new(1),
+-                    unlinked_fd: AtomicI64::new(-1),
+-                    read_only_file: Mutex::new(Weak::new()),
+-                    is_symlink: AtomicBool::new(is_symlink),
+-                    open_key: Mutex::new(None),
+-                }),
+-            );
+-
+-            inode
+         };
++        let known = self.inodes.read().unwrap().get_alt(&altkey).map(count);
++        let inode = known.unwrap_or_else(|| {
++            let mut inodes = self.inodes.write().unwrap();
++            // Another thread may have added the file meanwhile. A second entry would throw out the first.
++            inodes.get_alt(&altkey).map(count).unwrap_or_else(|| {
++                let inode = self.inode_alloc.next();
++                inodes.insert(
++                    inode,
++                    altkey,
++                    Arc::new(InodeData {
++                        inode,
++                        ino: st.st_ino,
++                        dev: st.st_dev,
++                        refcount: AtomicU64::new(1),
++                        unlinked_fd: AtomicI64::new(-1),
++                        read_only_file: Mutex::new(Weak::new()),
++                        is_symlink: AtomicBool::new(is_symlink),
++                        open_key: Mutex::new(None),
++                    }),
++                );
++                inode
++            })
++        });
+ 
+         Ok(Entry {
+             inode,
+@@ -1274,9 +1271,10 @@ impl PassthroughFs {
+         if let btree_map::Entry::Occupied(e) = handles.entry(handle)
+             && e.get().inode == inode
+         {
+-            // We don't need to close the file here because that will happen automatically when
+-            // the last `Arc` is dropped.
+-            e.remove();
++            // The file is closed when the last `Arc` is dropped: not while the map is locked, macOS takes its time.
++            let data = e.remove();
++            drop(handles);
++            drop(data);
+             return Ok(());
+         }
+ 
+@@ -1337,15 +1335,13 @@ impl PassthroughFs {
+         // `unlinked_fd`) between our lookup and swap, leaking the fd we store.
+         let inodes = self.inodes.read().unwrap();
+         if let Some(data) = inodes.get_alt(&altkey) {
+-            // Swap rather than store so that if this inode already had a
+-            // preserved fd (e.g. another hard link was unlinked/overwritten
+-            // earlier), we recover and close it instead of leaking it.
+-            let old_fd = data.unlinked_fd.swap(unlinked_fd as i64, Ordering::AcqRel);
+-            if old_fd >= 0 {
+-                unsafe { libc::close(old_fd as RawFd) };
+-            }
+-            // The tracked inode now owns `unlinked_fd` (closed in `forget_one`).
+-            Ok(true)
++            // If this inode already has one (e.g. another hard link was unlinked/overwritten
++            // earlier), it stays: another thread may be using it, and it is the same file.
++            // Else the tracked inode now owns `unlinked_fd` (closed after `forget_one`).
++            Ok(data
++                .unlinked_fd
++                .compare_exchange(-1, unlinked_fd as i64, Ordering::AcqRel, Ordering::Relaxed)
++                .is_ok())
+         } else {
+             // No tracked inode for this (dev, ino): the caller keeps ownership
+             // of `unlinked_fd` and must close it to avoid a leak.
+@@ -1672,11 +1668,13 @@ fn clear_suid_sgid(mode: u32) -> u32 {
+     new_mode
+ }
+ 
++/// Returns the preserved file descriptor of a file without a name, for the caller to close once the map is unlocked.
+ fn forget_one(
+     inodes: &mut MultikeyBTreeMap<Inode, InodeAltKey, Arc<InodeData>>,
+     inode: Inode,
+     count: u64,
+-) {
++) -> Option<OwnedFd> {
++    let mut unlinked = None;
+     if let Some(data) = inodes.get(&inode) {
+         // Acquiring the write lock on the inode map prevents new lookups from incrementing the
+         // refcount but there is the possibility that a previous lookup already acquired a
+@@ -1693,15 +1691,15 @@ fn forget_one(
+             if data
+                 .refcount
+                 .compare_exchange(refcount, new_count, Ordering::Release, Ordering::Relaxed)
+-                .unwrap()
+-                == refcount
++                .is_ok()
+             {
+                 if new_count == 0 {
+                     // If we have unlinked this inode, we have opened a file descriptor to be
+-                    // able to operate on it without a path. Close it now.
++                    // able to operate on it without a path. Close it soon.
+                     let fd = data.unlinked_fd.load(Ordering::Acquire);
+                     if fd >= 0 {
+-                        unsafe { libc::close(fd as RawFd) };
++                        // Safe because the inode owned it and goes now.
++                        unlinked = Some(unsafe { OwnedFd::from_raw_fd(fd as RawFd) });
+                     }
+                     // We just removed the last refcount for this inode. There's no need for an
+                     // acquire fence here because we hold a write lock on the inode map and any
+@@ -1714,6 +1712,7 @@ fn forget_one(
+             }
+         }
+     }
++    unlinked
+ }
+ 
+ impl FileSystem for PassthroughFs {
+@@ -1839,16 +1838,19 @@ impl FileSystem for PassthroughFs {
+     }
+ 
+     fn forget(&self, _ctx: Context, inode: Inode, count: u64) {
+-        let mut inodes = self.inodes.write().unwrap();
+-
+-        forget_one(&mut inodes, inode, count)
++        self.batch_forget(_ctx, vec![(inode, count)]);
+     }
+ 
+     fn batch_forget(&self, _ctx: Context, requests: Vec<(Inode, u64)>) {
+-        let mut inodes = self.inodes.write().unwrap();
+-
+-        for (inode, count) in requests {
+-            forget_one(&mut inodes, inode, count)
++        // A few at a time: vCPUs wait for the map.
++        for some in requests.chunks(64) {
++            let mut inodes = self.inodes.write().unwrap();
++            let unlinked: Vec<_> = some
++                .iter()
++                .filter_map(|&(inode, count)| forget_one(&mut inodes, inode, count))
++                .collect();
++            drop(inodes);
++            drop(unlinked);
+         }
+     }
+ 
+@@ -1990,11 +1992,11 @@ impl FileSystem for PassthroughFs {
+             match add_entry(dir_entry, entry) {
+                 // The entry did not fit, so the kernel never saw the reference this lookup took.
+                 Ok(0) => {
+-                    forget_one(&mut self.inodes.write().unwrap(), looked_up, 1);
++                    self.forget(ctx, looked_up, 1);
+                     Ok(0)
+                 }
+                 Err(e) => {
+-                    forget_one(&mut self.inodes.write().unwrap(), looked_up, 1);
++                    self.forget(ctx, looked_up, 1);
+                     Err(e)
+                 }
+                 added => added,
+@@ -4126,6 +4128,56 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn requests_of_several_threads_leave_every_inode_usable() {
++        let share = Share::with_file("threads");
++        let links: Vec<_> = (0..4).map(|i| format!("link{i}")).collect();
++        for link in &links {
++            fs::hard_link(share.dir.join("threads"), share.dir.join(link)).unwrap();
++        }
++        std::thread::scope(|s| {
++            for t in 0..8 {
++                let (share, links) = (&share, &links);
++                s.spawn(move || {
++                    let own = CString::new(format!("own{t}")).unwrap();
++                    for i in 0..2000 {
++                        // The same file, known or not yet: what a lookup returns works until it is forgotten.
++                        let inode = share.inode(&links[(t + i) % 4]);
++                        share.fs.getattr(CTX, inode, None).unwrap();
++                        let handle = share.open(inode, libc::O_RDONLY);
++                        share.fs.do_release(inode, handle).unwrap();
++                        share.fs.forget(CTX, inode, 1);
++                        if i % 20 == 0 {
++                            let flags = (libc::O_RDWR | libc::O_EXCL) as u32;
++                            let (entry, handle, _) = share
++                                .fs
++                                .create(CTX, fuse::ROOT_ID, &own, 0o644, false, flags, 0, Extensions::default())
++                                .unwrap();
++                            share.fs.unlink(CTX, fuse::ROOT_ID, &own).unwrap();
++                            share.fs.getattr(CTX, entry.inode, None).unwrap(); // by its preserved descriptor
++                            share.fs.do_release(entry.inode, handle.unwrap()).unwrap();
++                            share.fs.batch_forget(CTX, vec![(entry.inode, 1)]);
++                        }
++                    }
++                });
++            }
++        });
++        // Two threads with nothing else to do: often one forgets the last reference as the other looks the file up.
++        std::thread::scope(|s| {
++            for _ in 0..2 {
++                s.spawn(|| {
++                    for _ in 0..30_000 {
++                        let inode = share.inode("threads");
++                        share.fs.inode_to_handle(inode, true).unwrap();
++                        share.fs.forget(CTX, inode, 1);
++                    }
++                });
++            }
++        });
++        assert_eq!(share.fs.inodes.read().unwrap().values().count(), 1); // the root
++        assert!(share.fs.handles.read().unwrap().is_empty());
++    }
++
+     #[test]
+     fn test_has_override_xattr() {
+         let list = |names: &'static [u8]| {

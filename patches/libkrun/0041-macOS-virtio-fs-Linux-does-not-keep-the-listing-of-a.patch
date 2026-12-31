@@ -1,0 +1,60 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 11:48:09 +0100
+Subject: [PATCH] macOS virtio-fs: Linux does not keep the listing of an empty
+ directory
+
+When a directory has changed, opening it makes Linux drop the pages of the
+listing it keeps. The listing of an empty directory has no pages: it stays
+until the mtime changes. If the host adds a file and sets the mtime back,
+as tar and touch -r do, Linux never saw that file in a listing.
+
+Assisted-by: Claude Code: claude-opus-5-6
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/fs/macos/passthrough.rs | 17 ++++++++++++++++-
+ 1 file changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index a9396e3..ce18f73 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -1156,6 +1156,10 @@ impl PassthroughFs {
+         let unchanged = self.cfg.cache_policy == CachePolicy::KeepUnchanged
+             && self.unchanged_since_last_open(inode, &file.read().unwrap());
+ 
++        // Without KEEP_CACHE, Linux drops the pages of a listing it keeps. That of an empty directory has none, and stays as long
++        // as the mtime is the same, even if the host has added a file and set that back. macOS counts the names as links.
++        let empty = directory && file.read().unwrap().metadata()?.nlink() <= 2;
++
+         let handle = self.next_handle.fetch_add(1, Ordering::Relaxed);
+         let data = HandleData {
+             inode,
+@@ -1168,7 +1172,7 @@ impl PassthroughFs {
+         let opts = match self.cfg.cache_policy {
+             CachePolicy::KeepUnchanged => {
+                 let mut opts = OpenOptions::empty();
+-                opts.set(OpenOptions::CACHE_DIR, directory);
++                opts.set(OpenOptions::CACHE_DIR, directory && !empty);
+                 opts.set(OpenOptions::KEEP_CACHE, unchanged);
+                 opts
+             }
+@@ -3576,6 +3580,17 @@ mod tests {
+         }
+     }
+ 
++    #[test]
++    fn the_listing_of_an_empty_directory_is_not_kept() {
++        let share = Share::with_file_and_policy("only", CachePolicy::KeepUnchanged);
++        let open = || share.fs.opendir(CTX, fuse::ROOT_ID, 0).unwrap().1;
++        assert_eq!(open(), OpenOptions::CACHE_DIR);
++        assert_eq!(open(), OpenOptions::CACHE_DIR | OpenOptions::KEEP_CACHE);
++        fs::remove_file(share.dir.join("only")).unwrap();
++        assert!(!open().contains(OpenOptions::CACHE_DIR));
++        assert!(!open().contains(OpenOptions::CACHE_DIR));
++    }
++
+     #[test]
+     fn the_shared_host_file_closes_with_the_last_handle() {
+         let share = Share::with_file("released");

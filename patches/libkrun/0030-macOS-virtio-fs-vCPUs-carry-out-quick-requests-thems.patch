@@ -1,0 +1,728 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 09:37:43 +0100
+Subject: [PATCH] macOS virtio-fs: vCPUs carry out quick requests themselves
+
+The request queue used to wake one worker thread for everything, and that thread the vCPU again. Now the vCPU that
+notifies looks names up, opens, creates, reads and writes (up to 128 KiB) itself, several at once. What may take long goes
+to a thread: fsync, large transfers and folders, files whose contents a file provider has to fetch, everything if the
+folder is not on the Mac's own disk or something is mounted in it, and for 2 s everything if a request takes longer than
+20 ms.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/legacy/mod.rs                 |   2 +-
+ src/devices/src/legacy/vcpu.rs                |  10 +
+ src/devices/src/virtio/fs/device.rs           |  39 +++
+ src/devices/src/virtio/fs/device_tests.rs     | 114 ++++++-
+ src/devices/src/virtio/fs/inline.rs           | 318 ++++++++++++++++++
+ .../src/virtio/fs/macos/passthrough.rs        |  16 +
+ src/devices/src/virtio/fs/mod.rs              |   7 +-
+ src/devices/src/virtio/fs/server.rs           |   5 +
+ src/devices/src/virtio/fs/worker.rs           |   2 +
+ src/libkrun/src/api/device_builders.rs        |   4 +
+ 10 files changed, 513 insertions(+), 4 deletions(-)
+ create mode 100644 src/devices/src/virtio/fs/inline.rs
+
+diff --git a/src/devices/src/legacy/mod.rs b/src/devices/src/legacy/mod.rs
+index d3e625a..12b7613 100644
+--- a/src/devices/src/legacy/mod.rs
++++ b/src/devices/src/legacy/mod.rs
+@@ -84,7 +84,7 @@ pub use self::kvmioapic::KvmIoapic;
+ pub use self::rtc_pl031::RTC;
+ pub use self::serial::Serial;
+ #[cfg(target_os = "macos")]
+-pub use self::vcpu::{VcpuList, run_inline, set_current_vcpu};
++pub use self::vcpu::{VcpuList, current_vcpu, on_vcpu, run_inline, set_current_vcpu};
+ #[cfg(target_arch = "x86_64")]
+ pub use self::x86_64::pit::Pit;
+ 
+diff --git a/src/devices/src/legacy/vcpu.rs b/src/devices/src/legacy/vcpu.rs
+index 2d16d22..3918b58 100644
+--- a/src/devices/src/legacy/vcpu.rs
++++ b/src/devices/src/legacy/vcpu.rs
+@@ -43,6 +43,16 @@ pub fn run_inline<R>(request: impl FnOnce() -> R) -> R {
+     result
+ }
+ 
++/// The vCPU that the calling thread runs.
++pub fn current_vcpu() -> Option<u64> {
++    VCPU.get()
++}
++
++/// Whether the calling thread is a vCPU's that carries out its own request.
++pub fn on_vcpu() -> bool {
++    INLINE.get()
++}
++
+ fn inline_vcpu() -> Option<u64> {
+     if INLINE.get() { VCPU.get() } else { None }
+ }
+diff --git a/src/devices/src/virtio/fs/device.rs b/src/devices/src/virtio/fs/device.rs
+index 75720dd..7977c88 100644
+--- a/src/devices/src/virtio/fs/device.rs
++++ b/src/devices/src/virtio/fs/device.rs
+@@ -22,6 +22,8 @@ use super::super::{
+ use super::ExportTable;
+ use super::augment_fs::AugmentFs;
+ use super::descriptor_utils::{Reader, Writer};
++#[cfg(target_os = "macos")]
++use super::inline::{self, InlineQueue};
+ use super::inode_alloc::InodeAllocator;
+ use super::null_fs::NullFs;
+ use super::passthrough::{self, PassthroughFs};
+@@ -146,6 +148,8 @@ pub struct Fs {
+     map_sender: Option<Sender<WorkerMessage>>,
+     sync_queues: Vec<Arc<FsSyncQueue>>,
+     sync_runtime: Option<Arc<FsSyncRuntime>>,
++    #[cfg(target_os = "macos")]
++    inline: Option<Arc<InlineQueue>>,
+ }
+ 
+ impl Fs {
+@@ -189,6 +193,8 @@ impl Fs {
+             map_sender: None,
+             sync_queues: Vec::new(),
+             sync_runtime: None,
++            #[cfg(target_os = "macos")]
++            inline: None,
+         };
+         if !fs.set_permission_semantics(semantics) && fs.passthrough_cfg.is_some() {
+             return Err(FsError::UnsupportedPermissionSemantics);
+@@ -210,6 +216,14 @@ impl Fs {
+         }
+     }
+ 
++    /// Lets the vCPUs carry out quick requests of a shared folder themselves. Set before creating the MMIO transport.
++    #[cfg(target_os = "macos")]
++    pub fn serve_on_vcpus(&mut self) {
++        if self.passthrough_cfg.is_some() {
++            self.queue_configs[defs::REQ_INDEX] = QueueConfig::new_sync(defs::QUEUE_SIZE, 0);
++        }
++    }
++
+     pub fn id(&self) -> &str {
+         defs::FS_DEV_ID
+     }
+@@ -474,6 +488,23 @@ impl VirtioDevice for Fs {
+             self.sync_runtime = Some(runtime);
+         }
+ 
++        #[cfg(target_os = "macos")]
++        if self.queue_configs[defs::REQ_INDEX].synchronous
++            && let Some(cfg) = &self.passthrough_cfg
++        {
++            queue_evts.pop();
++            let queue = worker_queues.pop().unwrap();
++            let runtime = inline::Runtime {
++                mem: mem.clone(),
++                interrupt: interrupt.clone(),
++                server: server.clone(),
++                allow_idmap: self.allow_idmap,
++                shm_region: self.shm_region.clone(),
++                map_sender: self.map_sender.clone(),
++            };
++            self.inline = Some(InlineQueue::new(queue, cfg.root_dir.clone(), runtime));
++        }
++
+         let worker = FsWorker::new(
+             worker_queues,
+             queue_evts,
+@@ -508,6 +539,10 @@ impl VirtioDevice for Fs {
+         for queue in &self.sync_queues {
+             drop(queue.queue.lock().unwrap());
+         }
++        #[cfg(target_os = "macos")]
++        if let Some(inline) = self.inline.take() {
++            inline.stop();
++        }
+         if let Some(worker) = self.worker_thread.take() {
+             let _ = self.worker_stopfd.write(1);
+             if let Err(e) = worker.join() {
+@@ -522,6 +557,10 @@ impl VirtioDevice for Fs {
+     }
+ 
+     fn sync_queue(&self, queue_idx: u32) -> Option<Arc<dyn BusWriteAction>> {
++        #[cfg(target_os = "macos")]
++        if queue_idx as usize == defs::REQ_INDEX {
++            return Some(self.inline.clone()?);
++        }
+         if !self.sync_enabled() || !self.is_activated() {
+             return None;
+         }
+diff --git a/src/devices/src/virtio/fs/device_tests.rs b/src/devices/src/virtio/fs/device_tests.rs
+index 254e7fd..125837b 100644
+--- a/src/devices/src/virtio/fs/device_tests.rs
++++ b/src/devices/src/virtio/fs/device_tests.rs
+@@ -25,7 +25,10 @@ struct TestDevice<'a> {
+ 
+ impl<'a> TestDevice<'a> {
+     fn new(mem: &'a GuestMemoryMmap, cpus: u32, sync: bool, event_idx: bool) -> Self {
+-        let mut fs = new_fs(cpus);
++        Self::with_fs(mem, new_fs(cpus), sync, event_idx)
++    }
++
++    fn with_fs(mem: &'a GuestMemoryMmap, mut fs: Fs, sync: bool, event_idx: bool) -> Self {
+         fs.add_virtual_entry(VirtualDirEntry {
+             name: CString::new("one-shot").unwrap(),
+             entry: VirtualEntry {
+@@ -85,7 +88,7 @@ impl<'a> TestDevice<'a> {
+ 
+         for index in 0..self.queues.len() {
+             self.write_register(0x30, index as u32);
+-            if !sync && self.transport.lock().unwrap().queue_is_sync(index) {
++            if !sync && index > defs::REQ_INDEX {
+                 assert_eq!(self.read_register(0x34), 0);
+                 self.write_register(0x44, 1);
+                 assert_eq!(self.read_register(0x44), 0);
+@@ -496,3 +499,110 @@ fn reset_before_activation_clears_sync_negotiation() {
+     transport.write(0, 0x70, &0u32.to_le_bytes());
+     assert!(!fs.lock().unwrap().sync_enabled());
+ }
++
++/// A shared folder whose requests the notifying thread carries out, as a vCPU does.
++#[cfg(target_os = "macos")]
++fn shared_folder<'a>(mem: &'a GuestMemoryMmap, name: &str) -> (TestDevice<'a>, PathBuf) {
++    let dir = std::env::temp_dir().join(format!("libkrun-inline-{}-{name}", std::process::id()));
++    std::fs::create_dir_all(&dir).unwrap();
++    let mut fs = Fs::new(
++        "test".into(),
++        PermissionSemantics::LinuxComplete,
++        Some(dir.clone()),
++        false,
++        Vec::new(),
++    )
++    .unwrap();
++    fs.serve_on_vcpus();
++    (TestDevice::with_fs(mem, fs, false, true), dir)
++}
++
++#[cfg(target_os = "macos")]
++fn fuse_init(device: &mut TestDevice) {
++    let init = [7u32, 36, 0, 0].map(u32::to_le_bytes).concat(); // major, minor, read-ahead, flags
++    let (expected, unique) = device.publish(1, Opcode::Init, &init, 0);
++    device.notify(1);
++    device.wait_for_worker(1, expected);
++    assert_eq!(device.response(1, expected, unique).error, 0);
++}
++
++#[test]
++#[cfg(target_os = "macos")]
++fn a_vcpu_carries_out_quick_requests_and_hands_over_the_others() {
++    let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x20000)]).unwrap();
++    let (mut device, dir) = shared_folder(&mem, "quick");
++    fuse_init(&mut device);
++    std::fs::write(dir.join("file"), b"x").unwrap();
++    for i in 0..200 {
++        let name: &[u8] = if i % 2 == 0 { b"file\0" } else { b"missing\0" };
++        let (expected, unique) = device.publish(1, Opcode::Lookup, name, 0);
++        device.notify(1);
++        // Done when the notification returns.
++        assert_eq!(device.response(1, expected, unique).error, 0);
++        let inode: u64 = mem.read_obj(GuestAddress(0x11400 + 16)).unwrap();
++        assert_eq!(inode != 0, i % 2 == 0); // 0: no such file
++    }
++    // The thread does it while the vCPU may not wait.
++    let busy = device.fs.lock().unwrap().inline.clone().unwrap();
++    let (expected, unique) = device.publish(1, Opcode::Statfs, b"", 0);
++    busy.execute();
++    device.wait_for_worker(1, expected);
++    assert_eq!(device.response(1, expected, unique).error, 0);
++    std::fs::remove_dir_all(dir).unwrap();
++}
++
++#[test]
++#[cfg(target_os = "macos")]
++fn a_large_folder_is_not_listed_by_a_vcpu() {
++    let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x20000)]).unwrap();
++    for (files, inline) in [(10, true), (300, false)] {
++        let (mut device, dir) = shared_folder(&mem, &format!("list{files}"));
++        for i in 0..files {
++            std::fs::write(dir.join(format!("{i}")), b"").unwrap();
++        }
++        fuse_init(&mut device);
++        let (expected, unique) = device.publish(1, Opcode::Opendir, &[0; 8], 0);
++        device.notify(1);
++        assert_eq!(device.response(1, expected, unique).error, 0);
++        let handle: u64 = mem.read_obj(GuestAddress(0x11400 + 16)).unwrap();
++        // fh, offset, size, read_flags, lock_owner, flags, padding
++        let read = [handle, 0, 400, 0, 0].map(u64::to_le_bytes).concat();
++        let (expected, unique) = device.publish(1, Opcode::Readdirplus, &read, 0);
++        // One vCPU notifies; if it hands over, it is free again before the answer.
++        let queue = device.fs.lock().unwrap().inline.clone().unwrap();
++        assert_eq!(queue.serve_as_vcpu(0), inline);
++        if inline {
++            assert!(device.response(1, expected, unique).len > 300);
++        }
++        drop(device);
++        std::fs::remove_dir_all(dir).unwrap();
++    }
++}
++
++#[test]
++#[cfg(target_os = "macos")]
++fn requests_of_several_vcpus_complete_once_each_and_a_reset_waits_for_them() {
++    let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x20000)]).unwrap();
++    let (mut device, dir) = shared_folder(&mem, "vcpus");
++    fuse_init(&mut device);
++    for _ in 0..200 {
++        let (expected, unique) = device.publish(1, Opcode::Lookup, b"missing\0", 0);
++        let start = Barrier::new(4);
++        thread::scope(|s| {
++            for cpu in 0..4 {
++                let (bus, start) = (device.bus.clone(), &start);
++                s.spawn(move || {
++                    start.wait();
++                    assert!(bus.write(cpu, 0x50, &1u32.to_le_bytes()));
++                });
++            }
++        });
++        assert_eq!(device.response(1, expected, unique).error, 0);
++    }
++    let inline = device.fs.lock().unwrap().inline.clone().unwrap();
++    device.write_register(0x70, 0);
++    let used = device.used_index(1);
++    inline.execute(); // selected before the reset, executed after it
++    assert_eq!(device.used_index(1), used);
++    std::fs::remove_dir_all(dir).unwrap();
++}
+diff --git a/src/devices/src/virtio/fs/inline.rs b/src/devices/src/virtio/fs/inline.rs
+new file mode 100644
+index 0000000..87beeb8
+--- /dev/null
++++ b/src/devices/src/virtio/fs/inline.rs
+@@ -0,0 +1,318 @@
++//! Requests served on the thread of the vCPU that makes them. Most take macOS a few microseconds; waking a worker thread
++//! for them and the vCPU again afterwards takes ten times that, and one worker is the limit for all vCPUs.
++//! Requests that may take long go to a thread of their own, because the guest can do nothing else on that vCPU meanwhile.
++
++use std::ffi::{CStr, OsStr};
++use std::os::unix::ffi::OsStrExt;
++use std::os::unix::fs::MetadataExt;
++use std::path::{Path, PathBuf};
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::{Arc, Mutex, RwLock};
++use std::thread::{self, JoinHandle};
++use std::time::{Duration, Instant};
++
++use crossbeam_channel::{Sender, unbounded};
++use utils::worker_message::WorkerMessage;
++use vm_memory::GuestMemoryMmap;
++
++use super::descriptor_utils::{Reader, Writer};
++use super::fuse::{InHeader, Opcode};
++use super::worker::FsServer;
++use super::FsError;
++use crate::BusWriteAction;
++use crate::legacy::{current_vcpu, on_vcpu, run_inline};
++use crate::virtio::{DescriptorChain, DeviceShm, InterruptTransport, Queue};
++
++/// The most data a vCPU reads or writes itself.
++const MAX_BYTES: usize = 128 * 1024;
++const IDLE: u64 = u64::MAX;
++/// A request that takes this long says that the Mac or its disk is slow: for a while the thread does everything.
++const SLOW: Duration = Duration::from_millis(20);
++const PAUSE: Duration = Duration::from_secs(2);
++const MOUNTS_CHECK: Duration = Duration::from_secs(1);
++
++pub(super) struct Runtime {
++    pub mem: GuestMemoryMmap,
++    pub interrupt: InterruptTransport,
++    pub server: Arc<FsServer>,
++    pub allow_idmap: bool,
++    pub shm_region: Option<DeviceShm>,
++    pub map_sender: Option<Sender<WorkerMessage>>,
++}
++
++pub(super) struct InlineQueue {
++    /// Locked to take a request and to give its result back, not in between.
++    queue: Mutex<Queue>,
++    /// Whether the device is on. Held while a vCPU carries out a request.
++    on: RwLock<bool>,
++    slow: Mutex<Option<(Sender<u16>, JoinHandle<()>)>>,
++    root: PathBuf,
++    start: Instant,
++    /// Until when, in microseconds since `start`, the vCPUs leave everything to the thread.
++    pause_until: AtomicU64,
++    next_mounts_check: AtomicU64,
++    /// Since when each vCPU has been at a request; `IDLE`: it is not.
++    busy_since: [AtomicU64; 64],
++    runtime: Runtime,
++}
++
++impl InlineQueue {
++    pub fn new(queue: Queue, root: PathBuf, runtime: Runtime) -> Arc<Self> {
++        let this = Arc::new(Self {
++            queue: Mutex::new(queue),
++            on: RwLock::new(true),
++            slow: Mutex::new(None),
++            root: root.canonicalize().unwrap_or(root),
++            start: Instant::now(),
++            pause_until: AtomicU64::new(0),
++            next_mounts_check: AtomicU64::new(0),
++            busy_since: [const { AtomicU64::new(IDLE) }; 64],
++            runtime,
++        });
++        let (jobs, rx) = unbounded();
++        let server = Arc::clone(&this);
++        let thread = thread::Builder::new()
++            .name("fs slow requests".into())
++            .spawn(move || {
++                like_a_vcpu();
++                for index in rx {
++                    server.serve(index);
++                }
++            })
++            .unwrap();
++        *this.slow.lock().unwrap() = Some((jobs, thread));
++        this
++    }
++
++    /// Waits for what is being carried out and takes nothing more.
++    pub fn stop(&self) {
++        *self.on.write().unwrap() = false;
++        if let Some((jobs, thread)) = self.slow.lock().unwrap().take() {
++            drop(jobs);
++            let _ = thread.join();
++        }
++    }
++
++    fn now(&self) -> u64 {
++        self.start.elapsed().as_micros() as u64
++    }
++
++    fn pause(&self, now: u64) {
++        self.pause_until
++            .store(now + PAUSE.as_micros() as u64, Ordering::Relaxed);
++    }
++
++    fn take(&self) -> Option<u16> {
++        let mem = &self.runtime.mem;
++        let mut queue = self.queue.lock().unwrap();
++        loop {
++            let index = queue.pop(mem).map(|head| head.index);
++            // Always on: what another vCPU asks for meanwhile, it carries out itself.
++            let more = queue.enable_notification(mem).unwrap();
++            if index.is_some() || !more {
++                return index;
++            }
++        }
++    }
++
++    fn chain(&self, index: u16) -> Option<DescriptorChain<'_>> {
++        let (table, size) = {
++            let queue = self.queue.lock().unwrap();
++            (queue.desc_table, queue.actual_size())
++        };
++        DescriptorChain::checked_new(&self.runtime.mem, table, size, index)
++    }
++
++    /// Carries out a request. False: it was not, because it would have to wait for something.
++    fn serve(&self, index: u16) -> bool {
++        let rt = &self.runtime;
++        let result = self.chain(index).ok_or(FsError::InvalidHeaderLength);
++        let result = result.and_then(|chain| {
++            let reader = Reader::new(&rt.mem, chain.clone()).map_err(FsError::QueueReader)?;
++            let writer = Writer::new(&rt.mem, chain).map_err(FsError::QueueWriter)?;
++            let shm = rt.shm_region.as_ref().map(|shm| &shm.region);
++            rt.server
++                .handle_message(reader, writer, rt.allow_idmap, shm, &rt.map_sender)
++        });
++        let len = match result {
++            Ok(len) => len,
++            Err(FsError::WouldWait) => return false,
++            Err(e) => {
++                error!("error handling message: {e:?}");
++                0
++            }
++        };
++        let notify = {
++            let mut queue = self.queue.lock().unwrap();
++            if let Err(e) = queue.add_used(&rt.mem, index, len as u32) {
++                error!("failed to add used elements to the queue: {e:?}");
++            }
++            queue.needs_notification(&rt.mem).unwrap()
++        };
++        if notify {
++            rt.interrupt.signal_used_queue();
++        }
++        true
++    }
++
++    /// `serve` on a vCPU's thread: does not wait.
++    pub fn serve_as_vcpu(&self, index: u16) -> bool {
++        run_inline(|| without_downloads(|| self.serve(index)))
++    }
++
++    fn is_quick(&self, index: u16) -> bool {
++        let mem = &self.runtime.mem;
++        let Some(chain) = self.chain(index) else {
++            return false;
++        };
++        let (Ok(mut reader), Ok(writer)) = (Reader::new(mem, chain.clone()), Writer::new(mem, chain))
++        else {
++            return false;
++        };
++        let bytes = reader.available_bytes() + writer.available_bytes();
++        let Ok(header) = reader.read_obj::<InHeader>() else {
++            return false;
++        };
++        const QUICK: u64 = {
++            use Opcode::*;
++            let list = [
++                Lookup, Getattr, Setattr, Readlink, Symlink, Mknod, Mkdir, Unlink, Rmdir, Rename,
++                Link, Open, Read, Write, Release, Setxattr, Getxattr, Listxattr, Removexattr,
++                Flush, Opendir, Readdir, Releasedir, Access, Create, Readdirplus, Rename2, Lseek,
++            ];
++            let (mut bits, mut i) = (0, 0);
++            while i < list.len() {
++                bits |= 1 << list[i] as u32;
++                i += 1;
++            }
++            bits
++        };
++        // The headers come on top of the data.
++        header.opcode < 64 && QUICK & (1 << header.opcode) != 0 && bytes <= MAX_BYTES + 4096
++    }
++
++    /// Whether the vCPUs may do anything at the moment.
++    fn may_serve(&self, now: u64) -> bool {
++        let check = self.next_mounts_check.load(Ordering::Relaxed);
++        if now >= check
++            && self
++                .next_mounts_check
++                .compare_exchange(
++                    check,
++                    now + MOUNTS_CHECK.as_micros() as u64,
++                    Ordering::Relaxed,
++                    Ordering::Relaxed,
++                )
++                .is_ok()
++            && !on_the_macs_own_disk(&self.root)
++        {
++            self.pause(now);
++        }
++        // Where one vCPU is stuck, the others must not follow.
++        let stuck = |since: &AtomicU64| {
++            now.saturating_sub(since.load(Ordering::Relaxed)) > SLOW.as_micros() as u64
++        };
++        if self.busy_since.iter().any(stuck) {
++            self.pause(now);
++        }
++        now >= self.pause_until.load(Ordering::Relaxed)
++    }
++}
++
++impl BusWriteAction for InlineQueue {
++    fn execute(&self) {
++        let on = self.on.read().unwrap();
++        if !*on {
++            return;
++        }
++        while let Some(index) = self.take() {
++            let begin = self.now();
++            if self.may_serve(begin) && self.is_quick(index) {
++                let busy = &self.busy_since[current_vcpu().unwrap_or(0) as usize % 64];
++                busy.store(begin, Ordering::Relaxed);
++                let served = self.serve_as_vcpu(index);
++                let end = self.now();
++                busy.store(IDLE, Ordering::Relaxed);
++                if end - begin > SLOW.as_micros() as u64 {
++                    self.pause(end);
++                }
++                if served {
++                    continue;
++                }
++            }
++            if let Some((jobs, _)) = self.slow.lock().unwrap().as_ref() {
++                let _ = jobs.send(index);
++            }
++        }
++    }
++}
++
++/// Whether a request made by this thread has to give up instead of waiting.
++pub(super) fn must_not_wait() -> bool {
++    on_vcpu()
++}
++
++/// vCPUs wait for locks that such a thread holds, so it must not have to wait longer for a processor than they do.
++pub(super) fn like_a_vcpu() {
++    let class = libc::qos_class_t::QOS_CLASS_USER_INITIATED;
++    unsafe { libc::pthread_set_qos_class_self_np(class, 0) };
++}
++
++unsafe extern "C" {
++    fn setiopolicy_np(iotype: libc::c_int, scope: libc::c_int, policy: libc::c_int) -> libc::c_int;
++}
++
++/// A file of iCloud Drive or another provider may have its contents elsewhere. In `f`, macOS answers EDEADLK for it instead
++/// of fetching them.
++fn without_downloads<R>(f: impl FnOnce() -> R) -> R {
++    // <sys/resource.h>
++    const IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES: libc::c_int = 3;
++    const IOPOL_SCOPE_THREAD: libc::c_int = 1;
++    let set = |policy| unsafe {
++        setiopolicy_np(
++            IOPOL_TYPE_VFS_MATERIALIZE_DATALESS_FILES,
++            IOPOL_SCOPE_THREAD,
++            policy,
++        )
++    };
++    set(1); // off
++    let result = f();
++    set(0); // as the process
++    result
++}
++
++/// Whether `root` is on the disk that macOS itself runs from, with nothing mounted below it. Servers, USB disks that sleep
++/// and the like may leave a request without an answer for long, and the vCPU would stand still with it.
++fn on_the_macs_own_disk(root: &Path) -> bool {
++    let device = |path: &Path| path.metadata().map(|m| m.dev()).ok();
++    let own = device(Path::new("/System/Volumes/Data"));
++    if own.is_none() || device(root) != own {
++        return false;
++    }
++    let count = unsafe { libc::getfsstat(std::ptr::null_mut(), 0, libc::MNT_NOWAIT) };
++    let mut mounts: Vec<libc::statfs> = Vec::with_capacity(count.max(0) as usize + 8);
++    let bytes = mounts.capacity() * size_of::<libc::statfs>();
++    let count = unsafe { libc::getfsstat(mounts.as_mut_ptr(), bytes as i32, libc::MNT_NOWAIT) };
++    if count < 0 {
++        return false;
++    }
++    // Safe because macOS filled in that many.
++    unsafe { mounts.set_len(count as usize) };
++    mounts.iter().all(|m| {
++        let place = unsafe { CStr::from_ptr(m.f_mntonname.as_ptr()) };
++        !Path::new(OsStr::from_bytes(place.to_bytes())).starts_with(root)
++    })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn only_the_macs_own_disk_is_for_vcpus() {
++        assert!(on_the_macs_own_disk(&std::env::temp_dir().canonicalize().unwrap()));
++        assert!(!on_the_macs_own_disk(Path::new("/dev"))); // another file system
++        assert!(!on_the_macs_own_disk(Path::new("/System/Volumes/Data"))); // has /System/Volumes/Data/home in it
++        assert!(!on_the_macs_own_disk(Path::new("/missing")));
++    }
++}
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 28f2cbc..df09277 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -33,6 +33,7 @@ use super::super::filesystem::{
+     ListxattrReply, OpenOptions, SetattrValid, ZeroCopyReader, ZeroCopyWriter,
+ };
+ use super::super::fuse;
++use super::super::inline;
+ use super::super::inode_alloc::InodeAllocator;
+ use super::super::multikey::MultikeyBTreeMap;
+ pub use super::super::{CachePolicy, PermissionSemantics};
+@@ -42,6 +43,9 @@ const SECURITY_CAPABILITY: &[u8] = b"security.capability\0";
+ 
+ const MACOS_XATTR_PREFIX: &[u8] = b"com.apple.";
+ 
++/// How many names a vCPU lists itself, each with its attributes: about half a millisecond.
++const QUICK_NAMES: usize = 128;
++
+ const UID_MAX: u32 = u32::MAX - 1;
+ 
+ type Inode = u64;
+@@ -994,6 +998,18 @@ impl PassthroughFs {
+ 
+         let mut ds = data.dirstream.lock().unwrap();
+ 
++        // A large folder takes too long for a vCPU. A new one does not say yet how many names it has, but macOS does.
++        if inline::must_not_wait() {
++            let names = if offset == 0 {
++                data.file.read().unwrap().metadata()?.nlink() as usize
++            } else {
++                ds.entries.len()
++            };
++            if names > QUICK_NAMES {
++                return Err(io::Error::from_raw_os_error(libc::EDEADLK));
++            }
++        }
++
+         // We use offset == 0 as an indicator of this being either a fresh directory
+         // stream or a stream that has been rewound. If that's the case, make sure
+         // the cache will be refreshed.
+diff --git a/src/devices/src/virtio/fs/mod.rs b/src/devices/src/virtio/fs/mod.rs
+index 063504b..94fb9a2 100644
+--- a/src/devices/src/virtio/fs/mod.rs
++++ b/src/devices/src/virtio/fs/mod.rs
+@@ -3,13 +3,16 @@
+ //! little-endian sync queue count at byte 44, after the notification buffer
+ //! size slot. Synchronous queue i has index 1 + num_request_queues + i and
+ //! completes in the notifying vCPU thread.
+-//! Hiprio and normal requests use a worker and retain interrupt completions.
++//! Hiprio and normal requests use a worker and retain interrupt completions; on macOS the notifying vCPU
++//! thread carries out normal requests too.
+ 
+ mod augment_fs;
+ mod device;
+ #[allow(dead_code)]
+ mod filesystem;
+ pub mod fuse;
++#[cfg(target_os = "macos")]
++mod inline;
+ mod inode_alloc;
+ #[allow(dead_code)]
+ mod multikey;
+@@ -156,6 +159,8 @@ pub enum FsError {
+     InvalidXattrSize((u32, usize)),
+     QueueReader(DescriptorError),
+     QueueWriter(DescriptorError),
++    /// On a vCPU's thread: not carried out, another thread has to.
++    WouldWait,
+ }
+ 
+ type Result<T> = std::result::Result<T, FsError>;
+diff --git a/src/devices/src/virtio/fs/server.rs b/src/devices/src/virtio/fs/server.rs
+index 9a8c26b..cf362e4 100644
+--- a/src/devices/src/virtio/fs/server.rs
++++ b/src/devices/src/virtio/fs/server.rs
+@@ -1487,6 +1487,11 @@ fn reply_ok<T: ByteValued>(
+ }
+ 
+ fn reply_error(e: io::Error, unique: u64, mut w: Writer) -> Result<usize> {
++    // EDEADLK, translated or not
++    #[cfg(target_os = "macos")]
++    if super::inline::must_not_wait() && matches!(e.raw_os_error(), Some(libc::EDEADLK | 35)) {
++        return Err(Error::WouldWait);
++    }
+     let header = OutHeader {
+         len: size_of::<OutHeader>() as u32,
+         error: -e.raw_os_error().unwrap_or(libc::EIO),
+diff --git a/src/devices/src/virtio/fs/worker.rs b/src/devices/src/virtio/fs/worker.rs
+index dab522f..f7e089c 100644
+--- a/src/devices/src/virtio/fs/worker.rs
++++ b/src/devices/src/virtio/fs/worker.rs
+@@ -115,6 +115,8 @@ impl FsWorker {
+     }
+ 
+     fn work(mut self) {
++        #[cfg(target_os = "macos")]
++        super::inline::like_a_vcpu();
+         let stop_ev_fd = self.stop_fd.as_raw_fd();
+         let stop_token = self.queues.len() as u64;
+ 
+diff --git a/src/libkrun/src/api/device_builders.rs b/src/libkrun/src/api/device_builders.rs
+index 66244fe..03b7d5e 100644
+--- a/src/libkrun/src/api/device_builders.rs
++++ b/src/libkrun/src/api/device_builders.rs
+@@ -917,6 +917,10 @@ impl<'vmm> AttachDevice<'vmm> for FsDevice<'vmm> {
+                 ));
+             }
+             fs.set_num_sync_queues(ctx.num_sync_queues);
++            #[cfg(target_os = "macos")]
++            if ctx.num_sync_queues != 0 {
++                fs.serve_on_vcpus();
++            }
+             // Resolve overlay entries and opt-in exit-code ioctl
+             if let Some(overlay) = self.overlay {
+                 if overlay.exit_code_ioctl {

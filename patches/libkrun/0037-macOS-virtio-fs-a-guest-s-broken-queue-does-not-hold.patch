@@ -1,0 +1,118 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 10:21:27 +0100
+Subject: [PATCH] macOS virtio-fs: a guest's broken queue does not hold a vCPU,
+ and a one-shot file is found once
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/fs/augment_fs.rs   | 25 +++++++++++------------
+ src/devices/src/virtio/fs/device.rs       |  4 +++-
+ src/devices/src/virtio/fs/device_tests.rs | 15 ++++++++++++++
+ src/devices/src/virtio/fs/inline.rs       |  4 +++-
+ 4 files changed, 33 insertions(+), 15 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/augment_fs.rs b/src/devices/src/virtio/fs/augment_fs.rs
+index 073e551..c3d1aaa 100644
+--- a/src/devices/src/virtio/fs/augment_fs.rs
++++ b/src/devices/src/virtio/fs/augment_fs.rs
+@@ -169,20 +169,19 @@ impl<T: FileSystem<Inode = Inode, Handle = Handle>> FileSystem for AugmentFs<T>
+             if let Some(vnode) = inodes.get(&inode) {
+                 let one_shot = vnode.one_shot;
+                 let (st, timeout) = Self::virtual_stat(inode, vnode);
+-
+-                if one_shot {
+-                    drop(inodes);
+-                    self.name_to_inode.write().unwrap().remove(&key);
++                drop(inodes);
++
++                // Of two lookups at once, only one finds it.
++                if !one_shot || self.name_to_inode.write().unwrap().remove(&key).is_some() {
++                    return Ok(Entry {
++                        inode,
++                        generation: 0,
++                        attr: st,
++                        attr_flags: 0,
++                        attr_timeout: timeout,
++                        entry_timeout: timeout,
++                    });
+                 }
+-
+-                return Ok(Entry {
+-                    inode,
+-                    generation: 0,
+-                    attr: st,
+-                    attr_flags: 0,
+-                    attr_timeout: timeout,
+-                    entry_timeout: timeout,
+-                });
+             }
+         }
+         self.inner.lookup(ctx, parent, name)
+diff --git a/src/devices/src/virtio/fs/device.rs b/src/devices/src/virtio/fs/device.rs
+index 7977c88..504b3e2 100644
+--- a/src/devices/src/virtio/fs/device.rs
++++ b/src/devices/src/virtio/fs/device.rs
+@@ -494,6 +494,7 @@ impl VirtioDevice for Fs {
+         {
+             queue_evts.pop();
+             let queue = worker_queues.pop().unwrap();
++            let ready = queue.is_valid(&mem);
+             let runtime = inline::Runtime {
+                 mem: mem.clone(),
+                 interrupt: interrupt.clone(),
+@@ -502,7 +503,8 @@ impl VirtioDevice for Fs {
+                 shm_region: self.shm_region.clone(),
+                 map_sender: self.map_sender.clone(),
+             };
+-            self.inline = Some(InlineQueue::new(queue, cfg.root_dir.clone(), runtime));
++            // Without its queue set up, a guest can only notify in vain.
++            self.inline = ready.then(|| InlineQueue::new(queue, cfg.root_dir.clone(), runtime));
+         }
+ 
+         let worker = FsWorker::new(
+diff --git a/src/devices/src/virtio/fs/device_tests.rs b/src/devices/src/virtio/fs/device_tests.rs
+index 51ae081..6cf6c0d 100644
+--- a/src/devices/src/virtio/fs/device_tests.rs
++++ b/src/devices/src/virtio/fs/device_tests.rs
+@@ -625,3 +625,18 @@ fn linux_sends_the_pieces_of_a_direct_write_one_after_the_other() {
+     assert_eq!(flags & (ASYNC_READ | ASYNC_DIO), ASYNC_READ);
+     std::fs::remove_dir_all(dir).unwrap();
+ }
++
++#[test]
++#[cfg(target_os = "macos")]
++fn a_broken_ring_does_not_hold_a_vcpu() {
++    let mem = GuestMemoryMmap::from_ranges(&[(GuestAddress(0), 0x20000)]).unwrap();
++    let (mut device, dir) = shared_folder(&mem, "ring");
++    fuse_init(&mut device);
++    let (_, _) = device.publish(1, Opcode::Lookup, b"missing\0", 0);
++    let queue = &device.queues[1];
++    let last = queue.avail.idx.get().wrapping_sub(1);
++    queue.avail.ring[usize::from(last % queue.size())].set(u16::MAX); // no such descriptor
++    device.notify(1);
++    device.write_register(0x70, 0); // a reset neither hangs
++    std::fs::remove_dir_all(dir).unwrap();
++}
+diff --git a/src/devices/src/virtio/fs/inline.rs b/src/devices/src/virtio/fs/inline.rs
+index f8f0025..e3c713b 100644
+--- a/src/devices/src/virtio/fs/inline.rs
++++ b/src/devices/src/virtio/fs/inline.rs
+@@ -102,7 +102,8 @@ impl InlineQueue {
+     fn take(&self) -> Option<u16> {
+         let mem = &self.runtime.mem;
+         let mut queue = self.queue.lock().unwrap();
+-        loop {
++        // Twice, for a request that arrives in between. More is a guest's broken ring, which would never end.
++        for _ in 0..2 {
+             let index = queue.pop(mem).map(|head| head.index);
+             // Always on: what another vCPU asks for meanwhile, it carries out itself.
+             let more = queue.enable_notification(mem).unwrap();
+@@ -110,6 +111,7 @@ impl InlineQueue {
+                 return index;
+             }
+         }
++        None
+     }
+ 
+     fn chain(&self, index: u16) -> Option<DescriptorChain<'_>> {

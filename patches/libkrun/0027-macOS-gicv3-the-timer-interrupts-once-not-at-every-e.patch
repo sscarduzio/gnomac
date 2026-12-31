@@ -1,0 +1,164 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 08:37:00 +0100
+Subject: [PATCH] macOS gicv3: the timer interrupts once, not at every exit
+ while it is raised
+
+Until the guest had set its timer anew, each exit queued the interrupt again, and one more after that: 4 of 5 timer
+interrupts were for nothing, each two more exits. It is a level now, as in the architecture.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/legacy/vcpu.rs | 52 ++++++++++++++++++++++++++++++----
+ src/hvf/src/lib.rs             | 11 ++++---
+ 2 files changed, 54 insertions(+), 9 deletions(-)
+
+diff --git a/src/devices/src/legacy/vcpu.rs b/src/devices/src/legacy/vcpu.rs
+index 60338b0..2d16d22 100644
+--- a/src/devices/src/legacy/vcpu.rs
++++ b/src/devices/src/legacy/vcpu.rs
+@@ -56,6 +56,8 @@ struct PerCPUInterruptControllerState {
+     vcpuid: u64,
+     status: VcpuStatus,
+     pending_irqs: VecDeque<u32>,
++    /// The guest has the timer's interrupt, until its EOI.
++    vtimer_active: bool,
+     wfe_sender: Option<Sender<u32>>,
+ }
+ 
+@@ -97,7 +99,17 @@ impl PerCPUInterruptControllerState {
+     }
+ 
+     fn get_pending_irq(&mut self) -> u32 {
+-        self.pending_irqs.pop_front().unwrap_or(GIC_INTID_SPURIOUS)
++        let irq = self.pending_irqs.pop_front().unwrap_or(GIC_INTID_SPURIOUS);
++        self.vtimer_active |= irq == VTIMER_IRQ;
++        irq
++    }
++
++    fn set_vtimer_level(&mut self, raised: bool) {
++        if !raised {
++            self.pending_irqs.retain(|&irq| irq != VTIMER_IRQ);
++        } else if !self.vtimer_active && !self.pending_irqs.contains(&VTIMER_IRQ) {
++            self.set_irq_common(VTIMER_IRQ);
++        }
+     }
+ }
+ 
+@@ -115,6 +127,7 @@ impl VcpuList {
+                 vcpuid,
+                 status: VcpuStatus::Running,
+                 pending_irqs: VecDeque::new(),
++                vtimer_active: false,
+                 wfe_sender: None,
+             }));
+         }
+@@ -167,6 +180,9 @@ impl VcpuList {
+     }
+ 
+     fn end_of_interrupt(&self, vcpuid: u64, irq: u32) {
++        if irq == VTIMER_IRQ {
++            self.vcpus[vcpuid as usize].lock().unwrap().vtimer_active = false;
++        }
+         if irq < FIRST_SPI || irq as usize >= MAX_IRQ {
+             return;
+         }
+@@ -196,12 +212,12 @@ impl VcpuList {
+ }
+ 
+ impl Vcpus for VcpuList {
+-    fn set_vtimer_irq(&self, vcpuid: u64) {
++    fn set_vtimer_level(&self, vcpuid: u64, raised: bool) {
+         assert!(vcpuid < self.cpu_count);
+         self.vcpus[vcpuid as usize]
+             .lock()
+             .unwrap()
+-            .set_irq_common(VTIMER_IRQ);
++            .set_vtimer_level(raised);
+     }
+ 
+     fn should_wait(&self, vcpuid: u64) -> bool {
+@@ -328,8 +344,12 @@ impl Vcpus for VcpuList {
+                 self.end_of_interrupt(vcpuid, val as u32 & 0xff_ffff);
+                 true
+             }
+-            SYSREG_ICC_IGRPEN1_EL1
+-            | SYSREG_ICC_PMR_EL1
++            SYSREG_ICC_IGRPEN1_EL1 => {
++                // A kernel that starts knows of no interrupt that the one before it had.
++                self.vcpus[vcpuid as usize].lock().unwrap().vtimer_active = false;
++                true
++            }
++            SYSREG_ICC_PMR_EL1
+             | SYSREG_ICC_BPR1_EL1
+             | SYSREG_ICC_CTLR_EL1
+             | SYSREG_ICC_AP1R0_EL1
+@@ -340,3 +360,25 @@ impl Vcpus for VcpuList {
+         }
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn the_timer_interrupts_once_while_it_is_raised() {
++        let list = VcpuList::new(1);
++        set_current_vcpu(0);
++        list.set_vtimer_irq(0);
++        list.set_vtimer_level(0, true);
++        assert_eq!(list.get_pending_irq(0), VTIMER_IRQ);
++        list.set_vtimer_level(0, true); // not again before the EOI
++        assert_eq!(list.get_pending_irq(0), GIC_INTID_SPURIOUS);
++        assert!(list.handle_sysreg_write(0, SYSREG_ICC_EOIR1_EL1, VTIMER_IRQ as u64));
++        assert!(!list.has_pending_irq(0));
++        list.set_vtimer_level(0, true); // still raised after it
++        assert!(list.has_pending_irq(0));
++        list.set_vtimer_level(0, false); // set anew before the guest looked
++        assert!(!list.has_pending_irq(0));
++    }
++}
+diff --git a/src/hvf/src/lib.rs b/src/hvf/src/lib.rs
+index ec066fb..5b490d7 100644
+--- a/src/hvf/src/lib.rs
++++ b/src/hvf/src/lib.rs
+@@ -173,7 +173,10 @@ pub enum InterruptType {
+ }
+ 
+ pub trait Vcpus {
+-    fn set_vtimer_irq(&self, vcpuid: u64);
++    fn set_vtimer_irq(&self, vcpuid: u64) {
++        self.set_vtimer_level(vcpuid, true);
++    }
++    fn set_vtimer_level(&self, vcpuid: u64, raised: bool);
+     fn should_wait(&self, vcpuid: u64) -> bool;
+     fn has_pending_irq(&self, vcpuid: u64) -> bool;
+     fn get_pending_irq(&self, vcpuid: u64) -> u32;
+@@ -630,7 +633,8 @@ impl HvfVcpu<'_> {
+             .unwrap();
+         let irq_state = (ctl & (TMR_CTL_ENABLE | TMR_CTL_IMASK | TMR_CTL_ISTATUS))
+             == (TMR_CTL_ENABLE | TMR_CTL_ISTATUS);
+-        vcpu_list.set_vtimer_irq(self.vcpuid);
++        // The timer's interrupt is a level: it is there again after the EOI only while the timer still asks for it.
++        vcpu_list.set_vtimer_level(self.vcpuid, irq_state);
+         if !irq_state {
+             vcpu_set_vtimer_mask(self.vcpuid, false).unwrap();
+             self.vtimer_masked = false;
+@@ -665,6 +669,7 @@ impl HvfVcpu<'_> {
+     }
+ 
+     pub fn run(&mut self, vcpu_list: Arc<dyn Vcpus>) -> Result<VcpuExit<'_>, Error> {
++        self.hvf_sync_vtimer(vcpu_list.clone());
+         let pending_irq = vcpu_list.has_pending_irq(self.vcpuid);
+ 
+         if let Some(mmio_read) = self.pending_mmio_read.take()
+@@ -717,8 +722,6 @@ impl HvfVcpu<'_> {
+             }
+         }
+ 
+-        self.hvf_sync_vtimer(vcpu_list.clone());
+-
+         let syndrome = self.vcpu_exit.exception.syndrome;
+         let ec = (syndrome >> 26) & 0x3f;
+         match ec {

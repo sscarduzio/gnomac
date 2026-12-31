@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 10:28:32 +0100
+Subject: [PATCH] macOS virtio-fs: the times of a FIFO do not wait for a writer
+
+Setting the times by path opened the file, and opening a FIFO waits until
+somebody writes to it. utimensat needs no descriptor.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 33 +++++++++++++++----
+ 1 file changed, 26 insertions(+), 7 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index df71b0a..e608476 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -1580,14 +1580,14 @@ impl PassthroughFs {
+             // Safe because this doesn't modify any memory and we check the return value.
+             let res = match ihandle {
+                 InodeHandle::Fd(fd, _) => unsafe { libc::futimens(fd, tvs.as_ptr()) },
++                // By its path: opening a FIFO would wait for a writer.
+                 InodeHandle::Path(c_path) => unsafe {
+-                    let fd = libc::open(c_path.as_ptr(), libc::O_SYMLINK | libc::O_CLOEXEC);
+-                    if fd < 0 {
+-                        return Err(linux_error(io::Error::last_os_error()));
+-                    }
+-                    let res = libc::futimens(fd, tvs.as_ptr());
+-                    libc::close(fd);
+-                    res
++                    libc::utimensat(
++                        libc::AT_FDCWD,
++                        c_path.as_ptr(),
++                        tvs.as_ptr(),
++                        libc::AT_SYMLINK_NOFOLLOW,
++                    )
+                 },
+             };
+             if res < 0 {
+@@ -4318,4 +4318,23 @@ mod tests {
+         // A list that fails or doesn't fit sends the caller to ask directly.
+         assert!(has_override_xattr(|_, _| -1));
+     }
++
++    #[test]
++    fn the_times_of_a_fifo_do_not_wait_for_a_writer() {
++        let share = Share::with_file("fifo-times");
++        let path = share.dir.join("fifo");
++        let c = CString::new(path.to_str().unwrap()).unwrap();
++        assert_eq!(0, unsafe { libc::mkfifo(c.as_ptr(), 0o600) });
++        let fifo = share.inode("fifo");
++        let (done, answer) = std::sync::mpsc::channel();
++        let share = Arc::new(share);
++        let guest = share.clone();
++        std::thread::spawn(move || {
++            let mut attr = unsafe { MaybeUninit::<bindings::stat64>::zeroed().assume_init() };
++            attr.st_mtime = 1000;
++            done.send(guest.fs.setattr(CTX, fifo, attr, None, SetattrValid::MTIME).map(|_| ())).unwrap();
++        });
++        answer.recv_timeout(Duration::from_secs(5)).expect("waits for a writer").unwrap();
++        assert_eq!(std::os::unix::fs::MetadataExt::mtime(&path.metadata().unwrap()), 1000);
++    }
+ }

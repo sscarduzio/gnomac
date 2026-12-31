@@ -1,0 +1,557 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 10:21:27 +0100
+Subject: [PATCH] macOS virtio-fs: no ESTALE for an open file that the guest is
+ removing
+
+Between the removal and the moment its descriptor was kept, a request on another thread found neither. It waits for the
+removal now and goes on with the descriptor. Files that the host replaced still answer ESTALE.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 453 +++++++++++-------
+ 1 file changed, 268 insertions(+), 185 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index b6a7ba5..df71b0a 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -65,6 +65,8 @@ struct InodeData {
+     refcount: AtomicU64,
+     /// Of a file that the guest removed while it knew it: its path is no longer valid.
+     unlinked_fd: OnceLock<OwnedFd>,
++    /// Held from before the file is removed until its descriptor is in `unlinked_fd`.
++    removing: Mutex<()>,
+     // Each guest process that maps a file keeps its own handle open, so the read-only handles of
+     // an inode share one host file instead of holding one descriptor each.
+     read_only_file: Mutex<Weak<RwLock<File>>>,
+@@ -1083,7 +1085,7 @@ impl PassthroughFs {
+     ) -> io::Result<(Option<Handle>, OpenOptions)> {
+         let flags = self.parse_open_flags(flags as i32);
+ 
+-        let file = self.open_file(inode, flags, directory)?;
++        let file = self.or_by_descriptor(inode, || self.open_file(inode, flags, directory))?;
+ 
+         // If O_TRUNC and kill_priv (OPEN_KILL_SUIDGID), clear security.capability and suid/sgid
+         if (flags & libc::O_TRUNC) != 0 && kill_priv {
+@@ -1203,6 +1205,7 @@ impl PassthroughFs {
+                         dev: st.st_dev,
+                         refcount: AtomicU64::new(1),
+                         unlinked_fd: OnceLock::new(),
++                        removing: Mutex::new(()),
+                         read_only_file: Mutex::new(Weak::new()),
+                         is_symlink: AtomicBool::new(is_symlink),
+                         open_key: Mutex::new(None),
+@@ -1332,6 +1335,14 @@ impl PassthroughFs {
+     }
+ 
+     fn do_getattr(&self, ctx: &Context, inode: Inode) -> io::Result<(bindings::stat64, Duration)> {
++        self.or_by_descriptor(inode, || self.getattr_once(ctx, inode))
++    }
++
++    fn getattr_once(
++        &self,
++        ctx: &Context,
++        inode: Inode,
++    ) -> io::Result<(bindings::stat64, Duration)> {
+         let ihandle = self.inode_to_handle(inode, true)?;
+         let st = match ihandle {
+             InodeHandle::Path(c_path) => {
+@@ -1373,14 +1384,220 @@ impl PassthroughFs {
+         Ok(data.map(|data| (data, file.into())))
+     }
+ 
+-    /// If the inode already has a descriptor (e.g. another hard link was unlinked/overwritten earlier), that one stays: it is
++    /// Removes a file that `about_to_remove` returned. If the inode already has a descriptor (e.g. another hard link was unlinked/overwritten earlier), that one stays: it is
+     /// the same file. Closed with the inode.
+-    fn removed(&self, file: Option<(Arc<InodeData>, OwnedFd)>) {
+-        if let Some((data, fd)) = file {
+-            let _ = data.unlinked_fd.set(fd);
++    fn remove(
++        file: Option<(Arc<InodeData>, OwnedFd)>,
++        remove: impl FnOnce() -> libc::c_int,
++    ) -> io::Result<()> {
++        let result = |res| match res {
++            0 => Ok(()),
++            _ => Err(linux_error(io::Error::last_os_error())),
++        };
++        let Some((data, fd)) = file else {
++            return result(remove());
++        };
++        let _removing = data.removing.lock().unwrap();
++        result(remove())?;
++        let _ = data.unlinked_fd.set(fd);
++        Ok(())
++    }
++
++    /// Repeats a request if it did not find the file's path only because the guest itself was just removing the file: then
++    /// there is a descriptor for it. If the host removed or replaced the file, the error stands.
++    fn or_by_descriptor<R>(&self, inode: Inode, f: impl Fn() -> io::Result<R>) -> io::Result<R> {
++        let removed_by_guest = || {
++            let data = self.inodes.read().unwrap().get(&inode).cloned();
++            data.is_some_and(|data| {
++                drop(data.removing.lock().unwrap());
++                data.unlinked_fd.get().is_some()
++            })
++        };
++        match f() {
++            Err(e)
++                if matches!(e.raw_os_error(), Some(libc::ENOENT | LINUX_ESTALE))
++                    && removed_by_guest() =>
++            {
++                f()
++            }
++            result => result,
+         }
+     }
+ 
++    fn do_setattr(
++        &self,
++        ctx: Context,
++        inode: Inode,
++        attr: bindings::stat64,
++        handle: Option<Handle>,
++        valid: SetattrValid,
++    ) -> io::Result<(bindings::stat64, Duration)> {
++        // If we have a handle then use it otherwise get a new fd from the inode.
++        let ihandle = if let Some(handle) = handle {
++            let hd = self
++                .handles
++                .read()
++                .unwrap()
++                .get(&handle)
++                .filter(|hd| hd.inode == inode)
++                .cloned()
++                .ok_or_else(ebadf)?;
++
++            let fd = hd.file.read().unwrap().as_raw_fd();
++            InodeHandle::Fd(fd, Some(hd.file.clone()))
++        } else if self.is_gone(&ctx, inode) {
++            // Not from an open handle: chmod(path) would change the old file instead of the new.
++            return Err(io::Error::from_raw_os_error(LINUX_ESTALE));
++        } else {
++            self.inode_to_handle(inode, true)?
++        };
++
++        if valid.contains(SetattrValid::MODE) {
++            set_stat(
++                &ctx,
++                self.cfg.semantics,
++                &ihandle,
++                None,
++                None,
++                Some(attr.st_mode as u32),
++            )?
++        }
++
++        if valid.intersects(SetattrValid::UID | SetattrValid::GID) {
++            let uid = if valid.contains(SetattrValid::UID) {
++                attr.st_uid
++            } else {
++                // Cannot use -1 here because these are unsigned values.
++                u32::MAX
++            };
++            let gid = if valid.contains(SetattrValid::GID) {
++                attr.st_gid
++            } else {
++                // Cannot use -1 here because these are unsigned values.
++                u32::MAX
++            };
++
++            self.remove_security_capability(&ihandle);
++            let st = istat(&ctx, self.cfg.ownership(), &ihandle, false)?;
++
++            // Clear suid/sgid if UID or GID is being changed
++            let new_mode = clear_suid_sgid(st.st_mode as u32);
++            let new_mode = if new_mode != st.st_mode as u32 {
++                Some(new_mode)
++            } else {
++                None
++            };
++            set_stat(
++                &ctx,
++                self.cfg.semantics,
++                &ihandle,
++                Some(st),
++                Some((uid, gid)),
++                new_mode,
++            )?;
++        }
++
++        if valid.contains(SetattrValid::SIZE) {
++            // Safe because this doesn't modify any memory and we check the return value.
++            match ihandle {
++                InodeHandle::Fd(fd, _) => {
++                    let res = unsafe { libc::ftruncate(fd, attr.st_size) };
++                    if res < 0 {
++                        return Err(linux_error(io::Error::last_os_error()));
++                    }
++
++                    // Clear security.capability on truncate unconditionally
++                    self.remove_security_capability(&ihandle);
++                    let st = fstat(&ctx, self.cfg.ownership(), fd, false)?;
++                    let new_mode = clear_suid_sgid(st.st_mode as u32);
++                    if new_mode != st.st_mode as u32 {
++                        set_stat(
++                            &ctx,
++                            self.cfg.semantics,
++                            &ihandle,
++                            Some(st),
++                            None,
++                            Some(new_mode),
++                        )?;
++                    }
++                }
++                InodeHandle::Path(_) => {
++                    // There is no `ftruncateat` so we need to get a new fd and truncate it.
++                    let f = self.open_inode(inode, libc::O_NONBLOCK | libc::O_RDWR)?;
++                    let res = unsafe { libc::ftruncate(f.as_raw_fd(), attr.st_size) };
++                    if res < 0 {
++                        return Err(linux_error(io::Error::last_os_error()));
++                    }
++
++                    // Clear security.capability on truncate unconditionally
++                    //
++                    // Do this here even if it means duplicating the code above to be able to
++                    // reuse the FD we just opened, thus reducing the number of syscalls.
++                    let ihandle = InodeHandle::Fd(f.as_raw_fd(), None);
++                    self.remove_security_capability(&ihandle);
++                    let st = istat(&ctx, self.cfg.ownership(), &ihandle, false)?;
++                    let new_mode = clear_suid_sgid(st.st_mode as u32);
++                    if new_mode != st.st_mode as u32 {
++                        set_stat(
++                            &ctx,
++                            self.cfg.semantics,
++                            &ihandle,
++                            Some(st),
++                            None,
++                            Some(new_mode),
++                        )?;
++                    }
++                }
++            };
++        }
++
++        if valid.intersects(SetattrValid::ATIME | SetattrValid::MTIME) {
++            let mut tvs = [
++                libc::timespec {
++                    tv_sec: 0,
++                    tv_nsec: libc::UTIME_OMIT,
++                },
++                libc::timespec {
++                    tv_sec: 0,
++                    tv_nsec: libc::UTIME_OMIT,
++                },
++            ];
++
++            if valid.contains(SetattrValid::ATIME_NOW) {
++                tvs[0].tv_nsec = libc::UTIME_NOW;
++            } else if valid.contains(SetattrValid::ATIME) {
++                tvs[0].tv_sec = attr.st_atime;
++                tvs[0].tv_nsec = attr.st_atime_nsec;
++            }
++
++            if valid.contains(SetattrValid::MTIME_NOW) {
++                tvs[1].tv_nsec = libc::UTIME_NOW;
++            } else if valid.contains(SetattrValid::MTIME) {
++                tvs[1].tv_sec = attr.st_mtime;
++                tvs[1].tv_nsec = attr.st_mtime_nsec;
++            }
++
++            // Safe because this doesn't modify any memory and we check the return value.
++            let res = match ihandle {
++                InodeHandle::Fd(fd, _) => unsafe { libc::futimens(fd, tvs.as_ptr()) },
++                InodeHandle::Path(c_path) => unsafe {
++                    let fd = libc::open(c_path.as_ptr(), libc::O_SYMLINK | libc::O_CLOEXEC);
++                    if fd < 0 {
++                        return Err(linux_error(io::Error::last_os_error()));
++                    }
++                    let res = libc::futimens(fd, tvs.as_ptr());
++                    libc::close(fd);
++                    res
++                },
++            };
++            if res < 0 {
++                return Err(io::Error::last_os_error());
++            }
++        }
++
++        self.do_getattr(&ctx, inode)
++    }
++
+     fn do_unlink(
+         &self,
+         ctx: Context,
+@@ -1412,19 +1629,13 @@ impl PassthroughFs {
+         });
+ 
+         // Safe because this doesn't modify any memory and we check the return value.
+-        let res = unsafe { libc::unlinkat(fd, name.as_ptr(), flags) };
+-        let err = io::Error::last_os_error();
++        let result = Self::remove(file, || unsafe { libc::unlinkat(fd, name.as_ptr(), flags) });
+ 
+         if close_fd {
+             unsafe { libc::close(fd) };
+         }
+ 
+-        if res == 0 {
+-            self.removed(file);
+-            Ok(())
+-        } else {
+-            Err(linux_error(err))
+-        }
++        result
+     }
+ 
+     #[allow(clippy::too_many_arguments)]
+@@ -1751,6 +1962,7 @@ impl FileSystem for PassthroughFs {
+                 dev: st.st_dev,
+                 refcount: AtomicU64::new(2),
+                 unlinked_fd: OnceLock::new(),
++                        removing: Mutex::new(()),
+                 read_only_file: Mutex::new(Weak::new()),
+                 // Opened above with O_NOFOLLOW, which refuses one
+                 is_symlink: AtomicBool::new(false),
+@@ -2214,170 +2426,7 @@ impl FileSystem for PassthroughFs {
+         handle: Option<Handle>,
+         valid: SetattrValid,
+     ) -> io::Result<(bindings::stat64, Duration)> {
+-        // If we have a handle then use it otherwise get a new fd from the inode.
+-        let ihandle = if let Some(handle) = handle {
+-            let hd = self
+-                .handles
+-                .read()
+-                .unwrap()
+-                .get(&handle)
+-                .filter(|hd| hd.inode == inode)
+-                .cloned()
+-                .ok_or_else(ebadf)?;
+-
+-            let fd = hd.file.read().unwrap().as_raw_fd();
+-            InodeHandle::Fd(fd, Some(hd.file.clone()))
+-        } else if self.is_gone(&ctx, inode) {
+-            // Not from an open handle: chmod(path) would change the old file instead of the new.
+-            return Err(io::Error::from_raw_os_error(LINUX_ESTALE));
+-        } else {
+-            self.inode_to_handle(inode, true)?
+-        };
+-
+-        if valid.contains(SetattrValid::MODE) {
+-            set_stat(
+-                &ctx,
+-                self.cfg.semantics,
+-                &ihandle,
+-                None,
+-                None,
+-                Some(attr.st_mode as u32),
+-            )?
+-        }
+-
+-        if valid.intersects(SetattrValid::UID | SetattrValid::GID) {
+-            let uid = if valid.contains(SetattrValid::UID) {
+-                attr.st_uid
+-            } else {
+-                // Cannot use -1 here because these are unsigned values.
+-                u32::MAX
+-            };
+-            let gid = if valid.contains(SetattrValid::GID) {
+-                attr.st_gid
+-            } else {
+-                // Cannot use -1 here because these are unsigned values.
+-                u32::MAX
+-            };
+-
+-            self.remove_security_capability(&ihandle);
+-            let st = istat(&ctx, self.cfg.ownership(), &ihandle, false)?;
+-
+-            // Clear suid/sgid if UID or GID is being changed
+-            let new_mode = clear_suid_sgid(st.st_mode as u32);
+-            let new_mode = if new_mode != st.st_mode as u32 {
+-                Some(new_mode)
+-            } else {
+-                None
+-            };
+-            set_stat(
+-                &ctx,
+-                self.cfg.semantics,
+-                &ihandle,
+-                Some(st),
+-                Some((uid, gid)),
+-                new_mode,
+-            )?;
+-        }
+-
+-        if valid.contains(SetattrValid::SIZE) {
+-            // Safe because this doesn't modify any memory and we check the return value.
+-            match ihandle {
+-                InodeHandle::Fd(fd, _) => {
+-                    let res = unsafe { libc::ftruncate(fd, attr.st_size) };
+-                    if res < 0 {
+-                        return Err(linux_error(io::Error::last_os_error()));
+-                    }
+-
+-                    // Clear security.capability on truncate unconditionally
+-                    self.remove_security_capability(&ihandle);
+-                    let st = fstat(&ctx, self.cfg.ownership(), fd, false)?;
+-                    let new_mode = clear_suid_sgid(st.st_mode as u32);
+-                    if new_mode != st.st_mode as u32 {
+-                        set_stat(
+-                            &ctx,
+-                            self.cfg.semantics,
+-                            &ihandle,
+-                            Some(st),
+-                            None,
+-                            Some(new_mode),
+-                        )?;
+-                    }
+-                }
+-                InodeHandle::Path(_) => {
+-                    // There is no `ftruncateat` so we need to get a new fd and truncate it.
+-                    let f = self.open_inode(inode, libc::O_NONBLOCK | libc::O_RDWR)?;
+-                    let res = unsafe { libc::ftruncate(f.as_raw_fd(), attr.st_size) };
+-                    if res < 0 {
+-                        return Err(linux_error(io::Error::last_os_error()));
+-                    }
+-
+-                    // Clear security.capability on truncate unconditionally
+-                    //
+-                    // Do this here even if it means duplicating the code above to be able to
+-                    // reuse the FD we just opened, thus reducing the number of syscalls.
+-                    let ihandle = InodeHandle::Fd(f.as_raw_fd(), None);
+-                    self.remove_security_capability(&ihandle);
+-                    let st = istat(&ctx, self.cfg.ownership(), &ihandle, false)?;
+-                    let new_mode = clear_suid_sgid(st.st_mode as u32);
+-                    if new_mode != st.st_mode as u32 {
+-                        set_stat(
+-                            &ctx,
+-                            self.cfg.semantics,
+-                            &ihandle,
+-                            Some(st),
+-                            None,
+-                            Some(new_mode),
+-                        )?;
+-                    }
+-                }
+-            };
+-        }
+-
+-        if valid.intersects(SetattrValid::ATIME | SetattrValid::MTIME) {
+-            let mut tvs = [
+-                libc::timespec {
+-                    tv_sec: 0,
+-                    tv_nsec: libc::UTIME_OMIT,
+-                },
+-                libc::timespec {
+-                    tv_sec: 0,
+-                    tv_nsec: libc::UTIME_OMIT,
+-                },
+-            ];
+-
+-            if valid.contains(SetattrValid::ATIME_NOW) {
+-                tvs[0].tv_nsec = libc::UTIME_NOW;
+-            } else if valid.contains(SetattrValid::ATIME) {
+-                tvs[0].tv_sec = attr.st_atime;
+-                tvs[0].tv_nsec = attr.st_atime_nsec;
+-            }
+-
+-            if valid.contains(SetattrValid::MTIME_NOW) {
+-                tvs[1].tv_nsec = libc::UTIME_NOW;
+-            } else if valid.contains(SetattrValid::MTIME) {
+-                tvs[1].tv_sec = attr.st_mtime;
+-                tvs[1].tv_nsec = attr.st_mtime_nsec;
+-            }
+-
+-            // Safe because this doesn't modify any memory and we check the return value.
+-            let res = match ihandle {
+-                InodeHandle::Fd(fd, _) => unsafe { libc::futimens(fd, tvs.as_ptr()) },
+-                InodeHandle::Path(c_path) => unsafe {
+-                    let fd = libc::open(c_path.as_ptr(), libc::O_SYMLINK | libc::O_CLOEXEC);
+-                    if fd < 0 {
+-                        return Err(linux_error(io::Error::last_os_error()));
+-                    }
+-                    let res = libc::futimens(fd, tvs.as_ptr());
+-                    libc::close(fd);
+-                    res
+-                },
+-            };
+-            if res < 0 {
+-                return Err(io::Error::last_os_error());
+-            }
+-        }
+-
+-        self.do_getattr(&ctx, inode)
++        self.or_by_descriptor(inode, || self.do_setattr(ctx, inode, attr, handle, valid))
+     }
+ 
+     fn rename(
+@@ -2444,13 +2493,12 @@ impl FileSystem for PassthroughFs {
+         };
+         let doomed = doomed.flatten();
+ 
+-        let res = unsafe { libc::renamex_np(old_cpath.as_ptr(), new_cpath.as_ptr(), mflags) };
+-        let err = io::Error::last_os_error();
+-        if res == 0 {
+-            // If the rename overwrote a tracked inode, hand its preserved fd to
+-            // the inode store so later ops resolve by fd, not the vanished path.
+-            self.removed(doomed);
+-
++        // If the rename overwrites a tracked inode, that one keeps its descriptor, so later ops resolve by it, not the
++        // vanished path.
++        let result = Self::remove(doomed, || unsafe {
++            libc::renamex_np(old_cpath.as_ptr(), new_cpath.as_ptr(), mflags)
++        });
++        if result.is_ok() {
+             if ((flags as i32) & bindings::LINUX_RENAME_WHITEOUT) != 0 {
+                 let (host_mode, complete) = match self.cfg.semantics {
+                     PermissionSemantics::LinuxComplete => (0o600, true),
+@@ -2490,7 +2538,7 @@ impl FileSystem for PassthroughFs {
+ 
+             Ok(())
+         } else {
+-            Err(linux_error(err))
++            result
+         }
+     }
+ 
+@@ -4215,6 +4263,41 @@ mod tests {
+         assert!(unsafe { libc::fcntl(fd, libc::F_GETFD) } < 0);
+     }
+ 
++    #[test]
++    fn an_open_file_answers_while_the_guest_removes_it() {
++        let share = Share::with_file("removing");
++        let attr = unsafe { MaybeUninit::<bindings::stat64>::zeroed().assume_init() };
++        let flags = (libc::O_RDWR | libc::O_EXCL) as u32;
++        for i in 0..4000 {
++            fs::write(share.dir.join("new"), b"new").unwrap();
++            let (entry, handle, _) = share
++                .fs
++                .create(CTX, fuse::ROOT_ID, c"old", 0o644, false, flags, 0, Extensions::default())
++                .unwrap();
++            let start = std::sync::Barrier::new(2);
++            std::thread::scope(|s| {
++                s.spawn(|| {
++                    start.wait();
++                    for _ in 0..(i % 50) * 40 {
++                        std::hint::spin_loop();
++                    }
++                    // futimens(2) on the open file: Linux sends no handle.
++                    let now = SetattrValid::MTIME | SetattrValid::MTIME_NOW;
++                    share.fs.setattr(CTX, entry.inode, attr, None, now).unwrap();
++                });
++                start.wait();
++                if i % 2 == 0 {
++                    share.fs.rename(CTX, fuse::ROOT_ID, c"new", fuse::ROOT_ID, c"old", 0).unwrap();
++                    fs::remove_file(share.dir.join("old")).unwrap();
++                } else {
++                    share.fs.unlink(CTX, fuse::ROOT_ID, c"old").unwrap();
++                }
++            });
++            share.fs.do_release(entry.inode, handle.unwrap()).unwrap();
++            share.fs.forget(CTX, entry.inode, 1);
++        }
++    }
++
+     #[test]
+     fn test_has_override_xattr() {
+         let list = |names: &'static [u8]| {

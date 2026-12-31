@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 12:00:52 +0100
+Subject: [PATCH] macOS virtio-fs: exchanging two files has the names to itself
+
+macOS deadlocks in the kernel if several threads exchange files at once that
+overlap (RENAME_SWAP), and the process cannot even be killed. Linux locks the
+folders and files of a rename itself and never asks for that, but with
+requests on several threads a changed kernel could. An exchange now waits
+until no other rename, link or removal is under way, and they for it.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 68 ++++++++++++++++++-
+ 1 file changed, 67 insertions(+), 1 deletion(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index 8663672..a9396e3 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -16,7 +16,9 @@ use std::os::unix::net::UnixListener;
+ use std::path::{Path, PathBuf};
+ use std::ptr::{from_mut, null_mut, read_unaligned};
+ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+-use std::sync::{Arc, Mutex, OnceLock, RwLock, Weak};
++use std::sync::{
++    Arc, Mutex, OnceLock, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError, Weak,
++};
+ use std::time::Duration;
+ 
+ use crossbeam_channel::{Sender, unbounded};
+@@ -836,6 +838,33 @@ pub struct PassthroughFs {
+     cfg: Config,
+ }
+ 
++/// macOS can deadlock in the kernel, for good, if two threads exchange files at once that overlap. Linux never asks for that,
++/// but a changed kernel could. So an exchange has the names to itself. One lock for all devices, as folders may overlap too.
++static NAMES: RwLock<()> = RwLock::new(());
++
++/// To be held by everything that changes names. A vCPU does not wait for it.
++fn no_exchange() -> io::Result<RwLockReadGuard<'static, ()>> {
++    match NAMES.try_read() {
++        Err(TryLockError::WouldBlock) if inline::must_not_wait() => {
++            Err(io::Error::from_raw_os_error(libc::EDEADLK))
++        }
++        Err(TryLockError::WouldBlock) => Ok(NAMES.read().unwrap_or_else(|e| e.into_inner())),
++        Err(TryLockError::Poisoned(e)) => Ok(e.into_inner()),
++        Ok(guard) => Ok(guard),
++    }
++}
++
++fn exchange() -> io::Result<RwLockWriteGuard<'static, ()>> {
++    match NAMES.try_write() {
++        Err(TryLockError::WouldBlock) if inline::must_not_wait() => {
++            Err(io::Error::from_raw_os_error(libc::EDEADLK))
++        }
++        Err(TryLockError::WouldBlock) => Ok(NAMES.write().unwrap_or_else(|e| e.into_inner())),
++        Err(TryLockError::Poisoned(e)) => Ok(e.into_inner()),
++        Ok(guard) => Ok(guard),
++    }
++}
++
+ /// Whether opening a file failed because the host may not write to it, be it for
+ /// permissions, a read-only filesystem, or the file being executed right now. Matches Linux
+ /// errno values because open_inode() reports errors already translated by linux_error().
+@@ -1634,6 +1663,7 @@ impl PassthroughFs {
+         name: &CStr,
+         flags: libc::c_int,
+     ) -> io::Result<()> {
++        let _names = no_exchange()?;
+         let ihandle = self.inode_to_handle(parent, true)?;
+ 
+         let (fd, close_fd) = match ihandle {
+@@ -1733,6 +1763,7 @@ impl PassthroughFs {
+         // have to resort to actually creating the socket ourselves and
+         // dropping it.
+         if (mode as u16 & libc::S_IFMT) == libc::S_IFSOCK {
++            let _names = no_exchange()?;
+             // bind() follows a symlink at the end of its path, even a dangling one, which would
+             // make the socket wherever that points. So use a name nobody can have prepared, and
+             // move it into place; a rename follows nothing.
+@@ -2481,6 +2512,11 @@ impl FileSystem for PassthroughFs {
+             return Err(linux_error(io::Error::from_raw_os_error(libc::EINVAL)));
+         }
+ 
++        let names = if mflags & libc::RENAME_SWAP != 0 {
++            (None, Some(exchange()?))
++        } else {
++            (Some(no_exchange()?), None)
++        };
+         let old_cpath = self.name_to_path(olddir, oldname)?;
+         let new_cpath = self.name_to_path(newdir, newname)?;
+ 
+@@ -2527,6 +2563,7 @@ impl FileSystem for PassthroughFs {
+         let result = Self::remove(doomed, || unsafe {
+             libc::renamex_np(old_cpath.as_ptr(), new_cpath.as_ptr(), mflags)
+         });
++        drop(names);
+         if result.is_ok() {
+             if ((flags as i32) & bindings::LINUX_RENAME_WHITEOUT) != 0 {
+                 let (host_mode, complete) = match self.cfg.semantics {
+@@ -2608,6 +2645,7 @@ impl FileSystem for PassthroughFs {
+         // Not `link`, which follows a symlink.
+         let cwd = libc::AT_FDCWD;
+         // Safe because this doesn't modify any memory and we check the return value.
++        let _names = no_exchange()?;
+         let res = unsafe { libc::linkat(cwd, orig_c_path.as_ptr(), cwd, link_c_path.as_ptr(), 0) };
+         if res == 0 {
+             self.do_lookup(ctx, newparent, newname)
+@@ -4394,4 +4432,32 @@ mod tests {
+             assert_eq!(fs.getattr(CTX, file, None).unwrap().0.st_size, 4);
+         }
+     }
++
++    #[test]
++    fn an_exchange_has_the_names_to_itself() {
++        let share = Share::with_file("exchange");
++        let (fs, root) = (&share.fs, fuse::ROOT_ID);
++        fs::write(share.dir.join("other"), b"other").unwrap();
++        let file = share.inode("exchange");
++        let swap = bindings::LINUX_RENAME_EXCHANGE as u32;
++        // Of vCPUs: a request that would have to wait does nothing, and goes to the thread.
++        let busy = |result: io::Result<()>| {
++            assert_eq!(result.unwrap_err().raw_os_error(), Some(libc::EDEADLK));
++        };
++        let names = exchange().unwrap();
++        crate::legacy::run_inline(|| {
++            busy(fs.unlink(CTX, root, c"other"));
++            busy(fs.rename(CTX, root, c"other", root, c"exchange", 0));
++            busy(fs.rename(CTX, root, c"other", root, c"exchange", swap));
++            busy(fs.link(CTX, file, root, c"new").map(|_| ()));
++        });
++        drop(names);
++        let names = no_exchange().unwrap();
++        crate::legacy::run_inline(|| busy(fs.rename(CTX, root, c"other", root, c"exchange", swap)));
++        fs.link(CTX, file, root, c"new").unwrap();
++        drop(names);
++        fs.rename(CTX, root, c"other", root, c"exchange", swap).unwrap();
++        assert_eq!(fs::read(share.dir.join("exchange")).unwrap(), b"other");
++        assert_eq!(fs::read(share.dir.join("other")).unwrap(), b"contents");
++    }
+ }

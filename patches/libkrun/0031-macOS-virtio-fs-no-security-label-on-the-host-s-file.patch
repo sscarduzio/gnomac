@@ -1,0 +1,110 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 09:53:57 +0100
+Subject: [PATCH] macOS virtio-fs: no security label on the host's files where
+ the guest cannot read it
+
+With SELinux on, Linux sends a label with every new file. In the simplified modes it was stored as an extended attribute
+that the guest can never read back: a tenth of the server's time in an npm ci, and litter on the host's files.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 43 ++++++++++++++++---
+ 1 file changed, 38 insertions(+), 5 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index df09277..ed0d99c 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -1216,6 +1216,14 @@ impl PassthroughFs {
+         }
+     }
+ 
++    /// Likewise the guest could not read the label back, and the host's file would carry it around for nothing.
++    fn set_secctx(&self, file: &InodeHandle, secctx: SecContext, symlink: bool) -> io::Result<()> {
++        if self.cfg.xattr {
++            set_secctx(file, secctx, symlink)?;
++        }
++        Ok(())
++    }
++
+     /// Whether the guest may keep what it cached of a file or directory: the host's copy still
+     /// has the mtime, ctime and size it had at the previous open.
+     fn unchanged_since_last_open(&self, inode: Inode, file: &File) -> bool {
+@@ -1460,7 +1468,7 @@ impl PassthroughFs {
+ 
+             // Set security context
+             if let Some(secctx) = extensions.secctx {
+-                set_secctx(&ihandle, secctx, false)?
++                self.set_secctx(&ihandle, secctx, false)?
+             };
+ 
+             // For mknod, we're forced to store the mode as xattr even in
+@@ -1527,7 +1535,7 @@ impl PassthroughFs {
+         // Set security context
+         if let Some(secctx) = extensions.secctx {
+             let ihandle = InodeHandle::Path(c_path);
+-            set_secctx(&ihandle, secctx, false)?
++            self.set_secctx(&ihandle, secctx, false)?
+         };
+         self.do_lookup(ctx, parent, name)
+     }
+@@ -1912,7 +1920,7 @@ impl FileSystem for PassthroughFs {
+             let ihandle = InodeHandle::Path(c_path);
+             // Set security context
+             if let Some(secctx) = extensions.secctx {
+-                set_secctx(&ihandle, secctx, false)?
++                self.set_secctx(&ihandle, secctx, false)?
+             };
+ 
+             if complete {
+@@ -2101,7 +2109,7 @@ impl FileSystem for PassthroughFs {
+ 
+         // Set security context
+         if let Some(secctx) = extensions.secctx {
+-            set_secctx(&ihandle, secctx, false)?
++            self.set_secctx(&ihandle, secctx, false)?
+         };
+ 
+         // If O_TRUNC and kill_priv (OPEN_KILL_SUIDGID), clear security.capability.
+@@ -2602,7 +2610,7 @@ impl FileSystem for PassthroughFs {
+ 
+             // Set security context
+             if let Some(secctx) = extensions.secctx {
+-                set_secctx(&ihandle, secctx, true)?
++                self.set_secctx(&ihandle, secctx, true)?
+             };
+ 
+             let mut entry = self.do_lookup(ctx, parent, name)?;
+@@ -4194,6 +4202,31 @@ mod tests {
+         assert!(share.fs.handles.read().unwrap().is_empty());
+     }
+ 
++    #[test]
++    fn a_new_file_gets_a_security_label_only_where_the_guest_can_read_it() {
++        for (xattr, name) in [(true, "label-kept"), (false, "label-unseen")] {
++            let mut share = Share::with_file(name);
++            share.fs.cfg.xattr = xattr;
++            let label = SecContext {
++                name: c"security.selinux".into(),
++                secctx: b"label".to_vec(),
++            };
++            let extensions = Extensions {
++                secctx: Some(label),
++                ..Default::default()
++            };
++            let flags = (libc::O_RDWR | libc::O_EXCL) as u32;
++            share
++                .fs
++                .create(CTX, fuse::ROOT_ID, c"new", 0o644, false, flags, 0, extensions)
++                .unwrap();
++            let c = CString::new(share.dir.join("new").to_str().unwrap()).unwrap();
++            let name = c"security.selinux".as_ptr();
++            let size = unsafe { libc::getxattr(c.as_ptr(), name, std::ptr::null_mut(), 0, 0, 0) };
++            assert_eq!(size == 5, xattr);
++        }
++    }
++
+     #[test]
+     fn test_has_override_xattr() {
+         let list = |names: &'static [u8]| {

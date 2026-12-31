@@ -1,0 +1,213 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 10:21:26 +0100
+Subject: [PATCH] macOS virtio-fs: no vCPU asks where the folder lies
+
+stat() of a folder on a sleeping disk or a dead server takes long itself, and one vCPU after the other went into it. A
+thread asks now, and until it has an answer no vCPU serves.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ src/devices/src/virtio/fs/device_tests.rs |   2 +
+ src/devices/src/virtio/fs/inline.rs       | 113 +++++++++++++++++-----
+ 2 files changed, 91 insertions(+), 24 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/device_tests.rs b/src/devices/src/virtio/fs/device_tests.rs
+index b9af810..51ae081 100644
+--- a/src/devices/src/virtio/fs/device_tests.rs
++++ b/src/devices/src/virtio/fs/device_tests.rs
+@@ -524,6 +524,8 @@ fn fuse_init(device: &mut TestDevice) {
+     device.notify(1);
+     device.wait_for_worker(1, expected);
+     assert_eq!(device.response(1, expected, unique).error, 0);
++    let inline = device.fs.lock().unwrap().inline.clone().unwrap();
++    inline.wait_until_vcpus_may_serve();
+ }
+ 
+ #[test]
+diff --git a/src/devices/src/virtio/fs/inline.rs b/src/devices/src/virtio/fs/inline.rs
+index 87beeb8..f8f0025 100644
+--- a/src/devices/src/virtio/fs/inline.rs
++++ b/src/devices/src/virtio/fs/inline.rs
+@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, RwLock};
+ use std::thread::{self, JoinHandle};
+ use std::time::{Duration, Instant};
+ 
+-use crossbeam_channel::{Sender, unbounded};
++use crossbeam_channel::{Sender, bounded, unbounded};
+ use utils::worker_message::WorkerMessage;
+ use vm_memory::GuestMemoryMmap;
+ 
+@@ -29,7 +29,7 @@ const IDLE: u64 = u64::MAX;
+ /// A request that takes this long says that the Mac or its disk is slow: for a while the thread does everything.
+ const SLOW: Duration = Duration::from_millis(20);
+ const PAUSE: Duration = Duration::from_secs(2);
+-const MOUNTS_CHECK: Duration = Duration::from_secs(1);
++const DISK_CHECK: Duration = Duration::from_secs(1);
+ 
+ pub(super) struct Runtime {
+     pub mem: GuestMemoryMmap,
+@@ -46,11 +46,9 @@ pub(super) struct InlineQueue {
+     /// Whether the device is on. Held while a vCPU carries out a request.
+     on: RwLock<bool>,
+     slow: Mutex<Option<(Sender<u16>, JoinHandle<()>)>>,
+-    root: PathBuf,
+-    start: Instant,
+-    /// Until when, in microseconds since `start`, the vCPUs leave everything to the thread.
++    /// Until when, in microseconds since the start, the vCPUs leave everything to the thread.
+     pause_until: AtomicU64,
+-    next_mounts_check: AtomicU64,
++    disk: DiskCheck,
+     /// Since when each vCPU has been at a request; `IDLE`: it is not.
+     busy_since: [AtomicU64; 64],
+     runtime: Runtime,
+@@ -58,14 +56,13 @@ pub(super) struct InlineQueue {
+ 
+ impl InlineQueue {
+     pub fn new(queue: Queue, root: PathBuf, runtime: Runtime) -> Arc<Self> {
++        let root = root.canonicalize().unwrap_or(root);
+         let this = Arc::new(Self {
+             queue: Mutex::new(queue),
+             on: RwLock::new(true),
+             slow: Mutex::new(None),
+-            root: root.canonicalize().unwrap_or(root),
+-            start: Instant::now(),
++            disk: DiskCheck::new(move || on_the_macs_own_disk(&root)),
+             pause_until: AtomicU64::new(0),
+-            next_mounts_check: AtomicU64::new(0),
+             busy_since: [const { AtomicU64::new(IDLE) }; 64],
+             runtime,
+         });
+@@ -94,7 +91,7 @@ impl InlineQueue {
+     }
+ 
+     fn now(&self) -> u64 {
+-        self.start.elapsed().as_micros() as u64
++        self.disk.now()
+     }
+ 
+     fn pause(&self, now: u64) {
+@@ -155,6 +152,13 @@ impl InlineQueue {
+         true
+     }
+ 
++    #[cfg(test)]
++    pub fn wait_until_vcpus_may_serve(&self) {
++        while !self.may_serve(self.now()) {
++            thread::yield_now();
++        }
++    }
++
+     /// `serve` on a vCPU's thread: does not wait.
+     pub fn serve_as_vcpu(&self, index: u16) -> bool {
+         run_inline(|| without_downloads(|| self.serve(index)))
+@@ -193,20 +197,8 @@ impl InlineQueue {
+ 
+     /// Whether the vCPUs may do anything at the moment.
+     fn may_serve(&self, now: u64) -> bool {
+-        let check = self.next_mounts_check.load(Ordering::Relaxed);
+-        if now >= check
+-            && self
+-                .next_mounts_check
+-                .compare_exchange(
+-                    check,
+-                    now + MOUNTS_CHECK.as_micros() as u64,
+-                    Ordering::Relaxed,
+-                    Ordering::Relaxed,
+-                )
+-                .is_ok()
+-            && !on_the_macs_own_disk(&self.root)
+-        {
+-            self.pause(now);
++        if !self.disk.is_good(now) {
++            return false;
+         }
+         // Where one vCPU is stuck, the others must not follow.
+         let stuck = |since: &AtomicU64| {
+@@ -281,6 +273,63 @@ fn without_downloads<R>(f: impl FnOnce() -> R) -> R {
+     result
+ }
+ 
++/// Finds out whether the folder is one for vCPUs. On a thread, because the question alone can take as long as a sleeping disk
++/// or a server that does not answer.
++struct DiskCheck {
++    start: Instant,
++    next: AtomicU64,
++    good_until: Arc<AtomicU64>,
++    ask: Sender<()>,
++}
++
++impl DiskCheck {
++    fn new(check: impl Fn() -> bool + Send + 'static) -> Self {
++        let start = Instant::now();
++        let (ask, questions) = bounded(1);
++        let good_until = Arc::new(AtomicU64::new(0));
++        let result = Arc::clone(&good_until);
++        // Ends with the last sender. Nobody waits for it: it may be stuck.
++        thread::Builder::new()
++            .name("fs disk check".into())
++            .spawn(move || {
++                like_a_vcpu();
++                for () in questions {
++                    let begin = start.elapsed();
++                    let until = if check() { begin + 2 * DISK_CHECK } else { Duration::ZERO };
++                    result.store(until.as_micros() as u64, Ordering::Relaxed);
++                }
++            })
++            .unwrap();
++        let this = Self {
++            start,
++            next: AtomicU64::new(0),
++            good_until,
++            ask,
++        };
++        this.is_good(0);
++        this
++    }
++
++    fn now(&self) -> u64 {
++        self.start.elapsed().as_micros() as u64
++    }
++
++    /// Goes by the last answer, if that is not too old, and asks again once a second.
++    fn is_good(&self, now: u64) -> bool {
++        let next = self.next.load(Ordering::Relaxed);
++        let later = now + DISK_CHECK.as_micros() as u64;
++        if now >= next
++            && self
++                .next
++                .compare_exchange(next, later, Ordering::Relaxed, Ordering::Relaxed)
++                .is_ok()
++        {
++            let _ = self.ask.try_send(());
++        }
++        now < self.good_until.load(Ordering::Relaxed)
++    }
++}
++
+ /// Whether `root` is on the disk that macOS itself runs from, with nothing mounted below it. Servers, USB disks that sleep
+ /// and the like may leave a request without an answer for long, and the vCPU would stand still with it.
+ fn on_the_macs_own_disk(root: &Path) -> bool {
+@@ -308,6 +357,22 @@ fn on_the_macs_own_disk(root: &Path) -> bool {
+ mod tests {
+     use super::*;
+ 
++    #[test]
++    fn nobody_waits_for_the_disk_check() {
++        let (answer, answers) = bounded(0);
++        let disk = DiskCheck::new(move || answers.recv().unwrap_or(false));
++        assert!(!disk.is_good(1)); // no answer yet
++        answer.send(true).unwrap();
++        while !disk.is_good(1) {
++            thread::yield_now();
++        }
++        assert!(!disk.is_good(10_000_000)); // too old, and the next one hangs
++        answer.send(false).unwrap();
++        while disk.is_good(1) {
++            thread::yield_now();
++        }
++    }
++
+     #[test]
+     fn only_the_macs_own_disk_is_for_vcpus() {
+         assert!(on_the_macs_own_disk(&std::env::temp_dir().canonicalize().unwrap()));

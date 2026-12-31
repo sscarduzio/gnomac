@@ -1,0 +1,109 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Simone Scarduzio <scarduzio@gmail.com>
+Date: Wed, 30 Dec 2026 09:24:03 +0100
+Subject: [PATCH] macOS virtio-fs: no removal of security.capability where the
+ guest cannot see it
+
+At every write and create the server removed an attribute that Linux can neither set nor read in the simplified modes:
+10 % of the server's time in an npm ci.
+
+Co-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>
+---
+ .../src/virtio/fs/macos/passthrough.rs        | 35 +++++++++++++++----
+ 1 file changed, 29 insertions(+), 6 deletions(-)
+
+diff --git a/src/devices/src/virtio/fs/macos/passthrough.rs b/src/devices/src/virtio/fs/macos/passthrough.rs
+index e3c0d72..1a618df 100644
+--- a/src/devices/src/virtio/fs/macos/passthrough.rs
++++ b/src/devices/src/virtio/fs/macos/passthrough.rs
+@@ -1060,7 +1060,7 @@ impl PassthroughFs {
+             let fd = file.read().unwrap().as_raw_fd();
+             let ihandle = InodeHandle::Fd(fd);
+ 
+-            remove_security_capability(&ihandle);
++            self.remove_security_capability(&ihandle);
+ 
+             if let Ok(st) = fstat(ctx, self.cfg.ownership(), fd, false) {
+                 let new_mode = clear_suid_sgid(st.st_mode as u32);
+@@ -1195,6 +1195,14 @@ impl PassthroughFs {
+         })
+     }
+ 
++    /// Without extended attributes the guest can neither set nor see this one, so there is nothing to remove, and asking
++    /// macOS at every write costs a tenth of an `npm ci`.
++    fn remove_security_capability(&self, file: &InodeHandle) {
++        if self.cfg.xattr {
++            remove_security_capability(file);
++        }
++    }
++
+     /// Whether the guest may keep what it cached of a file or directory: the host's copy still
+     /// has the mtime, ctime and size it had at the previous open.
+     fn unchanged_since_last_open(&self, inode: Inode, file: &File) -> bool {
+@@ -2082,7 +2090,7 @@ impl FileSystem for PassthroughFs {
+         // We don't need to clear suid/sgid here because we've just updated them
+         // unconditionally above.
+         if (flags & libc::O_TRUNC) != 0 && kill_priv {
+-            remove_security_capability(&ihandle);
++            self.remove_security_capability(&ihandle);
+         }
+ 
+         // Safe because we just opened this fd.
+@@ -2181,7 +2189,7 @@ impl FileSystem for PassthroughFs {
+             let fd = f.as_raw_fd();
+             let ihandle = InodeHandle::Fd(fd);
+ 
+-            remove_security_capability(&ihandle);
++            self.remove_security_capability(&ihandle);
+ 
+             if let Ok(st) = fstat(&ctx, self.cfg.ownership(), fd, false) {
+                 let new_mode = clear_suid_sgid(st.st_mode as u32);
+@@ -2266,7 +2274,7 @@ impl FileSystem for PassthroughFs {
+                 u32::MAX
+             };
+ 
+-            remove_security_capability(&ihandle);
++            self.remove_security_capability(&ihandle);
+             let st = istat(&ctx, self.cfg.ownership(), &ihandle, false)?;
+ 
+             // Clear suid/sgid if UID or GID is being changed
+@@ -2296,7 +2304,7 @@ impl FileSystem for PassthroughFs {
+                     }
+ 
+                     // Clear security.capability on truncate unconditionally
+-                    remove_security_capability(&ihandle);
++                    self.remove_security_capability(&ihandle);
+                     let st = fstat(&ctx, self.cfg.ownership(), fd, false)?;
+                     let new_mode = clear_suid_sgid(st.st_mode as u32);
+                     if new_mode != st.st_mode as u32 {
+@@ -2323,7 +2331,7 @@ impl FileSystem for PassthroughFs {
+                     // Do this here even if it means duplicating the code above to be able to
+                     // reuse the FD we just opened, thus reducing the number of syscalls.
+                     let ihandle = InodeHandle::Fd(f.as_raw_fd());
+-                    remove_security_capability(&ihandle);
++                    self.remove_security_capability(&ihandle);
+                     let st = istat(&ctx, self.cfg.ownership(), &ihandle, false)?;
+                     let new_mode = clear_suid_sgid(st.st_mode as u32);
+                     if new_mode != st.st_mode as u32 {
+@@ -4103,6 +4111,21 @@ mod tests {
+         assert_eq!(through.f_blocks, own.f_blocks);
+     }
+ 
++    #[test]
++    fn the_capability_attribute_is_left_alone_where_the_guest_cannot_see_it() {
++        for (xattr, left) in [(true, false), (false, true)] {
++            let mut share = Share::with_file(if xattr { "cap-seen" } else { "cap-unseen" });
++            share.fs.cfg.xattr = xattr;
++            let path = share.dir.join(if xattr { "cap-seen" } else { "cap-unseen" });
++            let c = CString::new(path.to_str().unwrap()).unwrap();
++            let name = SECURITY_CAPABILITY.as_ptr() as *const libc::c_char;
++            assert_eq!(0, unsafe { libc::setxattr(c.as_ptr(), name, b"x".as_ptr().cast(), 1, 0, 0) });
++            share.fs.remove_security_capability(&InodeHandle::Path(c.clone()));
++            let size = unsafe { libc::getxattr(c.as_ptr(), name, std::ptr::null_mut(), 0, 0, 0) };
++            assert_eq!(size == 1, left);
++        }
++    }
++
+     #[test]
+     fn test_has_override_xattr() {
+         let list = |names: &'static [u8]| {
