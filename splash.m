@@ -49,8 +49,8 @@ bool splash_desktop(const void *p, size_t row, int w, int h) { int lit = 0;
 // The Mac's own log-out is refused meanwhile: the questions have to be answered first.
 static void ssh(NSString *cmd, void (^then)(bool ok)) { NSTask *t = in_linux(cmd);
     t.terminationHandler = ^(NSTask *x) { bool ok = x.terminationStatus == 0; dispatch_async(dispatch_get_main_queue(), ^{ then(ok); }); }; [t launch]; }
-static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to reach it, then 60 s for it to finish
-    ssh(@"sudo poweroff", ^(bool ok) { if (!ok && CACurrentMediaTime() < end) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ force(end); }); return; }
+static void force(CFTimeInterval end) { // Linux may still be starting: 15 s to reach it, then 60 s for it to finish. -i: also during an installation, which would refuse it and then be cut off
+    ssh(@"sudo systemctl poweroff -i", ^(bool ok) { if (!ok && CACurrentMediaTime() < end) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ force(end); }); return; }
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, ok ? 60 * NSEC_PER_SEC : 0), dispatch_get_main_queue(), ^{ fprintf(stderr, "Linux did not %s, closing anyway\n", ok ? "finish" : "answer"); exit(1); }); }); }
 // "Gnomac Settings", here or in Linux, is a word for the app, which listens on vm/open.sock. No Gnomac beside us (plain Gnomac Next): no button, no menu item
 static NSString *gnomac(void) { return [NSBundle.mainBundle pathForAuxiliaryExecutable:@"Gnomac"]; }
@@ -60,7 +60,7 @@ static void ask_until(CFTimeInterval end) { if (ask() || CACurrentMediaTime() > 
 @interface Menu : NSObject <NSApplicationDelegate> @end
 @implementation Menu
 - (void)force { static bool going; if (going) return; going = true; splash_show("Closing your desktop"); say(@"Closing your desktop"); force(CACurrentMediaTime() + 15); }
-- (void)still { NSWindow *w = NSApp.windows.firstObject; if (w.attachedSheet) return; NSAlert *a = [NSAlert new]; a.messageText = @"Linux is still open"; a.informativeText = @"A program there may be asking about unsaved work. Shutting down now loses it.";
+- (void)still { NSWindow *w = NSApp.windows.firstObject; if (w.attachedSheet) return; NSAlert *a = [NSAlert new]; a.messageText = @"Linux is still open"; a.informativeText = @"A program there may be asking about unsaved work, or something is still being installed. Shutting down now loses that work and can break the installation.";
     [a addButtonWithTitle:@"Go Back"]; [a addButtonWithTitle:@"Shut Down Anyway"].hasDestructiveAction = YES;
     [a beginSheetModalForWindow:w completionHandler:^(NSModalResponse r) { if (r == NSAlertSecondButtonReturn) [self force]; }]; }
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)a { static CFTimeInterval last; CFTimeInterval now = CACurrentMediaTime();
