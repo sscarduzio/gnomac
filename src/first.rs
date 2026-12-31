@@ -20,7 +20,7 @@ use std::time::Duration;
 /// The Fedora release new machines get. Bump it with `IMAGE`, and only after a full e2e on the new release.
 pub const FEDORA: &str = "45";
 /// Releases Gnomac has been tested on: setup refuses others (a future Fedora 46 machine, for example).
-pub const TESTED: &[&str] = &["44", "45"];
+pub const TESTED: &[&str] = &["45"];
 /// Linux's user.
 const USER: &str = "t";
 /// What Linux sees; on the Mac the disk takes only what is in use.
@@ -77,7 +77,12 @@ pub fn refuse(m: &Machine, desktop: Desktop) -> Result<(), String> {
         return Err(format!("machine '{}' exists but is {}, not {system}", m.name, m.system()));
     }
     if desktop.on_fedora() && !TESTED.contains(&m.version.as_str()) {
-        return Err(format!("machine '{}' runs Fedora {}, which Gnomac hasn't been tested on yet (tested: {})", m.name, m.version, TESTED.join(", ")));
+        return Err(format!(
+            "machine '{}' runs Fedora {}, which this version of Gnomac is not for (it is for Fedora {})",
+            m.name,
+            m.version,
+            TESTED.join(", ")
+        ));
     }
     Ok(())
 }
@@ -783,8 +788,13 @@ mod tests {
     fn machines_of_another_system_are_refused() {
         let m = |distro: &str, version: &str| Machine { distro: distro.into(), version: version.into(), ..Default::default() };
         let ok = |distro, version, d| refuse(&m(distro, version), d).is_ok();
-        assert!(ok("fedora", "45", Desktop::Gnome) && ok("fedora", "44", Desktop::Kde) && ok("archlinux", "", Desktop::Omarchy));
-        assert!(!ok("fedora", "46", Desktop::Gnome) && !ok("archlinux", "", Desktop::Kde) && !ok("fedora", "45", Desktop::Omarchy));
+        assert!(ok("fedora", "45", Desktop::Gnome) && ok("fedora", "45", Desktop::Kde) && ok("archlinux", "", Desktop::Omarchy));
+        assert!(
+            !ok("fedora", "44", Desktop::Gnome)
+                && !ok("fedora", "46", Desktop::Gnome)
+                && !ok("archlinux", "", Desktop::Kde)
+                && !ok("fedora", "45", Desktop::Omarchy)
+        );
         assert!(TESTED.contains(&FEDORA) && IMAGE.path.contains(&format!("/{FEDORA}/")));
         assert!(crate::provision::bash_syntax_ok(CHECK));
     }

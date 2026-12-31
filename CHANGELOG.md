@@ -32,6 +32,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **Trackpad:** pages in Chrome and Firefox stay with your fingers; Chrome followed a tenth of a second late. Websites that you installed as apps from
   Chrome's own menu start Chrome without this, unless it is open already.
 - **Omarchy:** a third desktop to choose next to GNOME and KDE Plasma, straight from Omarchy's own servers, in a machine of its own.
+- **Fedora 45 only.** Fedora 44 is no longer supported.
 - **Machines from Gnomac 0.3 and older stay in OrbStack, untouched:** this version sets up a new one, on an engine of its own.
 
 ## 0.3.2 - 2026-12-27

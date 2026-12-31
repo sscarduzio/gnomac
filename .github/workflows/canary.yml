@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fedora: ["44", "45"]
+        fedora: ["45"]
     container: fedora:${{ matrix.fedora }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -76,7 +76,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        fedora: ["44", "45"]
+        fedora: ["45"]
     container:
       image: fedora:${{ matrix.fedora }}
       options: --cap-add=SYS_NICE  # KWin's file capability: without it the container may not run it
@@ -98,6 +98,7 @@ jobs:
           for f in $(nm -D --defined-only $HOLD | grep -oE '_ZNK?4KWin[A-Za-z0-9_]+') _ZN4KWin14GraphicsBuffer3refEv _ZN4KWin14GraphicsBuffer5unrefEv; do
             nm -D --defined-only /usr/lib64/libkwin.so.6 | grep " $f\$" >/dev/null || { echo "::error::KWin has no $f"; exit 1; }
           done
+          XDG_RUNTIME_DIR=$(mktemp -d); export XDG_RUNTIME_DIR  # without one the wrapper crashes
           kwin_wayland --help | grep -- --no-lockscreen && kwin_wayland_wrapper --help | grep -- --xwayland
       - name: What we override in Plasma is still where we override it
         run: |

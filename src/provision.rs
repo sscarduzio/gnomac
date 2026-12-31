@@ -866,13 +866,9 @@ mod tests {
         for (id, _) in EXTRAS {
             assert!(STEPS.iter().any(|s| s.id == *id && s.extra));
         }
-        // the extension loads only on listed Shell versions: (Fedora, its GNOME) for every Fedora tested, incl. the
-        // canary's (.github/workflows/canary.yml) and the image's
+        // the extension loads only on listed Shell versions: Fedora 45 has GNOME 51 (as the canary, .github/workflows/canary.yml)
         let meta = asset("gnome-ext/gnomac@gnomac/metadata.json");
-        for (fedora, gnome) in [("44", "50"), ("45", "51")] {
-            assert!(meta.contains(&format!("\"{gnome}\"")), "extension's shell-version lacks GNOME {gnome} (Fedora {fedora})");
-        }
-        assert!(["44", "45"].contains(&crate::first::FEDORA), "add the image's Fedora to the list above");
+        assert!(crate::first::FEDORA == "45" && meta.contains("\"51\""), "another Fedora: list its GNOME in the extension's shell-version, and both here");
     }
 
     #[test]

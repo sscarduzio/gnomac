@@ -57,7 +57,6 @@ M1 Max, macOS 27.0.1, Fedora 45 and Omarchy on Arch Linux. Each machine was made
   By hand because of macOS 27 (on 2026-12-30 the Mac heard nothing for 10 minutes): open the machine from Gnomac's window, not from Terminal, and sign in with the
   phone twice, with Gnomac's window open and with it closed. `log show --last 5m --predicate 'process == "bluetoothd" AND eventMessage CONTAINS "delivered"'` must not say 0.
 - The Mac's swipes: the runs hand the window made-up ones (distance, back and forward). Real fingers by hand, before a release that changes scrolling: the same, and scroll a wide table, let a long page run on.
-- Fedora 44: the canary builds everything for it; the end-to-end runs use the release new machines get.
 
 ## Found by these tests
 | Bug | Effect | Fix |

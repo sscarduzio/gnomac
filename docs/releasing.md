@@ -27,8 +27,8 @@
 4. Screenshots in `docs/screenshots/` (used by README and docs/guide.md): retake them when a page changes.
    `GNOMAC_PAGE=<n> dist/Gnomac.app/Contents/MacOS/Gnomac` opens on page n; capture with `screencapture -o -l<window id>`.
 
-`.github/workflows/canary.yml` runs weekly (and on PRs touching what it builds): in `fedora:44` and
-`fedora:45` containers on arm64 it installs GNOME as setup does and checks that our Shell extension is
+`.github/workflows/canary.yml` runs weekly (and on PRs touching what it builds): in a
+`fedora:45` container on arm64 it installs GNOME as setup does and checks that our Shell extension is
 for that GNOME; for KDE it
 installs setup's packages, builds the key helper and checks that KWin still takes the options Gnomac starts it with. Red means the next Repair on that Fedora would fail:
 fix it before a user hits it. When adding a Fedora, add it there and to `steps_well_formed` (the extension's shell-version).
