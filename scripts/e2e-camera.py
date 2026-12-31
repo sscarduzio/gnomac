@@ -2,7 +2,7 @@
 # The machine's part of e2e-camera.sh: Chrome, in the desktop, on a page that opens the camera and the microphone and says twice a second what it gets.
 #   e2e-camera.py SECONDS     a line for each: camera=NAME|none picture=red|dark|none sound=HERTZ|speaker-stands-still
 # (Chrome hears here only while Linux's speaker plays, and with the lid closed the Mac's seems to stop: that says nothing about the microphone)
-import http.server, json, os, shutil, subprocess, sys, tempfile, threading, time
+import http.server, json, shutil, subprocess, sys, tempfile, threading, time
 
 PAGE = b'''<!doctype html><title>camera test</title><video id=v autoplay muted></video><script>
 const x = new OffscreenCanvas(16, 9).getContext('2d', {willReadFrequently: true}), open = what => navigator.mediaDevices.getUserMedia(what).catch(e => null);

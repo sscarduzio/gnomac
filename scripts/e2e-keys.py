@@ -25,7 +25,7 @@ def type_(lines):
     GLib.timeout_add(1200, second)
     p = subprocess.Popen(["sudo", "-n", "python3", __file__, "type"], stdin=subprocess.PIPE)
     p.stdin.write("".join(k + "\n" for k in lines).encode()); p.stdin.close()
-    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *a: loop.quit()); t = GLib.timeout_add_seconds(150, loop.quit); loop.run()
+    GLib.child_watch_add(GLib.PRIORITY_DEFAULT, p.pid, lambda *a: loop.quit()); GLib.timeout_add_seconds(150, loop.quit); loop.run()
     b = view.get_buffer(); return b.get_text(b.get_start_iter(), b.get_end_iter(), True)
 def front():
     if win.is_active(): loop.quit()

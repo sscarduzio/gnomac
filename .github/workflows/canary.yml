@@ -38,7 +38,7 @@ jobs:
       - name: What we go by in GNOME is still there
         run: |
           V=$(rpm -q --qf '%{VERSION}' gnome-shell); grep -q "\"${V%%.*}\"" guest/gnome-ext/gnomac@gnomac/metadata.json || { echo "::error::the extension is not for GNOME $V"; exit 1; }
-          gnome-session --help | grep -q -- --no-reexec
+          gnome-session --help | grep -- --no-reexec
   chrome:
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
@@ -96,9 +96,9 @@ jobs:
           sudo() { shift; "$@"; }
           mkdir -p /opt/gnomac && cp -r guest/. /opt/gnomac; apply_kdehold; check_kdehold; apply_video; check_video
           for f in $(nm -D --defined-only $HOLD | grep -oE '_ZNK?4KWin[A-Za-z0-9_]+') _ZN4KWin14GraphicsBuffer3refEv _ZN4KWin14GraphicsBuffer5unrefEv; do
-            nm -D --defined-only /usr/lib64/libkwin.so.6 | grep -q " $f\$" || { echo "::error::KWin has no $f"; exit 1; }
+            nm -D --defined-only /usr/lib64/libkwin.so.6 | grep " $f\$" >/dev/null || { echo "::error::KWin has no $f"; exit 1; }
           done
-          kwin_wayland --help | grep -q -- --no-lockscreen && kwin_wayland_wrapper --help | grep -q -- --xwayland
+          kwin_wayland --help | grep -- --no-lockscreen && kwin_wayland_wrapper --help | grep -- --xwayland
       - name: What we override in Plasma is still where we override it
         run: |
           test -f /usr/lib/systemd/user/plasma-kwin_wayland.service
