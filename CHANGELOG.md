@@ -2,7 +2,7 @@
 
 What changed in each version of Gnomac. The section of a version becomes the text of its GitHub release (`scripts/release-notes.sh`).
 
-## Unreleased
+## 0.4.0 - 2026-12-31
 
 - **Gnomac runs Linux itself.** OrbStack is no longer needed: the app brings its own open-source engine, and nothing else has to be installed. It needs macOS 27 on an Apple silicon Mac.
 - **Linux is closed off from the rest of your Mac.** The engine runs in a macOS sandbox: Linux sees only the folder `Gnomac` in your home, and a program that broke out of Linux would still not get at your files.
@@ -15,6 +15,7 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 - **Gnomac's window stays where it is when Linux opens,** and Gnomac stays in the Dock while it is open. A gear in the title bar of Linux's window brings it back,
   as does "Gnomac Settings" in Linux; in Omarchy that is also in its menu, under Setup.
 - **Closing the lid only pauses Linux,** closing its window shuts it down: Home says so while Linux is open.
+- **Closing Linux while it installs something** waits until the installation is finished, and says so. Before, nothing happened.
 - **VoiceOver and Voice Control** can press everything in the window, also the pages at the side and the machines in the list, and switches say their names. Hide (⌘H), Minimize (⌘M), and copying and pasting in its text fields work.
 - **Option can be Linux's Super key** instead of Cmd, which is then Alt (Permissions, or `gnomac set option-super on`). Works in a window too and needs no permission.
 - **Omarchy: Option-Space opens the menu and nothing else.** It also started dictation, which keeps the right Option key and Ctrl-Option-Space.

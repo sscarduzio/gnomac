@@ -1,4 +1,5 @@
-# Started by quit.js once every program is closed: a KWin script can only talk to the user's own bus
+# Started by quit.js once every program is closed: a KWin script can only talk to the user's own bus.
+# An installation in the background (Discover, dnf) refuses the shutdown while it runs: said once, then waited for, 30 minutes at most
 [Service]
 Type=oneshot
-ExecStart=sudo -n systemctl poweroff
+ExecStart=sh -c 'sudo -n systemctl poweroff && exit; notify-send -a Gnomac -u critical "Linux shuts down soon" "An installation is still running. Linux shuts down by itself when it is finished."; for i in $$(seq 600); do sleep 3; sudo -n systemctl poweroff && exit; done; exit 1'

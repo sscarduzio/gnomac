@@ -38,6 +38,8 @@ M1 Max, macOS 27.0.1, Fedora 45 and Omarchy on Arch Linux. Each machine was made
 | Coding agents | [94 / 0](e2e/gnome-agents.txt) | [94 / 0](e2e/kde-agents.txt) | has no such page |
 | The app itself, its window and Linux's in the Dock | [17 / 0](e2e/gnome-app.txt) | [17 / 0](e2e/kde-app.txt) | not run |
 
+- Again on 2026-12-31 with the engine file of a release, two fixes before 0.4.0, passed / failed: from nothing GNOME 113 / 0, KDE Plasma 112 / 0, Omarchy 124 / 0; imports 33 / 0, 33 / 0, 28 / 0.
+  The last fix, closing Linux while it installs something, was checked by itself on GNOME and KDE Plasma.
 - Skipped in GNOME: that a copy marked secret in Linux stays there (2 checks). The test has no program for GNOME that can mark one.
 - The counts differ because the desktops do: Omarchy has checks for tiling, themes and its own menu, and no T3 Code settings or optional apps of Gnomac's.
 - A file the Mac makes just after Linux looked for it was there after 0.8 s on all three; the check allows 1.5 s.

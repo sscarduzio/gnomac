@@ -611,7 +611,7 @@ impl Vm {
             }
             std::thread::sleep(Duration::from_millis(200));
         }
-        Err("Linux is still open: a program there asks about unsaved work. Answer in its window: once no program is left, Linux shuts down".into())
+        Err("Linux is still open: a program there asks about unsaved work, or something is still being installed. Once no program is left and the installation is finished, Linux shuts down".into())
     }
 
     pub fn resources(&self, machine: &str) -> Result<Resources, String> {
