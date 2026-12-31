@@ -4,6 +4,10 @@ What changed in each version of Gnomac. The section of a version becomes the tex
 
 ## Unreleased
 
+- **Gnomac runs Linux itself.** OrbStack is no longer needed: the app brings its own open-source engine, and nothing else has to be installed. It needs macOS 27 on an Apple silicon Mac.
+- **Linux is closed off from the rest of your Mac.** The engine runs in a macOS sandbox: Linux sees only the folder `Gnomac` in your home, and a program that broke out of Linux would still not get at your files.
+- **Pages with smooth-edged 3D no longer crash Chrome's graphics.**
+- **Each Linux window has its own name and sign** when you switch with Cmd-Tab, so that you can tell it from Gnomac's own.
 - **All your Linux machines in one list.** Gnomac's window begins with it: open, rename, shut down or delete each, and set up new ones, also several with the same desktop.
   Going into one shows the pages you know, about that machine only; "‹ Machines" (⌘[) leads back. The Desktop choice on Home is gone.
 - **Each machine has its own settings.** What you had set applies to the machines you have, and to the first new one. Opening at login, opening Linux with Gnomac and the check for
