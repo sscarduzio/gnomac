@@ -8,165 +8,289 @@
 <meta property="og:title" content="Linux on your Mac, without the remote desktop in between">
 <meta property="og:description" content="A full GNOME, KDE Plasma or Omarchy desktop in one Mac window, drawn by your Mac's GPU.">
 <meta property="og:image" content="https://sscarduzio.github.io/gnomac/screenshots/gnome-desktop.png">
+<meta name="theme-color" content="#6aa9f7">
 <link rel="icon" id="icon" href="logo.svg">
+<link rel="preload" href="fonts/gabarito.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-:root{--bg:#070a16;--card:#0f1530;--card2:#131b3d;--line:#232d57;--fg:#eef1fb;--dim:#98a3c7;--blue:#5b93ff;--violet:#9b7bff;--good:#7ee2a8;--bad:#ff8f8f}
+@font-face{font-family:Gabarito;src:url(fonts/gabarito.woff2) format("woff2");font-weight:400 900;font-display:swap}
+/* The page is the wallpaper's garden: sky and hills on top, and further down you are under the ground. */
+:root{
+  --leaf:#2cc257;--leaf-deep:#0f6b2e;--nose:#ffb35c;--snow:#f4f8ff;--ink:#081238;--soil:#173a9c;--deep:#0a1645;--night:#050b26;
+  --hat1:#5be584;--hat2:#1fa344;--brim:#15803a;
+  --far:#a9cbf8;--mid:#6f9ff0;--near:#3f6fdc;--head:var(--ink);--sun-x:80vw;--sun-y:92px;--sun:#fff6d8}
+:root[data-d=kde]{--hat1:#6fd0ff;--hat2:#1f7fe0;--brim:#1763b8;--far:#f3b9a4;--mid:#b98ad0;--near:#5a62cc;--sun-x:78vw;--sun-y:330px;--sun:#fff0c2}
+:root[data-d=omarchy]{--hat1:#ff9bd0;--hat2:#c2408f;--brim:#97306f;--far:#5b3a9a;--mid:#3c2f8c;--near:#22308a;--head:var(--snow);--sun-x:84vw;--sun-y:120px;--sun:#e9ecff}
 *{box-sizing:border-box}
-html{scroll-behavior:smooth}
-body{margin:0;background:var(--bg);color:var(--fg);font:17px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",Cantarell,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
-main{max-width:1080px;margin:0 auto;padding:0 24px 80px}
-a{color:var(--blue)}
-/* nav */
-nav{position:sticky;top:0;z-index:10;backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);background:#070a16b8;border-bottom:1px solid #ffffff10}
-nav div{max-width:1080px;margin:0 auto;padding:10px 24px;display:flex;align-items:center;gap:22px}
-nav a{color:var(--dim);text-decoration:none;font-size:.92rem}
-nav a:hover{color:var(--fg)}
-nav .brand{display:flex;align-items:center;gap:9px;color:var(--fg);font-weight:700;font-size:1.02rem;margin-right:auto}
-nav .brand img{width:26px;height:26px}
-nav .gh{border:1px solid var(--line);border-radius:8px;padding:5px 12px;color:var(--fg)}
-/* hero */
-.hero{position:relative;text-align:center;padding:84px 0 0}
-.hero::before{content:"";position:absolute;inset:-140px -50vw 0;z-index:-2;
- background:radial-gradient(620px 380px at 50% 8%,#2b6bea66,transparent 70%),radial-gradient(520px 340px at 72% 30%,#7b4dff3d,transparent 70%),radial-gradient(520px 340px at 26% 34%,#1fb6ff26,transparent 70%)}
-.hero::after{content:"";position:absolute;inset:-140px -50vw 0;z-index:-1;
- background-image:linear-gradient(#ffffff0b 1px,transparent 1px),linear-gradient(90deg,#ffffff0b 1px,transparent 1px);background-size:56px 56px;
- -webkit-mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000 20%,transparent 75%);mask-image:radial-gradient(ellipse 60% 55% at 50% 30%,#000 20%,transparent 75%)}
-.pill{display:inline-flex;align-items:center;gap:8px;border:1px solid #ffffff22;background:#ffffff0d;border-radius:99px;padding:5px 14px 5px 8px;font-size:.86rem;color:var(--dim);text-decoration:none}
-.pill b{background:linear-gradient(90deg,var(--blue),var(--violet));color:#fff;border-radius:99px;padding:1px 9px;font-size:.78rem}
-h1{font-size:clamp(2.5rem,7vw,4.6rem);line-height:1.02;margin:.45em auto .35em;letter-spacing:-.035em;font-weight:800;text-wrap:balance;max-width:14em}
-h1 em{font-style:normal;display:block;background:linear-gradient(92deg,#7fb0ff 10%,#b59bff 55%,#ff9bd8 100%);-webkit-background-clip:text;background-clip:text;color:transparent;padding-bottom:.08em}
-.lead{font-size:clamp(1.08rem,2vw,1.3rem);color:var(--dim);max-width:680px;margin:0 auto 1.7em;text-wrap:pretty}
-.lead b{color:var(--fg);font-weight:600}
-.cta{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
-.btn{padding:13px 24px;border-radius:12px;text-decoration:none;font-weight:600;border:1px solid var(--line);color:var(--fg);background:#ffffff08;transition:transform .15s,box-shadow .15s,background .15s}
-.btn:hover{transform:translateY(-1px);background:#ffffff12}
-.btn.primary{background:linear-gradient(180deg,#6ea0ff,#3f76f0);border-color:#7fa9ff;color:#fff;box-shadow:0 8px 30px #3f76f066,inset 0 1px 0 #ffffff55}
-.btn.primary:hover{box-shadow:0 12px 40px #3f76f099,inset 0 1px 0 #ffffff55}
-code,pre{font:14px/1.5 ui-monospace,SFMono-Regular,Menlo,monospace}
-pre{background:#04060f;border:1px solid var(--line);border-radius:10px;padding:14px 16px;overflow-x:auto}
-.brew{display:inline-flex;align-items:center;gap:12px;margin-top:20px;background:#04060fcc;border:1px solid var(--line);border-radius:10px;padding:8px 8px 8px 16px;font:14px ui-monospace,SFMono-Regular,Menlo,monospace;color:#c8d2f2}
-.brew i{color:var(--good);font-style:normal}
-.brew button{font:inherit;font-size:12px;color:var(--dim);background:#ffffff10;border:1px solid var(--line);border-radius:7px;padding:4px 10px;cursor:pointer}
-.brew button:hover{color:var(--fg)}
-/* stage */
-.stage{position:relative;margin:64px auto 0;perspective:1800px}
-.stage::before{content:"";position:absolute;left:8%;right:8%;top:12%;bottom:-4%;z-index:-1;background:linear-gradient(90deg,#2b6bea,#8a5bff,#e25bd0);filter:blur(90px);opacity:.5}
-.stage img{transform:rotateX(9deg) scale(.97);transform-origin:50% 0;transition:transform .9s cubic-bezier(.2,.7,.2,1);animation:settle 1.2s cubic-bezier(.2,.7,.2,1) both}
-.stage:hover img{transform:none}
-@keyframes settle{from{transform:rotateX(22deg) scale(.9) translateY(40px);opacity:0}}
-.tag{position:absolute;background:#0b1026e6;border:1px solid #ffffff26;border-radius:10px;padding:7px 12px;font-size:.84rem;font-weight:600;box-shadow:0 10px 30px #0008;white-space:nowrap;backdrop-filter:blur(8px)}
-.tag::before{content:"";display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:8px;box-shadow:0 0 10px var(--good)}
-.tag.a{left:-18px;top:22%}.tag.b{right:-18px;top:44%}.tag.c{left:6%;bottom:9%}
-.pick{display:flex;justify-content:center;gap:8px;margin-top:34px;flex-wrap:wrap}
-.pick button{font:inherit;font-weight:600;color:var(--dim);background:#ffffff08;border:1px solid var(--line);border-radius:99px;padding:8px 20px;cursor:pointer}
-.pick button[aria-pressed=true]{color:#fff;background:#3f76f0;border-color:#7fa9ff}
-/* sections */
-.eyebrow{display:block;color:var(--blue);font-size:.8rem;font-weight:700;letter-spacing:.14em;text-transform:uppercase;margin:5.2em 0 .5em}
-h2{font-size:clamp(1.7rem,3.6vw,2.5rem);letter-spacing:-.025em;line-height:1.12;margin:0 0 .6em;text-wrap:balance;max-width:20em}
-section>p{color:#c5cde6;max-width:760px}
-section>p:has(.shot){max-width:none;margin:1.8em 0}
-.shot{width:100%;height:auto;border-radius:14px;border:1px solid #ffffff22;box-shadow:0 40px 100px #000a;display:block}
-.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:14px}
-.card{background:linear-gradient(180deg,var(--card2),var(--card));border:1px solid var(--line);border-radius:16px;padding:22px;transition:border-color .2s,transform .2s}
-.card:hover{border-color:#4a61b8;transform:translateY(-2px)}
-.card u{text-decoration:none;display:grid;place-items:center;width:38px;height:38px;border-radius:10px;background:#5b93ff22;border:1px solid #5b93ff44;font-size:1.15rem;margin-bottom:12px}
-.card b{display:block;margin-bottom:4px;font-size:1.05rem}
-.card span{color:var(--dim);font-size:.95rem}
-.tablewrap{overflow-x:auto;border:1px solid var(--line);border-radius:16px;background:var(--card)}
-table{border-collapse:collapse;width:100%;font-size:1rem}
-th,td{padding:13px 16px;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}
-tr:last-child td{border-bottom:0}
-th{color:var(--dim);font-weight:600;font-size:.84rem;letter-spacing:.04em;text-transform:uppercase}
-td{color:var(--dim)}
-td:first-child{color:var(--fg);font-weight:600}
-td:last-child,th:last-child{background:linear-gradient(90deg,#1b2c63,#1a2456);color:var(--fg);font-weight:600;border-left:1px solid #4a61b8}
-th:last-child{color:var(--good)}
-.big b{font-size:1.35rem;letter-spacing:-.02em}
-.final{text-align:center;margin-top:90px;padding:56px 24px;border:1px solid var(--line);border-radius:24px;background:radial-gradient(500px 240px at 50% 0,#2b6bea44,transparent),var(--card)}
-.final h2{margin:0 auto .7em}
-footer{color:var(--dim);text-align:center;font-size:.9rem;margin-top:50px}
-@media(max-width:760px){.tag{display:none}nav a:not(.brand):not(.gh){display:none}.hero{padding-top:56px}}
-@media(prefers-reduced-motion:reduce){.stage img{animation:none;transition:none}}
-</style>
+html{scroll-behavior:smooth;background:var(--night)}
+body{margin:0;color:var(--snow);background:var(--deep);font:450 19px/1.5 Gabarito,ui-rounded,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:hidden}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--nose);outline-offset:3px;border-radius:8px}
+.wrap{width:min(1160px,100% - 48px);margin-inline:auto}
+h1,h2,h3{margin:0;font-weight:900;letter-spacing:-.03em;text-wrap:balance}
+h1{font-size:clamp(2.7rem,6.7vw,6rem);line-height:.98}
+h2{font-size:clamp(2.1rem,4.6vw,4rem);line-height:1.02}
+h3{font-size:clamp(1.5rem,2.3vw,2rem);line-height:1.08;letter-spacing:-.02em}
+p{margin:0;text-wrap:pretty}
+svg{display:block}
 
+/* above the ground */
+.garden{position:relative;color:var(--head);transition:color .8s;isolation:isolate}
+.sky{position:absolute;inset:0;z-index:-3;opacity:0;transition:opacity .9s}
+.sky.gnome{background:linear-gradient(#5b9ff8,#a9cdfc 45%,#eef5ff 75%)}
+.sky.kde{background:linear-gradient(#7fa6f5,#ffc7a8 48%,#ffe9cf 75%)}
+.sky.omarchy{background:radial-gradient(circle at 12% 9%,#fff 0 1.5px,transparent 2px),radial-gradient(circle at 34% 5%,#fffb 0 1px,transparent 2px),radial-gradient(circle at 49% 12%,#fff 0 1.5px,transparent 2px),radial-gradient(circle at 66% 4%,#fffc 0 1.5px,transparent 2px),radial-gradient(circle at 74% 15%,#fffa 0 1px,transparent 2px),radial-gradient(circle at 94% 11%,#fff 0 1.5px,transparent 2px),radial-gradient(circle at 5% 24%,#fffa 0 1px,transparent 2px),linear-gradient(#0d1246,#45227d 42%,#d0508f 72%,#ff9a6b)}
+:root:not([data-d]) .gnome,[data-d=gnome] .gnome,[data-d=kde] .kde,[data-d=omarchy] .omarchy{opacity:1}
+.sun{position:absolute;z-index:-2;width:112px;height:112px;border-radius:50%;left:0;top:0;translate:var(--sun-x) var(--sun-y);background:var(--sun);box-shadow:0 0 90px 30px color-mix(in srgb,var(--sun) 55%,transparent);transition:translate 1.1s cubic-bezier(.5,0,.2,1),background 1s}
+.hills{position:absolute;z-index:-1;left:0;bottom:0;width:100%;height:min(720px,62%)}
+.hills path{transition:fill .9s}
+nav{display:flex;align-items:center;gap:26px;padding:22px 0;font-weight:700}
+nav a{text-decoration:none}
+nav a:hover{text-decoration:underline;text-underline-offset:5px}
+nav .brand{display:flex;align-items:center;gap:10px;margin-right:auto;font-weight:900;font-size:1.25rem}
+nav .brand:hover{text-decoration:none}
+nav img{width:38px;height:38px}
+.pitch{display:grid;gap:30px;padding:clamp(36px,6vw,76px) 0 0}
+.pitch h1{max-width:13.5em}
+.say{display:flex;flex-wrap:wrap;gap:24px 44px;align-items:center}
+.say p{font-size:clamp(1.12rem,1.6vw,1.35rem);line-height:1.42;max-width:27em;font-weight:600}
+.btn{display:inline-block;padding:17px 30px;border-radius:999px;background:var(--leaf);color:#04240f;font-weight:900;font-size:1.15rem;text-decoration:none;box-shadow:0 6px 0 var(--leaf-deep);transition:translate .12s,box-shadow .12s}
+.btn:hover{translate:0 2px;box-shadow:0 4px 0 var(--leaf-deep)}
+.btn:active{translate:0 6px;box-shadow:0 0 0 var(--leaf-deep)}
+
+/* the window, and the gnome behind it */
+.stage{position:relative;margin-top:clamp(120px,13vw,176px);padding-bottom:70px}
+.shots{position:relative;z-index:1;aspect-ratio:2200/1380;border-radius:14px;overflow:hidden;background:#17224f;box-shadow:0 50px 90px -20px #050b2699,0 8px 24px #050b2655}
+.shots img{position:absolute;inset:0;width:100%;height:100%;opacity:0;transition:opacity .5s}
+.shots img.on{opacity:1}
+.pick{position:absolute;bottom:100%;left:0;margin-bottom:22px;display:flex;gap:6px;padding:6px;border-radius:999px;background:var(--snow);box-shadow:0 10px 30px #050b2633}
+.pick button{font:inherit;font-weight:800;border:0;border-radius:999px;padding:11px 22px;background:none;color:var(--ink);cursor:pointer;white-space:nowrap}
+.pick button:hover{background:#dfe9fb}
+.pick button[aria-pressed=true]{background:var(--ink);color:var(--snow)}
+.peek{position:absolute;right:6%;bottom:100%;width:clamp(120px,17vw,214px);height:clamp(92px,13vw,164px);overflow:hidden}
+.peek svg{width:100%;overflow:visible;animation:up .9s .35s cubic-bezier(.3,1.5,.5,1) both}
+@keyframes up{from{transform:translateY(105%)}}
+
+/* under the ground */
+.under{position:relative;background:linear-gradient(var(--soil),#102a78 28%,var(--deep) 62%,var(--night));padding:clamp(50px,7vw,90px) 0 0}
+.layer{display:block;width:100%;height:clamp(40px,7vw,110px)}
+.route{display:grid;align-items:end;grid-template-columns:1.35fr 1fr;gap:clamp(20px,4vw,64px);margin-top:clamp(36px,5vw,64px)}
+.route figure{margin:0}
+.route svg{width:100%;height:auto;overflow:visible}
+.route text{font:800 21px Gabarito,ui-rounded,system-ui,sans-serif;fill:var(--snow)}
+.route .big{font-size:26px;font-weight:900}
+.route figcaption{margin-top:22px;max-width:25em;color:#cfdcff}
+.route figcaption b{display:block;font-size:1.45rem;font-weight:900;letter-spacing:-.02em;color:var(--snow)}
+.intro{max-width:33em;margin-top:22px;font-size:1.2rem;color:#cfdcff}
+
+.finds{padding-top:clamp(90px,12vw,170px)}
+.plots{display:grid;grid-template-columns:repeat(12,1fr);gap:18px;margin-top:clamp(36px,5vw,60px)}
+.plot{position:relative;overflow:hidden;border-radius:34px;padding:34px;min-height:400px;display:flex;flex-direction:column;gap:10px;color:var(--ink)}
+.plot p{max-width:23em;font-weight:600;opacity:.85}
+.plot .art{margin-top:auto}
+.folder{grid-column:span 7;background:var(--leaf);border-top-left-radius:110px;padding-left:60px}
+.copy{grid-column:span 5;background:var(--nose);border-radius:34px 110px 34px 34px}
+.allow{grid-column:span 5;background:var(--snow);border-radius:34px 34px 34px 110px;padding-bottom:44px}
+.many{grid-column:span 7;background:#8fb8ff;border-radius:34px 34px 110px 34px;padding-bottom:0}
+.many img{display:block;width:112%;max-width:none;height:auto;border-radius:14px 0 0 0;box-shadow:0 20px 50px #0a164566}
+.sw{display:flex;align-items:center;justify-content:space-between;gap:16px;width:100%;font:inherit;font-weight:800;font-size:1.2rem;color:var(--ink);background:#dfe9fb;border:0;border-radius:22px;padding:18px 20px 18px 26px;cursor:pointer;text-align:left}
+.sw+.sw{margin-top:12px}
+.sw i{flex:none;width:66px;height:38px;border-radius:99px;background:#a9b7d6;position:relative;transition:background .2s}
+.sw i::after{content:"";position:absolute;inset:4px auto 4px 4px;width:30px;border-radius:50%;background:#fff;transition:translate .2s}
+.sw[aria-checked=true] i{background:var(--hat2)}
+.sw[aria-checked=true] i::after{translate:28px 0}
+.also{display:grid;grid-template-columns:repeat(3,1fr);gap:30px 44px;margin-top:64px}
+.also p{color:#cfdcff}
+.also h3{margin-bottom:8px;font-size:1.4rem}
+
+.bottom{position:relative;margin-top:clamp(90px,12vw,170px);padding-bottom:50px;text-align:center}
+.bottom .lamp{position:absolute;inset:-60px -50vw 0;background:radial-gradient(520px 420px at 50% 34%,#ffb35c5c,transparent 72%)}
+.bottom>*{position:relative}
+.bottom .sit{width:210px;margin:0 auto 26px}
+.bottom .btn{margin-top:32px}
+.brew{display:flex;width:fit-content;max-width:100%;align-items:center;gap:14px;margin:34px auto 0;background:#ffffff14;border-radius:18px;padding:10px 10px 10px 20px;text-align:left}
+.brew code{font:600 15px ui-monospace,SFMono-Regular,Menlo,monospace;overflow-x:auto;white-space:nowrap}
+.brew button{flex:none;font:inherit;font-size:.95rem;font-weight:800;border:0;border-radius:12px;padding:8px 16px;background:var(--snow);color:var(--ink);cursor:pointer}
+.need{margin-top:26px;color:#cfdcff}
+footer{position:relative;margin-top:80px;padding-top:30px;font-size:.92rem;color:#a9b9e6;text-align:left;display:grid;grid-template-columns:2fr 1fr;gap:30px}
+
+@media(max-width:860px){
+  nav a:not(.brand):not(.gh){display:none}
+  .stage{margin-top:190px}
+  .peek{bottom:calc(100% + 0px);right:2%}
+  .pick{bottom:calc(100% + 96px);margin:0;max-width:100%}
+  .pick button{padding:10px 15px}
+  .route,.also,footer{grid-template-columns:1fr}
+  .route{gap:64px}
+  .route figure+figure svg{width:64%}
+  .sun{width:72px;height:72px;translate:80vw 212px!important}
+  .plot{grid-column:1/-1;min-height:340px;padding:28px}
+  .folder{padding:44px 28px 28px;border-top-left-radius:80px}
+}
+@media(prefers-reduced-motion:reduce){*,*::after{animation:none!important;transition:none!important}html{scroll-behavior:auto}.walk{display:none}}
+</style>
 </head>
 <body>
-<nav><div>
-  <a class="brand" href="#"><img id="logo" src="logo.svg" alt="">Gnomac</a>
-  <script>
-    const d = new Date();
-    if (d.getMonth() === 11 && d.getDate() >= 20 && d.getDate() <= 27) icon.href = logo.src = "logo-christmas.svg";
-  </script>
-  <a href="#why">Why Gnomac</a><a href="#features">Features</a><a href="#how">How it works</a>
-  <a class="gh" href="https://github.com/sscarduzio/gnomac">GitHub</a>
-</div></nav>
-<main>
-<header class="hero">
-  <h1>Linux on your Mac, <em>without the remote desktop in between.</em></h1>
-  <p class="lead">A full GNOME, KDE Plasma or Omarchy desktop in one Mac window, drawn by <b>your Mac's own GPU</b>. One click sets it up.</p>
-  <div class="cta">
-    <a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
-    <a class="btn" href="https://github.com/sscarduzio/gnomac">See it on GitHub</a>
+
+<svg width="0" height="0" style="position:absolute" aria-hidden="true"><defs>
+  <linearGradient id="hat" x1="0" y1="0" x2="1" y2="1"><stop offset="0" style="stop-color:var(--hat1)"/><stop offset="1" style="stop-color:var(--hat2)"/></linearGradient>
+  <linearGradient id="beard" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#cbd6ea"/></linearGradient>
+  <symbol id="gnomey" viewBox="255 160 514 635">
+    <path d="M297 440H727C741 580 693 678 615 720C568 744 538 755 512 790C486 755 456 744 409 720C331 678 283 580 297 440Z" fill="url(#beard)"/>
+    <ellipse cx="512" cy="492" rx="58" ry="50" fill="#ffb35c"/>
+    <path transform="translate(4 -20)" d="M300 470C345 345 415 240 530 200C625 168 712 205 738 290C690 262 650 280 655 330C660 375 690 412 716 470Z" fill="url(#hat)"/>
+    <rect x="262" y="394" width="500" height="76" rx="38" style="fill:var(--brim)"/>
+  </symbol>
+</defs></svg>
+
+<header class="garden">
+  <div class="sky gnome"></div><div class="sky kde"></div><div class="sky omarchy"></div>
+  <div class="sun"></div>
+  <svg class="hills" viewBox="0 0 1440 720" preserveAspectRatio="none" aria-hidden="true">
+    <path style="fill:var(--far)" d="M0 190C210 60 420 70 640 160S1130 270 1440 110V720H0Z"/>
+    <path style="fill:var(--mid)" d="M0 330C230 250 370 400 640 350S1090 180 1440 320V720H0Z"/>
+    <path style="fill:var(--near)" d="M0 480C260 560 470 400 760 450S1220 560 1440 440V720H0Z"/>
+    <path fill="#173a9c" d="M0 640C300 560 520 690 800 640S1240 580 1440 650V720H0Z"/>
+  </svg>
+  <div class="wrap">
+    <nav>
+      <a class="brand" href="#"><img id="logo" src="logo.svg" alt="">Gnomac</a>
+      <a href="#how">How it works</a><a href="#finds">What you get</a>
+      <a href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Guide</a>
+      <a class="gh" href="https://github.com/sscarduzio/gnomac">GitHub</a>
+    </nav>
+    <div class="pitch">
+      <h1>Linux on your Mac, without the remote desktop in between</h1>
+      <div class="say">
+        <a class="btn" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
+        <p>A whole Linux desktop in one Mac window, drawn by your Mac's own GPU. One click sets it up. Free and open source.</p>
+      </div>
+    </div>
+    <div class="stage">
+      <div class="peek" aria-hidden="true"><svg id="peek" viewBox="0 0 514 635"><use href="#gnomey"/></svg></div>
+      <div class="pick" role="group" aria-label="Desktop">
+        <button aria-pressed="true" data-d="gnome">GNOME</button><button aria-pressed="false" data-d="kde">KDE Plasma</button><button aria-pressed="false" data-d="omarchy">Omarchy</button>
+      </div>
+      <div class="shots">
+        <img class="on" id="s-gnome" src="screenshots/gnome-desktop.webp" alt="GNOME with files, a browser and a terminal, in a window on macOS" width="2200" height="1380">
+        <img id="s-kde" data-src="screenshots/kde-desktop.webp" alt="KDE Plasma with files, a browser and a terminal, in a window on macOS" width="2200" height="1380">
+        <img id="s-omarchy" data-src="screenshots/omarchy-desktop.webp" alt="Omarchy with tiled windows, in a window on macOS" width="2200" height="1380">
+      </div>
+    </div>
   </div>
-  <div class="brew"><span><i>$</i> brew install --cask sscarduzio/tap/gnomac</span><button onclick="navigator.clipboard.writeText('brew install --cask sscarduzio/tap/gnomac');this.textContent='Copied'">Copy</button></div>
-  <div class="stage"><img class="shot" id="shot" src="screenshots/gnome-desktop.png" alt="GNOME in a window on macOS" width="1400" height="878"></div>
-  <div class="pick"><button aria-pressed="true" data-d="gnome">GNOME</button><button aria-pressed="false" data-d="kde">KDE Plasma</button><button aria-pressed="false" data-d="omarchy">Omarchy</button></div>
-  <script>
-    document.querySelectorAll(".pick button").forEach((b, _, all) => b.onclick = () => {
-      shot.src = `screenshots/${b.dataset.d}-desktop.png`; shot.alt = b.textContent + " in a window on macOS";
-      all.forEach(o => o.setAttribute("aria-pressed", o === b));
-    });
-  </script>
 </header>
 
-<section id="why">
-<span class="eyebrow">Why Gnomac</span>
-<h2>What Linux draws is what you see</h2>
-<div class="grid big">
-  <div class="card"><b>No video stream</b><span>A remote desktop films the screen and sends you the film. Here the Mac window shows the very memory Linux drew into.</span></div>
-  <div class="card"><b>Your Mac's GPU</b><span>The desktop and its apps draw on real graphics hardware, sharp on a Retina screen.</span></div>
-  <div class="card"><b>Nothing else to install</b><span>One 40 MB app with everything in it that runs Linux. It fetches Linux and sets it up for you.</span></div>
-</div>
-<div class="tablewrap" style="margin-top:28px">
-<table>
-<tr><th></th><th>Remote desktop</th><th>Most VM apps</th><th>Gnomac</th></tr>
-<tr><td>Picture</td><td>Sent as video</td><td>Depends on the app</td><td>Straight from the GPU</td></tr>
-<tr><td>Setup</td><td>A second computer</td><td>Often by hand</td><td>One click</td></tr>
-<tr><td>Fits your Mac</td><td>Depends on the app</td><td>Often extra steps</td><td>Built in</td></tr>
-</table>
-</div>
+<main class="under">
+<section class="wrap" id="how">
+  <h2>Remote desktops take the long way. Gnomac goes straight up.</h2>
+  <p class="intro">Both start with Linux drawing a picture. What counts is everything that happens to it before you see it.</p>
+  <div class="route">
+    <figure>
+      <svg viewBox="0 0 640 560" role="img" aria-label="Remote desktop: Linux draws, the screen is filmed, packed, sent, unpacked and drawn again before you see it">
+        <path id="long" d="M96 500H470C590 500 590 372 470 372H190C70 372 70 244 190 244H470C590 244 590 116 470 116H320V40" fill="none" stroke="#071033" stroke-width="84" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M96 500H470C590 500 590 372 470 372H190C70 372 70 244 190 244H470C590 244 590 116 470 116H320V40" fill="none" stroke="#5f7fd6" stroke-width="3" stroke-dasharray="2 15" stroke-linecap="round"/>
+        <g fill="#8fb8ff"><circle cx="330" cy="500" r="9"/><circle cx="450" cy="372" r="9"/><circle cx="190" cy="372" r="9"/><circle cx="220" cy="244" r="9"/><circle cx="450" cy="244" r="9"/></g>
+        <circle cx="96" cy="500" r="17" fill="#2cc257"/>
+        <circle class="walk" r="13" fill="#ffb35c"><animateMotion dur="9s" repeatCount="indefinite" path="M96 500H470C590 500 590 372 470 372H190C70 372 70 244 190 244H470C590 244 590 116 470 116H320V40"/></circle>
+        <g text-anchor="middle"><text class="big" x="96" y="447" text-anchor="start" dx="-28">Linux draws</text><text x="330" y="447">film it</text><text x="450" y="319">pack it</text><text x="190" y="319">send it</text><text x="220" y="191">unpack it</text><text x="450" y="191">draw it again</text></g>
+        <rect x="215" y="-34" width="210" height="76" rx="14" fill="#f4f8ff"/><text class="big" x="320" y="13" text-anchor="middle" style="fill:#081238">You see it</text>
+      </svg>
+      <figcaption><b>Remote desktop</b>Five more jobs for every picture. Each takes time and power.</figcaption>
+    </figure>
+    <figure>
+      <svg viewBox="0 0 460 560" role="img" aria-label="Gnomac: Linux draws, and you see it">
+        <path d="M230 500V40" fill="none" stroke="#071033" stroke-width="124" stroke-linecap="round"/>
+        <path d="M230 500V40" fill="none" stroke="#2cc257" stroke-width="3" stroke-dasharray="2 15" stroke-linecap="round"/>
+        <circle class="walk" r="13" fill="#ffb35c"><animateMotion dur="9s" repeatCount="indefinite" path="M230 480V40" keyPoints="0;1;1" keyTimes="0;.22;1" calcMode="linear"/></circle>
+        <svg x="186" y="428" width="88" height="106" viewBox="0 0 514 635"><use href="#gnomey"/></svg>
+        <text class="big" x="318" y="490">Linux</text><text class="big" x="318" y="520">draws</text>
+        <rect x="125" y="-34" width="210" height="76" rx="14" fill="#f4f8ff"/><text class="big" x="230" y="13" text-anchor="middle" style="fill:#081238">You see it</text>
+      </svg>
+      <figcaption><b>Gnomac</b>Your Mac's GPU draws the picture, and the window shows that same picture. No film, no copy.</figcaption>
+    </figure>
+  </div>
 </section>
 
-<section id="features">
-<span class="eyebrow">Features</span>
-<h2>Feels at home on your Mac</h2>
-<div class="grid">
-  <div class="card"><u>🖥️</u><b>Pick your desktop</b><span>GNOME, KDE Plasma or Omarchy. Have one, or all of them side by side.</span></div>
-  <div class="card"><u>⛶</u><b>Real full screen</b><span>A Space of its own, and Cmd is Linux's Super key.</span></div>
-  <div class="card"><u>📋</u><b>Copy here, paste there</b><span>Text and pictures, both ways.</span></div>
-  <div class="card"><u>📁</u><b>One shared folder</b><span>Linux sees ~/Gnomac and no other file of your Mac.</span></div>
-  <div class="card"><u>🎥</u><b>Sound, camera, microphone</b><span>Camera and microphone are off until you allow them.</span></div>
-  <div class="card"><u>🔑</u><b>Bring your Chrome along</b><span>Bookmarks, passwords and most sign-ins, imported in one go.</span></div>
-</div>
+<section class="wrap finds" id="finds">
+  <h2>Close to your Mac, and closed off from it</h2>
+  <div class="plots">
+    <div class="plot folder">
+      <h3>One door to your files</h3>
+      <p>Linux sees the folder Gnomac in your home. The rest of your Mac stays behind the wall.</p>
+      <svg class="art" viewBox="0 0 600 230" role="img" aria-label="Your Mac's files behind a wall, and one folder in its doorway">
+        <g fill="#0f8a3a"><rect x="0" y="0" width="238" height="230" rx="16"/><rect x="432" y="0" width="190" height="230" rx="16"/><rect x="200" y="0" width="260" height="46" rx="16"/></g>
+        <g stroke="#0b7230" stroke-width="5"><path d="M0 46H600M0 92H238M0 138H238M0 184H238M432 92H600M432 138H600M432 184H600M70 0V46M170 0V46M290 0V46M400 0V46M520 0V46M40 46V92M130 46V92M80 92V138M180 92V138M40 138V184M130 138V184M80 184V230M180 184V230M500 46V92M560 92V138M480 92V138M500 138V184M560 184V230M480 184V230"/></g>
+        <path d="M238 230V46H432V230Z" fill="#081238"/>
+        <path d="M268 112a12 12 0 0 1 12-12h40l14 16h56a12 12 0 0 1 12 12v72a12 12 0 0 1-12 12H280a12 12 0 0 1-12-12Z" fill="#8fb8ff"/><path d="M268 140h134v60a12 12 0 0 1-12 12H280a12 12 0 0 1-12-12Z" fill="#c3daff"/>
+        <text x="335" y="184" text-anchor="middle" font-size="22" font-weight="900" fill="#081238">Gnomac</text>
+      </svg>
+    </div>
+    <div class="plot copy">
+      <h3>Copy here, paste there</h3>
+      <p>Text and pictures, in both directions.</p>
+      <svg class="art" viewBox="0 0 420 220" role="img" aria-label="The same picture on two sheets, one in macOS and one in Linux">
+        <g transform="rotate(-7 120 120)"><rect x="24" y="24" width="190" height="172" rx="16" fill="#f4f8ff"/><rect x="42" y="42" width="154" height="100" rx="8" fill="#8fb8ff"/><path d="M42 118c40-30 70 4 104-14 20-10 36-8 50 2v36H42Z" fill="#3f6fdc"/><svg x="122" y="66" width="44" height="52" viewBox="0 0 514 635"><use href="#gnomey"/></svg><path d="M42 122c50-10 90 14 154-6v26H42Z" fill="#173a9c"/><text x="119" y="177" text-anchor="middle" font-size="22" font-weight="900" fill="#081238">macOS</text></g>
+        <g transform="rotate(6 310 120)"><rect x="212" y="30" width="190" height="172" rx="16" fill="#081238"/><rect x="230" y="48" width="154" height="100" rx="8" fill="#8fb8ff"/><path d="M230 124c40-30 70 4 104-14 20-10 36-8 50 2v36H230Z" fill="#3f6fdc"/><svg x="310" y="72" width="44" height="52" viewBox="0 0 514 635"><use href="#gnomey"/></svg><path d="M230 128c50-10 90 14 154-6v26H230Z" fill="#173a9c"/><text x="307" y="183" text-anchor="middle" font-size="22" font-weight="900" fill="#f4f8ff">Linux</text></g>
+      </svg>
+    </div>
+    <div class="plot allow">
+      <h3>Camera and microphone, when you say so</h3>
+      <p>Off until you switch them on, for each Linux.</p>
+      <div class="art">
+        <button class="sw" role="switch" aria-checked="false">Camera<i></i></button>
+        <button class="sw" role="switch" aria-checked="false">Microphone<i></i></button>
+      </div>
+    </div>
+    <div class="plot many">
+      <h3>Keep as many as you like</h3>
+      <p>One for work, one for photos, one to break. Open two side by side.</p>
+      <div class="art"><img src="screenshots/machines-list.webp" alt="Gnomac's list of machines: KDE, Omarchy, Work, Photos and music" width="1296" height="494" loading="lazy"></div>
+    </div>
+  </div>
+  <div class="also">
+    <div><h3>Real full screen</h3><p>A Space of its own, a swipe away from your Mac apps.</p></div>
+    <div><h3>Your Chrome comes along</h3><p>Bookmarks, passwords and most sign-ins, imported in one go.</p></div>
+    <div><h3>Nothing else to install</h3><p>One app with everything in it. It fetches Linux and sets it up.</p></div>
+  </div>
 </section>
 
-<section id="how">
-<span class="eyebrow">How it works</span>
-<h2>One app, no hidden parts</h2>
-<p>Linux runs in a virtual machine of its own. What it draws goes to the Mac's GPU, and one Mac window shows the result.</p>
-<p><img class="shot" src="architecture.svg" alt="The app sets Linux up; its engine runs Linux and shows its screen in a Mac window" width="800" height="340" loading="lazy"></p>
-<p>You need a Mac with Apple Silicon, macOS 27 and 10 GB of free disk. More in the
-<a href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">guide</a>, the <a href="https://github.com/sscarduzio/gnomac#known-limits">known limits</a>
-and the <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">design</a>.</p>
+<section class="wrap bottom">
+  <div class="lamp"></div>
+  <svg class="sit" viewBox="0 0 514 635" aria-hidden="true"><use href="#gnomey"/></svg>
+  <h2>Try Linux without leaving macOS</h2>
+  <a class="btn" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a>
+  <div class="brew"><code>brew install --cask sscarduzio/tap/gnomac</code><button id="cp">Copy</button></div>
+  <p class="need">Needs a Mac with Apple silicon, macOS 27 and 10 GB of free disk. <a href="https://github.com/sscarduzio/gnomac#known-limits">Known limits</a></p>
+  <footer>
+    <p>Built on <a href="https://github.com/libkrun/libkrun">libkrun</a>, <a href="https://gitlab.freedesktop.org/virgl/virglrenderer">virglrenderer</a>, <a href="https://www.mesa3d.org">Mesa</a>, <a href="https://github.com/containers/gvisor-tap-vsock">gvproxy</a>, <a href="https://fedoraproject.org">Fedora</a>, <a href="https://www.gnome.org">GNOME</a>, <a href="https://kde.org/plasma-desktop/">KDE Plasma</a>, <a href="https://omarchy.org">Omarchy</a>, <a href="https://pipewire.org">PipeWire</a>, <a href="https://flathub.org">Flathub</a> and <a href="https://github.com/madsmtm/objc2">objc2</a>. The one-click idea comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>.</p>
+    <p>Free software, GPL-2.0-or-later. Not affiliated with the GNOME Project, KDE or Omarchy. <a href="https://github.com/sscarduzio/gnomac/blob/main/ARCHITECTURE.md">How it is built</a></p>
+  </footer>
 </section>
-
-<div class="final"><h2>Try Linux without leaving macOS</h2><div class="cta"><a class="btn primary" href="https://github.com/sscarduzio/gnomac/releases/latest">Download for Mac</a><a class="btn" href="https://github.com/sscarduzio/gnomac/blob/main/docs/guide.md">Read the guide</a></div></div>
-<footer>
-<p>Built on <a href="https://github.com/libkrun/libkrun">libkrun</a>, <a href="https://gitlab.freedesktop.org/virgl/virglrenderer">virglrenderer</a>, <a href="https://www.mesa3d.org">Mesa</a>,
-<a href="https://github.com/containers/gvisor-tap-vsock">gvproxy</a>, <a href="https://fedoraproject.org">Fedora</a>, <a href="https://www.gnome.org">GNOME</a>, <a href="https://kde.org/plasma-desktop/">KDE Plasma</a>, <a href="https://omarchy.org">Omarchy</a>,
-<a href="https://pipewire.org">PipeWire</a>, <a href="https://flathub.org">Flathub</a> and <a href="https://github.com/madsmtm/objc2">objc2</a>. The one-click idea comes from <a href="https://github.com/omacom/try-omarchy">Try Omarchy</a>.</p>
-<p>Free software, GPL-2.0-or-later. Not affiliated with the GNOME Project, KDE or Omarchy.</p>
-</footer>
 </main>
+
+<script>
+  const $ = (q) => document.querySelectorAll(q), day = new Date();
+  if (day.getMonth() === 11 && day.getDate() >= 20 && day.getDate() <= 27) icon.href = logo.src = "logo-christmas.svg";
+  const calm = matchMedia("(prefers-reduced-motion:reduce)").matches;
+  const load = (i) => { if (i.dataset.src) { i.src = i.dataset.src; delete i.dataset.src; } return i; };
+  $(".pick button").forEach((b, _, all) => {
+    b.onpointerenter = () => load(document.getElementById("s-" + b.dataset.d));
+    b.onclick = () => {
+      if (b.ariaPressed === "true") return;
+      all.forEach((o) => o.setAttribute("aria-pressed", o === b));
+      const next = load(document.getElementById("s-" + b.dataset.d));
+      const show = () => { if (b.ariaPressed === "true") $(".shots img").forEach((i) => i.classList.toggle("on", i === next)); };
+      next.decode().then(show, show);
+      // the gnome ducks, and comes up with another hat
+      const change = () => (document.documentElement.dataset.d = b.dataset.d);
+      if (calm) return change();
+      peek.animate([{ transform: "none" }, { transform: "translateY(105%)" }], { duration: 220, easing: "ease-in", fill: "forwards" }).onfinish = (e) => {
+        change(); e.target.cancel();
+        peek.animate([{ transform: "translateY(105%)" }, { transform: "none" }], { duration: 620, easing: "cubic-bezier(.3,1.5,.5,1)" });
+      };
+    };
+  });
+  $(".sw").forEach((s) => (s.onclick = () => s.setAttribute("aria-checked", s.ariaChecked !== "true")));
+  cp.onclick = () => navigator.clipboard.writeText("brew install --cask sscarduzio/tap/gnomac").then(() => (cp.textContent = "Copied"));
+</script>
 </body>
 </html>
