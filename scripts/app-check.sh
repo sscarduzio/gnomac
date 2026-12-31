@@ -2,7 +2,7 @@
 # Checks a built Gnomac.app: signature, each program's rights, no folder of the Mac that built it, nothing loaded from outside, licences.
 #   scripts/app-check.sh [dist/Gnomac.app]
 # With GNOMAC_DATA=<folder> that has a set-up machine (GNOMAC_MACHINE, GNOMAC_DESKTOP; a copy, not yours) it also runs it: a copy of
-# the app that can read neither Homebrew nor the sources starts Linux, draws the desktop on the Mac's GPU, closes, and leaves nothing.
+# the app, elsewhere on the disk, starts Linux, draws the desktop on the Mac's GPU, closes, and leaves nothing.
 set -uo pipefail
 cd "$(dirname "$0")/.." || exit 1
 APP=${1:-dist/Gnomac.app}; C=$APP/Contents; bad=0
@@ -31,15 +31,14 @@ export GNOMAC_BACKGROUND=1 GNOMAC_PASTEBOARD=gnomac-app-check
 T=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$T"' EXIT
 export GNOMAC_SHARE=$T/share GNOMAC_SUPPORT_DIR=$T/support; mkdir "$GNOMAC_SUPPORT_DIR"
 cp -Rc "$APP" "$T/"; A=$T/Gnomac.app/Contents; V=$GNOMAC_DATA/machines/$GNOMAC_MACHINE
-box() { (cd "$T" && sandbox-exec -p "(version 1) (allow default) (deny file-read* (subpath \"/opt/homebrew\") (subpath \"/usr/local\") (subpath \"$HOME/src\") (subpath \"$HOME/.cargo\"))" "$@"); }
-none "Homebrew is unreadable" "$(box ls /opt/homebrew 2>/dev/null)"
+# The engine cannot read Homebrew or the sources: its own wall (wall.sb), which macOS would refuse inside a second one
 rm -f "$V/win.log" "$V/shot.png"
-is "Linux started" box "$A/MacOS/Gnomac" start
+is "Linux started" "$A/MacOS/Gnomac" start
 for _ in $(seq 60); do grep -q '^picture 1:' "$V/win.log" 2>/dev/null && break; sleep 1; done
 is "the desktop is on the Mac's GPU" grep '^picture 1:' "$V/win.log"
 sleep 8; echo shot > "$V/ctl"; sleep 2; is "picture in $V/shot.png" test -s "$V/shot.png"
 pids=$(pgrep -f "$T/Gnomac.app|^./win vm/.*$V|$V/gv.pid" | xargs); ps -o pid=,comm= -p "${pids// /,}"
 none "has no file open from Homebrew or the sources" "$(lsof -Fn -p "${pids// /,}" 2>/dev/null | sed -n 's|^n/|/|p' | grep -E "^(/opt/homebrew|/usr/local|$HOME/src)" | sort -u)"
-is "Linux shut down" box "$A/MacOS/Gnomac" close
+is "Linux shut down" "$A/MacOS/Gnomac" close
 sleep 2; none "nothing is left running" "$(pgrep -fl "$T/Gnomac.app|$V")"
 exit $bad
