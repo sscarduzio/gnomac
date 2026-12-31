@@ -18,7 +18,7 @@ done; [ -S $S ] || stop 13 "Linux was not started" "Its network did not start: $
 exec 9> >(exec 8>&-; while read -r x; do [ $SECONDS -ge ${t-0} ] || continue; t=$((SECONDS + 5)); case $x in
     (licences) open "$R/licences";; (accessibility) open 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility';;
     (settings) e=(); for k in ${!GNOMAC_*} HOME USER LOGNAME PATH SHELL TMPDIR LANG; do e+=("$k=${!k}"); done; env -i "${e[@]}" open -n ${GNOMAC_BACKGROUND+-g} "${R%/Contents/*}";; # -n: we are the same app to macOS, which would only bring us to the front; not what the app set for this Linux (TITLE, CPUS, FULL)
-    esac; done; kill $g; pkill -P $w)
+    esac; done; kill $g; rm -f "${TMPDIR%/}"/krun-net-$$-*.sock; pkill -P $w)
 "$R/ports.sh" $g 8>&- 9>&- >ports.log 2>&1 &
 export SHARE=${GNOMAC_SHARE:-$HOME/Gnomac}; mkdir -p "$SHARE"
 (exec 8>&- 9>&-; for i in $(seq 120); do kill -0 $g || exit; "$R/ssh.sh" "sudo timedatectl set-timezone $(readlink /etc/localtime | sed 's|.*zoneinfo/||'); sudo mkdir -p '$SHARE'; mountpoint -q '$SHARE' || sudo mount -t virtiofs -o nosuid,nodev mac '$SHARE'; [ -e ~/Gnomac ] || ln -s '$SHARE' ~/Gnomac; systemctl cat desk >/dev/null 2>&1 || exit 0; sudo systemctl start desk" && break; sleep 0.3; done) >/dev/null 2>&1 &
